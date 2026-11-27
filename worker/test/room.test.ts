@@ -6,7 +6,7 @@ import { KickReason, Role } from "../src/gen/farhand/v1/signaling_pb";
 import { b64url } from "../src/crypto";
 import {
   CLOSE_RATE_LIMITED, CLOSE_UNSUPPORTED_DATA, FRAME_BURST, MAX_GUEST_JOINS, MAX_GUEST_PAIRING_FRAMES, MAX_GUESTS, MAX_RATE_VIOLATIONS,
-  MAX_SOCKETS, VIOLATION_DECAY_MS, WINDOW_HEADER, decayViolations, type HostRoom,
+  MAX_SOCKETS, VIOLATION_DECAY_MS, WINDOW_HEADER, decayViolations, pickLiveSocket, type HostRoom,
 } from "../src/room";
 
 const ROOMS = (env as unknown as { ROOMS: DurableObjectNamespace<HostRoom> }).ROOMS;
@@ -169,6 +169,29 @@ describe("host room", () => {
     await second.nextOf("welcome");
     expect((await first.nextOf("kick")).reason).toBe(KickReason.REPLACED);
     second.close();
+  });
+
+  // The bug: after a Wi-Fi -> 5G switch the phone's old socket never finished closing
+  // (its network was gone), stayed first in getWebSockets(id), and relays to the phone
+  // (the host's answer) went down the dead socket. Relays must reach the newest live one.
+  it("relays to a reconnected device's new socket, not the replaced one", async () => {
+    const host = await loggedIn("Mac", "PLATFORM_MACOS");
+    const phone = await loggedIn("Phone");
+    await pair(host, phone);
+    const hostWs = await mustConnect(host, host.id);
+    await hostWs.nextOf("welcome");
+    const oldPhone = await mustConnect(phone, host.id);
+    await oldPhone.nextOf("welcome");
+    const newPhone = await mustConnect(phone, host.id);
+    await newPhone.nextOf("welcome");
+
+    hostWs.send({ case: "relay", value: { toDeviceId: phone.id, fromDeviceId: "", payload: new Uint8Array([7]) } });
+    const got = await newPhone.nextOf("relay");
+    expect(Array.from(got.payload)).toEqual([7]);
+    // And the phone can still reach the host from its new socket.
+    newPhone.send({ case: "relay", value: { toDeviceId: host.id, fromDeviceId: "", payload: new Uint8Array([8]) } });
+    expect(Array.from((await hostWs.nextOf("relay")).payload)).toEqual([8]);
+    for (const s of [newPhone, hostWs]) s.close();
   });
 
   it("broadcasts host presence to clients and updates online state", async () => {
@@ -434,5 +457,27 @@ describe("pairing window token (F-09/F-24)", () => {
     expect((await ws.nextOf("kick")).reason).toBe(KickReason.PAIRING_CLOSED);
     expect((await connect(phone, host.id, { [WINDOW_HEADER]: hex })).status).toBe(403);
     hostWs.close();
+  });
+});
+
+describe("pickLiveSocket", () => {
+  const OPEN = WebSocket.OPEN, CLOSING = WebSocket.CLOSING;
+  const sock = (readyState: number, connectedAt: number, gone = false) => ({ readyState, a: { connectedAt, gone } });
+  const pick = (ss: ReturnType<typeof sock>[]) => pickLiveSocket(ss, (s) => s.a);
+
+  it("skips a replaced socket that never finished closing, even when it's listed first", () => {
+    const dead = sock(CLOSING, 1), fresh = sock(OPEN, 2);
+    expect(pick([dead, fresh])).toBe(fresh);
+  });
+  it("prefers the newest of two open sockets (old one not yet closed)", () => {
+    const old = sock(OPEN, 1), fresh = sock(OPEN, 2);
+    expect(pick([old, fresh])).toBe(fresh);
+  });
+  it("skips sockets already handled as gone", () => {
+    const gone = sock(OPEN, 5, true), live = sock(OPEN, 2);
+    expect(pick([gone, live])).toBe(live);
+  });
+  it("returns undefined when nothing is live", () => {
+    expect(pick([sock(CLOSING, 1)])).toBeUndefined();
   });
 });

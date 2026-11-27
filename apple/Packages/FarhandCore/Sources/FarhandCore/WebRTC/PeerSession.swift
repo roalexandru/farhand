@@ -64,11 +64,18 @@ public enum WebRTCEngine {
     /// Tests on a single machine use the loopback adapter (sandboxed CI may block LAN UDP).
     /// Must be set before the first use of `factory`.
     nonisolated(unsafe) public static var useLoopbackAdapter = false
+    /// Applied once, before the factory is created.
+    public static let fieldTrials = ["WebRTC-ForcePlayoutDelay": "min_ms:0,max_ms:40"]
 
     public static var factory: RTCPeerConnectionFactory {
         lock.lock(); defer { lock.unlock() }
         if let f = _factory { return f }
         RTCInitializeSSL()
+        // Remote control favours latency over smoothness: cap the receiver's playout
+        // delay so frames render as soon as they decode instead of sitting in a
+        // smoothing buffer (measured 91–93 ms on an iPhone over Wi-Fi with a 6 ms RTT).
+        // min 0 also selects libwebrtc's low-latency renderer.
+        RTCInitFieldTrialDictionary(WebRTCEngine.fieldTrials)
         let enc = RTCDefaultVideoEncoderFactory()
         let dec = RTCDefaultVideoDecoderFactory()
         // Put H.264 first so the encoder picks it.

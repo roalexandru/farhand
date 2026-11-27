@@ -229,7 +229,7 @@ export class HostRoom extends DurableObject<Env> {
       case "relay": {
         if (att.role !== Role.HOST && att.role !== Role.CLIENT) return this.error(ws, 403, "relay not allowed");
         const to = frame.kind.value.toDeviceId;
-        const target = this.ctx.getWebSockets(to)[0];
+        const target = this.liveSocket(to);
         if (!target) return this.error(ws, 404, "peer offline");
         const targetAtt = this.att(target);
         // Clients may only reach the host; the host may only reach paired clients.
@@ -258,7 +258,7 @@ export class HostRoom extends DurableObject<Env> {
           if (!host) return this.error(ws, 404, "host offline");
           this.sendFrame(host, { case: "pairing", value: { toDeviceId: this.att(host).deviceId, fromDeviceId: att.deviceId, message: v.message } });
         } else if (att.role === Role.HOST) {
-          const target = this.ctx.getWebSockets(v.toDeviceId)[0];
+          const target = this.liveSocket(v.toDeviceId);
           if (!target) return this.error(ws, 404, "guest offline");
           const r = this.att(target).role;
           if (r !== Role.PAIRING_GUEST && r !== Role.CLIENT) return this.error(ws, 403, "not a guest");
@@ -401,6 +401,11 @@ export class HostRoom extends DurableObject<Env> {
     return ws.deserializeAttachment() as Attachment;
   }
 
+  /** The device's current socket: see `pickLiveSocket`. */
+  private liveSocket(deviceId: string): WebSocket | undefined {
+    return pickLiveSocket(this.ctx.getWebSockets(deviceId), (ws) => this.att(ws));
+  }
+
   private socketsFor(role: Role): WebSocket[] {
     return this.ctx.getWebSockets(`role:${role}`).filter((ws) => ws.readyState === WebSocket.OPEN);
   }
@@ -436,6 +441,20 @@ export class HostRoom extends DurableObject<Env> {
 }
 
 /** The attachment's rate state, if it has one (attachments from before the limit don't). */
+/**
+ * The socket to deliver to for a device: open, not marked gone, newest first. A socket
+ * replaced by a reconnect is closed by us, but if its network vanished (Wi-Fi -> 5G)
+ * the close never completes and it lingers in getWebSockets(), possibly first.
+ */
+export function pickLiveSocket<S extends { readyState: number }>(
+  sockets: S[],
+  att: (s: S) => { connectedAt: number; gone?: boolean },
+): S | undefined {
+  return sockets
+    .filter((s) => s.readyState === WebSocket.OPEN && !att(s).gone)
+    .sort((a, b) => att(b).connectedAt - att(a).connectedAt)[0];
+}
+
 function rateOf(a: Attachment): RateState | null {
   if (a.tokens === undefined || a.refilledAt === undefined) return null;
   return { tokens: a.tokens, refilledAt: a.refilledAt, violations: a.violations ?? 0, violationsAt: a.violationsAt ?? a.refilledAt };
