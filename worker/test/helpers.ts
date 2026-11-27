@@ -31,6 +31,8 @@ export interface TestDevice {
   name: string;
   platform: string;
   token: string;
+  /** Defaults to a real-looking version; "test" marks a test-run device (left out of analytics). */
+  appVersion?: string;
 }
 
 export async function newDevice(name = "Test device", platform = "PLATFORM_IOS"): Promise<TestDevice> {
@@ -50,7 +52,7 @@ export async function login(d: TestDevice): Promise<TestDevice> {
     method: "POST",
     body: JSON.stringify({
       challenge, ed25519_public: b64url(d.pub), x25519_public: b64url(d.x), signature: b64url(signature),
-      name: d.name, platform: d.platform, app_version: "test",
+      name: d.name, platform: d.platform, app_version: d.appVersion ?? "0.9.0",
     }),
   });
   if (res.status !== 200) throw new Error(`login failed ${res.status} ${await res.text()}`);

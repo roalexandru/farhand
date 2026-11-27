@@ -4,6 +4,7 @@
 //
 // Devices that opted out (devices.telemetry_opt_out = 1) get no Analytics Engine points and
 // no device_days rows. Anonymous daily_counters (no ids) are still bumped for them.
+// Test-run devices (app_version "test") get neither: they are not users.
 import type { Env } from "./env";
 import { hex, utf8 } from "./crypto";
 import { Platform } from "./gen/farhand/v1/common_pb";
@@ -80,7 +81,10 @@ export function geoOf(m: ReqMeta): GeoMeta {
 /** Server-known per-device context for product events. */
 export interface ProductCtx {
   aid: string;
+  /** No identified product analytics: the device opted out, or it's a test run (see `test`). */
   optOut: boolean;
+  /** Registered by a test run (app_version "test"): left out of every product number. */
+  test?: boolean;
   platform: string;
   version: string;
   os: string;
@@ -136,11 +140,19 @@ export async function productCtx(env: Env, deviceId: string, now = Date.now()): 
   if (aid) {
     const row = await env.DB.prepare(`SELECT platform, app_version, os, telemetry_opt_out FROM devices WHERE id = ?1`)
       .bind(deviceId).first<CtxRow>();
-    if (row) ctx = { aid, optOut: !!row.telemetry_opt_out, platform: platformName(row.platform), version: row.app_version, os: row.os };
+    if (row) {
+      const test = isTestVersion(row.app_version);
+      ctx = { aid, optOut: !!row.telemetry_opt_out || test, test, platform: platformName(row.platform), version: row.app_version, os: row.os };
+    }
   }
   if (ctxCache.size > 20_000) ctxCache.clear();
   ctxCache.set(deviceId, { at: now, ctx });
   return ctx;
+}
+
+/** Test runs (`swift test`, xctest) register with app_version "test" (AppVersion.swift). */
+export function isTestVersion(v: string): boolean {
+  return v === "test";
 }
 
 /** Forget a device's cached context (after a preference change). */

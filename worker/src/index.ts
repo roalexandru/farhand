@@ -258,7 +258,7 @@ async function tokenWithTelemetry(env: Env, req: Request, meta: ReqMeta, ip: str
   const incs = [counter("auth", "ok")];
   const tele = await productCtx(env, out.device_id);
   if (info.isNew) {
-    incs.push(counter("device_registered", platformName(info.platform)));
+    if (!tele?.test) incs.push(counter("device_registered", platformName(info.platform)));
     await securityLog(env, meta, { event: "device_registered", deviceId: out.device_id, outcome: platformName(info.platform), detail: (info.appVersion ?? "").slice(0, 32) });
     serverEvent(env, "device_registered", tele, geoOf(meta));
   }
@@ -276,8 +276,9 @@ async function pairingCompleted(env: Env, meta: ReqMeta, hostId: string, clientI
     if (openedAt) since = Math.max(0, Math.round((Date.now() - openedAt) / 1000));
   } catch { /* the room is optional here */ }
   await securityLog(env, meta, { event: "pair_completed", deviceId: clientId, outcome: "ok", detail: `host=${hostId}` });
-  await bumpCounters(env.DB, [counter("pair", "completed")]);
-  serverEvent(env, "pair_completed", await productCtx(env, hostId), geoOf(meta), ["host"], [since]);
+  const hostCtx = await productCtx(env, hostId);
+  if (!hostCtx?.test) await bumpCounters(env.DB, [counter("pair", "completed")]);
+  serverEvent(env, "pair_completed", hostCtx, geoOf(meta), ["host"], [since]);
 }
 
 async function joinRoom(req: Request, env: Env, me: string, hostId: string, meta: ReqMeta): Promise<Response> {

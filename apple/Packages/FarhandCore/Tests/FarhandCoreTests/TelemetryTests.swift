@@ -453,3 +453,11 @@ final class TelemetryTests: XCTestCase {
         XCTAssertEqual(t.diagnostics.count, 1)
     }
 }
+
+final class AppVersionTests: XCTestCase {
+    /// Test runs register as "test", so the Worker keeps them out of product analytics.
+    func testOutsideAFarhandBundleReportsTest() {
+        XCTAssertEqual(AppVersion.current, "test")
+        XCTAssertEqual(AppVersion.forBundle(Bundle(for: AppVersionTests.self)), "test")
+    }
+}

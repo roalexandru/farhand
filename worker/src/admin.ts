@@ -11,6 +11,7 @@ import { normalizeBlockValue, resetBlockCache, securityLog, type SecurityEvent }
 import { activity, blocks, cost, funnel, quality, securityEvents, stability, users } from "./stats";
 import { clientColumns } from "./telemetry";
 import { ADMIN_CSS, ADMIN_HTML, ADMIN_JS } from "./admin-ui";
+import { overview } from "./overview";
 
 interface Jwk { kid: string; kty: string; n: string; e: string; alg?: string }
 interface AccessClaims { aud?: string | string[]; exp?: number; nbf?: number; iss?: string; email?: string; sub?: string; type?: string }
@@ -115,6 +116,7 @@ export async function handleAdmin(req: Request, env: Env, meta: ReqMeta): Promis
     if (path === "/admin/app.css") return asset(ADMIN_CSS, "text/css; charset=utf-8");
     switch (path) {
       case "/admin/api/whoami": return adminJson({ email: who, ae_sql: !!(env.CF_ACCOUNT_ID && env.CF_ANALYTICS_TOKEN), analytics_engine: !!env.EVENTS, salt: !!env.TELEMETRY_SALT, alerts: !!(env.ALERT_EMAIL && env.ALERT_FROM && env.ALERT_TO) });
+      case "/admin/api/overview": return adminJson(await overview(env, now));
       case "/admin/api/users": return adminJson(await users(env.DB, now));
       case "/admin/api/funnel": return adminJson(await funnel(env.DB, now, clampInt(url.searchParams.get("days"), 30, 1, 90)));
       case "/admin/api/activity": return adminJson(await activity(env.DB, now));

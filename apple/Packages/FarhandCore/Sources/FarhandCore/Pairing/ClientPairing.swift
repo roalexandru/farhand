@@ -118,7 +118,7 @@ public final class ClientPairing: NSObject, @unchecked Sendable {
         info.keys = identity.keys
         info.name = deviceName
         info.platform = PlatformName.currentEnum
-        info.appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        info.appVersion = AppVersion.current
         var body = FHPairRequestBody()
         body.client = info
         body.hostDeviceID = invite.hostDeviceID

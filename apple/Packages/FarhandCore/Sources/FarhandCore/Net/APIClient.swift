@@ -1,5 +1,18 @@
 import Foundation
 
+/// The version a device reports to the Worker when it registers or pairs.
+public enum AppVersion {
+    /// The app's marketing version, or "test" outside a Farhand app bundle (`swift test`, xctest),
+    /// so test runs against a real Worker never count as users (the Worker leaves "test"
+    /// devices out of product analytics).
+    public static var current: String { forBundle(.main) }
+
+    static func forBundle(_ bundle: Bundle) -> String {
+        guard bundle.bundleIdentifier?.hasPrefix("ai.pmnotes.farhand.") == true else { return "test" }
+        return bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+}
+
 public struct APIError: Error, CustomStringConvertible, Sendable {
     public let status: Int
     public let code: String
@@ -122,7 +135,7 @@ public actor APIClient {
             "signature": sig.base64URL,
             "name": deviceName(),
             "platform": PlatformName.current,
-            "app_version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
+            "app_version": AppVersion.current,
         ]
         let t: TokenResp = try await request("POST", "/auth/token", body: body, auth: false)
         token = t.token

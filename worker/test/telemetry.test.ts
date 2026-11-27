@@ -12,7 +12,7 @@ import {
 import { RULES } from "../src/ratelimit";
 import { PeerMessageBodySchema, SignedPeerMessageSchema, EndReason } from "../src/gen/farhand/v1/peer_pb";
 import { b64url } from "../src/crypto";
-import { api, loggedIn, mustConnect, randomIp, type TestDevice } from "./helpers";
+import { api, loggedIn, login, mustConnect, newDevice, randomIp, type TestDevice } from "./helpers";
 
 const E = env as unknown as Env;
 const DB = E.DB;
@@ -261,7 +261,7 @@ describe("POST /api/v1/telemetry", () => {
     expect(await delta("launch")).toBe(2);
     expect(await delta("first")).toBe(1);
     const row = await DB.prepare(`SELECT os, app_version, first_version FROM devices WHERE id = ?1`).bind(d.id).first<{ os: string; app_version: string; first_version: string }>();
-    expect(row).toEqual({ os: "27.1", app_version: "0.2.0", first_version: "test" });
+    expect(row).toEqual({ os: "27.1", app_version: "0.2.0", first_version: "0.9.0" });
   });
 });
 
@@ -338,8 +338,24 @@ describe("device_days", () => {
     resetAnalyticsCaches(); // a fresh isolate would write again; the primary key still dedupes
     expect((await call()).status).toBe(200);
     const rows = await DB.prepare(`SELECT day, platform, country, version FROM device_days WHERE aid = ?1`).bind(aid).all();
-    expect(rows.results).toEqual([{ day: utcDay(now()), platform: "mac", country: "DE", version: "test" }]);
+    expect(rows.results).toEqual([{ day: utcDay(now()), platform: "mac", country: "DE", version: "0.9.0" }]);
     expect((await DB.prepare(`SELECT country FROM devices WHERE id = ?1`).bind(d.id).first<{ country: string }>())?.country).toBe("DE");
+  });
+
+  it("leaves test-run devices (app_version \"test\") out of every product number", async () => {
+    const pts = tapPoints();
+    const host = await login(Object.assign(await newDevice("xctest Mac", "PLATFORM_MACOS"), { appVersion: "test" }));
+    const regBefore = await counterValue("device_registered", "mac");
+    const call = () => worker.fetch(new Request("https://farhand.test/api/v1/hosts", {
+      headers: { Authorization: `Bearer ${host.token}`, "CF-Connecting-IP": randomIp() }, cf: { country: "DE" },
+    } as RequestInit), E);
+    expect((await call()).status).toBe(200);
+    expect(await DB.prepare(`SELECT 1 FROM device_days WHERE aid = ?1`).bind(await aidFor(E, host.id)).first()).toBeNull();
+    const hostAid = await aidFor(E, host.id);
+    expect(pts.filter((p) => p.indexes?.[0] === hostAid)).toEqual([]);
+    expect(await counterValue("device_registered", "mac")).toBe(regBefore);
+    // The security log still records it: abuse doesn't care about versions.
+    expect(await DB.prepare(`SELECT 1 FROM security_events WHERE device_id = ?1 AND event = 'device_registered'`).bind(host.id).first()).not.toBeNull();
   });
 });
 

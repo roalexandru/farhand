@@ -320,7 +320,7 @@ export class HostRoom extends DurableObject<Env> {
           await this.ctx.storage.put({ pairingUntil: Date.now() + ttl * 1000, windowToken: token });
           if (fresh) {
             await this.ctx.storage.put("windowOpenedAt", now);
-            await bumpCounters(this.env.DB, [counter("pair", "window_opened", 1, now)]);
+            if (!att.tele?.test) await bumpCounters(this.env.DB, [counter("pair", "window_opened", 1, now)]);
             serverEvent(this.env, "pair_window_opened", att.tele ?? null, att.geo ?? null, [], [ttl]);
           }
           // Guests admitted under another invite don't hold slots in this one.
@@ -407,6 +407,7 @@ export class HostRoom extends DurableObject<Env> {
       const key = SESSION_PREFIX + sid;
       const now = Date.now();
       const k = body.kind;
+      if (from.tele?.test) return; // test runs aren't sessions
       if (k.case === "offer" && !k.value.iceRestart && from.role === Role.CLIENT) {
         if (await this.ctx.storage.get(key)) return;
         const kind = k.value.options?.terminalOnly ? "terminal" : "screen";

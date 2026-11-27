@@ -88,7 +88,7 @@ The apps queue events on disk, send at most once a minute plus on going to the b
 ## Dashboard and alerts
 
 - **A private admin page** in the Worker at `/admin`, protected by **Cloudflare Access** (free for up to 50 users; you sign in with your email). 🔑 You set up the Access application once.
-- The page shows:
+- The page reads top to bottom as a story (`/admin/api/overview`, `worker/src/overview.ts`): a one-sentence summary of the week, then a verdict per area (on track / watch / needs attention / no data yet) judged against the MVP targets, then one section per question: who uses it, where new users get stuck, how they use it, connection quality, releases and stability, security. Test runs (`app_version` "test", sent by `AppVersion.current` outside a Farhand app bundle) are left out of every product number. It covers:
   - **Users:** DAU/WAU/MAU, new devices, a cohort retention grid (D1, D7, D30), funnel bars.
   - **Activity:** country map and table, sessions by local hour, version adoption.
   - **Quality:** first-frame and RTT percentiles, relayed share.

@@ -130,7 +130,7 @@ describe("/admin", () => {
     expect(csp).not.toContain("unsafe-inline");
     expect(await page.text()).toContain('<script src="/admin/app.js"></script>');
     expect((await call("/admin/app.js", good)).headers.get("content-type")).toContain("javascript");
-    for (const s of ["whoami", "users", "funnel", "activity", "quality", "cost", "stability", "security", "blocks", "ae-quality"]) {
+    for (const s of ["whoami", "overview", "users", "funnel", "activity", "quality", "cost", "stability", "security", "blocks", "ae-quality"]) {
       const r = await call(`/admin/api/${s}`, good);
       expect(r.status, s).toBe(200);
       expect(r.headers.get("Access-Control-Allow-Origin"), s).toBeNull();
@@ -140,6 +140,20 @@ describe("/admin", () => {
     expect(ae.available).toBe(false);
     expect(((await (await call("/admin/api/whoami", good)).json()) as { email: string }).email).toBe("owner@example.com");
     expect((await call("/admin/api/nope", good)).status).toBe(404);
+  });
+
+  it("overview tells the story: a headline, a verdict per area and its series", async () => {
+    const { call, good } = await adminSetup();
+    const o = (await (await call("/admin/api/overview", good)).json()) as {
+      headline: string; days: number; verdicts: Array<{ key: string; status: string; value: string; detail: string }>;
+      people: { daily: unknown[] }; funnel: { steps: Array<{ label: string; n: number; rate: number | null }> };
+    };
+    expect(o.days).toBe(7);
+    expect(o.headline.length).toBeGreaterThan(10);
+    expect(o.verdicts.map((v) => v.key)).toEqual(["growth", "quality", "stability", "updates", "cost", "security"]);
+    for (const v of o.verdicts) expect(["good", "watch", "bad", "none"]).toContain(v.status);
+    expect(o.funnel.steps.map((s) => s.label)[0]).toBe("Downloaded the Mac app");
+    for (const s of o.funnel.steps) if (s.rate != null) expect(s.rate).toBeLessThanOrEqual(1);
   });
 
   it("rejects missing, forged, expired and mis-addressed tokens", async () => {
