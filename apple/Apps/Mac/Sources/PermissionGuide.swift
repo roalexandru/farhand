@@ -100,6 +100,12 @@ final class PermissionGuide: ObservableObject {
         phase = .waiting
         showStaleHint = false
         startedAt = Date()
+        // Asking once is what puts Farhand in the Settings list; the guide then
+        // only needs the user to flip its switch.
+        switch next {
+        case .screenRecording: _ = CGRequestScreenCaptureAccess()
+        case .accessibility: _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        }
         NSWorkspace.shared.open(next.url)
         if panel == nil { makePanel() }
         position(animated: false)
@@ -119,7 +125,7 @@ final class PermissionGuide: ObservableObject {
             phase = (kind == .screenRecording && !CGPreflightScreenCaptureAccess()) ? .needsRelaunch : .granted
             AppServices.shared.host.refreshPermissions()
             if phase == .granted { scheduleAdvance() }
-        } else if !showStaleHint, Date().timeIntervalSince(startedAt) > 12 {
+        } else if !showStaleHint, Date().timeIntervalSince(startedAt) > 20 {
             withAnimation(.easeOut(duration: 0.25)) { showStaleHint = true }
         }
     }
@@ -290,7 +296,7 @@ private struct PermissionGuideCard: View {
             }
 
             if guide.showStaleHint {
-                Text("Already on but nothing happens? Select Farhand, remove it with −, then drag it back in.")
+                Text("Switched on but still waiting? Select Farhand, remove it with −, then drag it back in.")
                     .font(Theme.body(11)).foregroundStyle(Theme.controlled.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
