@@ -195,3 +195,4 @@ bottom tracks each acceptance check and the evidence for it.
 - It moves to the next permission by itself and offers "Reopen Farhand" for Screen Recording. After the relaunch the guide resumes at Accessibility.
 - A hint about stale entries ("remove with −, drag back") appears after 12 s.
 - Notarized release 0.1.0-25 is installed in /Applications. The card was seen docked correctly. The user still has to grant the permissions.
+- Re-ran check 10 after the permission work: a clean Mac build showed 2 new Swift warnings (Combine wasn't imported for the onboarding timer). Fixed; the clean build now has zero Swift warnings. The only remaining line is the appintentsmetadataprocessor "Metadata extraction skipped" tool log. Worker tests: 66/66.
