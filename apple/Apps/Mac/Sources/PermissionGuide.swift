@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import FarhandClient
 import FarhandHost
 import SwiftUI
@@ -103,7 +104,10 @@ final class PermissionGuide: ObservableObject {
         // Asking once is what puts Farhand in the Settings list; the guide then
         // only needs the user to flip its switch.
         switch next {
-        case .screenRecording: _ = CGRequestScreenCaptureAccess()
+        case .screenRecording:
+            _ = CGRequestScreenCaptureAccess()
+            // A real ScreenCaptureKit query is what reliably makes macOS list the app.
+            SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { _, _ in }
         case .accessibility: _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         }
         NSWorkspace.shared.open(next.url)
@@ -350,7 +354,7 @@ private struct AppDragTile: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .strokeBorder(hovering ? Theme.accent.opacity(0.6) : Theme.stroke, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
         .contentShape(Rectangle())
-        .onHover { hovering = $0; if $0 { NSCursor.openHand.push() } else { NSCursor.pop() } }
+        .onHover { hovering = $0 }
         .overlay(AppBundleDragSource())
     }
 }
@@ -383,5 +387,9 @@ private struct AppBundleDragSource: NSViewRepresentable {
         }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        // The panel moves by its background; without this a drag here moves the card.
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     }
 }
