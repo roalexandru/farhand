@@ -1,0 +1,93 @@
+// Farhand protocol v1 — WebSocket frames between a device and the signaling
+// server (one room per host Mac). Each WebSocket *binary* message is exactly
+// one serialized SignalingFrame. The text message "ping" is answered with the
+// text message "pong" by the server without waking the room (keepalive).
+//
+// Endpoint: wss://<api host>/api/v1/rooms/<host_device_id>/ws
+// Auth: header "Authorization: Bearer <token>", or for browsers the
+//       subprotocols ["farhand.v1", "bearer.<token>"].
+syntax = "proto3";
+
+package farhand.v1;
+
+import "farhand/v1/common.proto";
+import "farhand/v1/pairing.proto";
+
+option swift_prefix = "FH";
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_HOST = 1;
+  ROLE_CLIENT = 2;          // paired client
+  ROLE_PAIRING_GUEST = 3;   // unpaired; may only exchange PairingMessage
+}
+
+message SignalingFrame {
+  oneof kind {
+    Welcome welcome = 1;             // server -> device, first frame
+    Presence presence = 2;           // server -> device
+    Relay relay = 3;                 // device <-> server <-> device
+    PairingRelay pairing = 4;        // guest <-> host
+    PairingWindow pairing_window = 5;// host -> server
+    Kick kick = 6;                   // server -> device, then close
+    ServerError error = 7;           // server -> device
+  }
+}
+
+message Welcome {
+  Role role = 1;
+  string device_id = 2;               // the authenticated device
+  string host_device_id = 3;
+  bool host_online = 4;
+  repeated PeerPresence peers = 5;    // currently connected devices
+  uint64 server_time_ms = 6;          // lets clients detect clock skew
+}
+
+message PeerPresence {
+  string device_id = 1;
+  Role role = 2;
+  string name = 3;
+  Platform platform = 4;
+}
+
+message Presence {
+  PeerPresence peer = 1;
+  bool online = 2;
+}
+
+// to_device_id is set by the sender. from_device_id is set (overwritten) by
+// the server with the authenticated identity. payload is a serialized
+// SignedPeerMessage (peer.proto).
+message Relay {
+  string to_device_id = 1;
+  string from_device_id = 2;
+  bytes payload = 3;
+}
+
+message PairingRelay {
+  string to_device_id = 1;            // host->guest: guest id; guest->host: ignored
+  string from_device_id = 2;          // set by server
+  PairingMessage message = 3;
+}
+
+// Host opens (or closes, with ttl_seconds = 0) the pairing window.
+// Server caps ttl at 600 s.
+message PairingWindow {
+  uint32 ttl_seconds = 1;
+}
+
+enum KickReason {
+  KICK_REASON_UNSPECIFIED = 0;
+  KICK_REASON_REVOKED = 1;
+  KICK_REASON_REPLACED = 2;           // same device connected again
+  KICK_REASON_PAIRING_CLOSED = 3;
+}
+
+message Kick {
+  KickReason reason = 1;
+}
+
+message ServerError {
+  uint32 code = 1;                    // HTTP-like: 400, 403, 404, 429
+  string message = 2;
+}

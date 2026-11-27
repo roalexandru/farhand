@@ -1,0 +1,110 @@
+// D1 access. All SQL lives here.
+
+export interface DeviceRow {
+  id: string;
+  ed25519_public: string;
+  x25519_public: string;
+  name: string;
+  platform: string;
+  app_version: string;
+  user_id: string | null;
+  force_relay: number;
+  online: number;
+  created_at: number;
+  last_seen_at: number;
+}
+
+export async function upsertDevice(
+  db: D1Database,
+  d: { id: string; ed25519: string; x25519: string; name: string; platform: string; appVersion: string; now: number },
+) {
+  await db
+    .prepare(
+      `INSERT INTO devices (id, ed25519_public, x25519_public, name, platform, app_version, created_at, last_seen_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+       ON CONFLICT(id) DO UPDATE SET x25519_public = ?3, name = ?4, platform = ?5, app_version = ?6, last_seen_at = ?7`,
+    )
+    .bind(d.id, d.ed25519, d.x25519, d.name, d.platform, d.appVersion, d.now)
+    .run();
+}
+
+export async function getDevice(db: D1Database, id: string): Promise<DeviceRow | null> {
+  return db.prepare(`SELECT * FROM devices WHERE id = ?1`).bind(id).first<DeviceRow>();
+}
+
+export async function setOnline(db: D1Database, id: string, online: boolean, now: number) {
+  await db.prepare(`UPDATE devices SET online = ?2, last_seen_at = ?3 WHERE id = ?1`).bind(id, online ? 1 : 0, now).run();
+}
+
+export async function touchDevice(db: D1Database, id: string, now: number) {
+  await db.prepare(`UPDATE devices SET last_seen_at = ?2 WHERE id = ?1`).bind(id, now).run();
+}
+
+export async function isPaired(db: D1Database, hostId: string, clientId: string): Promise<boolean> {
+  const row = await db
+    .prepare(`SELECT 1 AS ok FROM pairings WHERE host_id = ?1 AND client_id = ?2 AND revoked_at IS NULL`)
+    .bind(hostId, clientId)
+    .first<{ ok: number }>();
+  return !!row;
+}
+
+export async function addPairing(db: D1Database, hostId: string, clientId: string, now: number) {
+  await db
+    .prepare(
+      `INSERT INTO pairings (host_id, client_id, created_at, revoked_at) VALUES (?1, ?2, ?3, NULL)
+       ON CONFLICT(host_id, client_id) DO UPDATE SET created_at = ?3, revoked_at = NULL`,
+    )
+    .bind(hostId, clientId, now)
+    .run();
+}
+
+export async function revokePairing(db: D1Database, hostId: string, clientId: string, now: number): Promise<boolean> {
+  const r = await db
+    .prepare(`UPDATE pairings SET revoked_at = ?3 WHERE host_id = ?1 AND client_id = ?2 AND revoked_at IS NULL`)
+    .bind(hostId, clientId, now)
+    .run();
+  return (r.meta.changes ?? 0) > 0;
+}
+
+export async function hostsForClient(db: D1Database, clientId: string) {
+  const r = await db
+    .prepare(
+      `SELECT d.id, d.name, d.platform, d.online, d.last_seen_at, d.ed25519_public, d.x25519_public
+       FROM pairings p JOIN devices d ON d.id = p.host_id
+       WHERE p.client_id = ?1 AND p.revoked_at IS NULL ORDER BY d.name`,
+    )
+    .bind(clientId)
+    .all<Pick<DeviceRow, "id" | "name" | "platform" | "online" | "last_seen_at" | "ed25519_public" | "x25519_public">>();
+  return r.results;
+}
+
+export async function clientsForHost(db: D1Database, hostId: string) {
+  const r = await db
+    .prepare(
+      `SELECT d.id, d.name, d.platform, d.last_seen_at, p.created_at AS paired_at
+       FROM pairings p JOIN devices d ON d.id = p.client_id
+       WHERE p.host_id = ?1 AND p.revoked_at IS NULL ORDER BY p.created_at DESC`,
+    )
+    .bind(hostId)
+    .all<{ id: string; name: string; platform: string; last_seen_at: number; paired_at: number }>();
+  return r.results;
+}
+
+export async function linkAppleUser(db: D1Database, deviceId: string, appleSub: string, email: string | null, newUserId: string, now: number) {
+  await db
+    .prepare(`INSERT INTO users (id, apple_sub, email, created_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(apple_sub) DO NOTHING`)
+    .bind(newUserId, appleSub, email, now)
+    .run();
+  const user = await db.prepare(`SELECT id FROM users WHERE apple_sub = ?1`).bind(appleSub).first<{ id: string }>();
+  if (!user) throw new Error("user upsert failed");
+  await db.prepare(`UPDATE devices SET user_id = ?2 WHERE id = ?1`).bind(deviceId, user.id).run();
+  return user.id;
+}
+
+export async function devicesForUser(db: D1Database, userId: string) {
+  const r = await db
+    .prepare(`SELECT id, name, platform, online, last_seen_at FROM devices WHERE user_id = ?1 ORDER BY name`)
+    .bind(userId)
+    .all<Pick<DeviceRow, "id" | "name" | "platform" | "online" | "last_seen_at">>();
+  return r.results;
+}

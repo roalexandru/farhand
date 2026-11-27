@@ -1,0 +1,402 @@
+import Foundation
+import os
+import SwiftProtobuf
+@preconcurrency import WebRTC
+
+public enum PeerRole: Sendable { case host, client }
+
+/// Set FARHAND_DEBUG=1 to print WebRTC negotiation details to stdout.
+let farhandDebug = ProcessInfo.processInfo.environment["FARHAND_DEBUG"] == "1"
+func debugLog(_ s: @autoclosure () -> String) { if farhandDebug { print("[farhand] \(s())") } }
+
+public enum PeerLinkState: Equatable, Sendable {
+    case new, connecting, connected, disconnected, failed, closed
+}
+
+public protocol PeerSessionDelegate: AnyObject {
+    func peer(_ session: PeerSession, didGenerate candidate: FHIceCandidate)
+    func peer(_ session: PeerSession, didChange state: PeerLinkState)
+    func peer(_ session: PeerSession, didReceive message: FHChannelMessage)
+    func peer(_ session: PeerSession, didReceiveVideoTrack track: RTCVideoTrack)
+    func peerChannelsDidOpen(_ session: PeerSession)
+}
+
+public enum PeerSessionError: Error {
+    case noPeerConnection
+    case sdp(String)
+}
+
+/// Channel labels (protocol README §6).
+public enum ChannelLabel {
+    public static let unreliable = "fh-u"
+    public static let reliable = "fh-r"
+}
+
+/// libwebrtc advertises H.264 level 3.1 (max 1280x720), which makes VideoToolbox
+/// refuse larger frames and WebRTC silently fall back to VP8. Raise the level to
+/// 5.2 (up to 4096x2304@60) in both local and remote descriptions.
+public enum H264SDP {
+    public static let targetLevel = "34" // level 5.2
+
+    public static func raiseLevel(_ sdp: String) -> String {
+        guard let re = try? NSRegularExpression(pattern: "profile-level-id=([0-9a-fA-F]{4})([0-9a-fA-F]{2})") else { return sdp }
+        let ns = sdp as NSString
+        var out = sdp
+        for m in re.matches(in: sdp, range: NSRange(location: 0, length: ns.length)).reversed() {
+            let profile = ns.substring(with: m.range(at: 1))
+            let level = Int(ns.substring(with: m.range(at: 2)), radix: 16) ?? 0
+            guard level < 0x34 else { continue }
+            out = (out as NSString).replacingCharacters(in: m.range, with: "profile-level-id=\(profile)\(targetLevel)")
+        }
+        return out
+    }
+}
+
+/// Shared WebRTC factory. H.264 via VideoToolbox (hardware) is the preferred codec.
+public enum WebRTCEngine {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var _factory: RTCPeerConnectionFactory?
+    /// Tests on a single machine use the loopback adapter (sandboxed CI may block LAN UDP).
+    /// Must be set before the first use of `factory`.
+    nonisolated(unsafe) public static var useLoopbackAdapter = false
+
+    public static var factory: RTCPeerConnectionFactory {
+        lock.lock(); defer { lock.unlock() }
+        if let f = _factory { return f }
+        RTCInitializeSSL()
+        let enc = RTCDefaultVideoEncoderFactory()
+        let dec = RTCDefaultVideoDecoderFactory()
+        // Put H.264 first so the encoder picks it.
+        if let h264 = enc.supportedCodecs().first(where: { $0.name == kRTCVideoCodecH264Name }) { enc.preferredCodec = h264 }
+        let f = RTCPeerConnectionFactory(encoderFactory: enc, decoderFactory: dec)
+        if useLoopbackAdapter {
+            let o = RTCPeerConnectionFactoryOptions()
+            o.ignoreLoopbackNetworkAdapter = false
+            o.ignoreWiFiNetworkAdapter = true
+            o.ignoreEthernetNetworkAdapter = true
+            o.ignoreVPNNetworkAdapter = true
+            f.setOptions(o)
+        }
+        _factory = f
+        return f
+    }
+}
+
+/// One WebRTC peer connection plus Farhand's two data channels.
+public final class PeerSession: NSObject, @unchecked Sendable {
+    public let role: PeerRole
+    public weak var delegate: PeerSessionDelegate?
+    public let queue: DispatchQueue
+    public let forceRelay: Bool
+    private var pc: RTCPeerConnection?
+    private var unreliable: RTCDataChannel?
+    private var reliable: RTCDataChannel?
+    private var pendingCandidates: [RTCIceCandidate] = []
+    private var hasRemoteDescription = false
+    private var channelsOpened = false
+    private var videoSender: RTCRtpSender?
+    private let log = Logger(subsystem: "ai.pmnotes.farhand", category: "peer")
+
+    public init(role: PeerRole, ice: IceConfig, queue: DispatchQueue, delegate: PeerSessionDelegate?) {
+        self.role = role
+        self.queue = queue
+        self.delegate = delegate
+        self.forceRelay = ice.forceRelay
+        super.init()
+
+        let config = RTCConfiguration()
+        config.iceServers = ice.servers.map { RTCIceServer(urlStrings: $0.urls, username: $0.username, credential: $0.credential) }
+        config.iceTransportPolicy = ice.forceRelay ? .relay : .all
+        config.sdpSemantics = .unifiedPlan
+        config.bundlePolicy = .maxBundle
+        config.rtcpMuxPolicy = .require
+        config.continualGatheringPolicy = .gatherContinually   // pick up new interfaces (Wi-Fi <-> cellular)
+        config.tcpCandidatePolicy = .enabled
+        config.keyType = .ECDSA
+        config.iceCandidatePoolSize = 1
+        config.iceConnectionReceivingTimeout = 3000             // notice a dead path fast
+        config.iceBackupCandidatePairPingInterval = 2000
+        config.shouldPruneTurnPorts = true
+        let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: ["DtlsSrtpKeyAgreement": "true"])
+        pc = WebRTCEngine.factory.peerConnection(with: config, constraints: constraints, delegate: self)
+
+        if role == .client {
+            let u = RTCDataChannelConfiguration()
+            u.isOrdered = false
+            u.maxRetransmits = 0
+            unreliable = pc?.dataChannel(forLabel: ChannelLabel.unreliable, configuration: u)
+            let r = RTCDataChannelConfiguration()
+            r.isOrdered = true
+            reliable = pc?.dataChannel(forLabel: ChannelLabel.reliable, configuration: r)
+            unreliable?.delegate = self
+            reliable?.delegate = self
+
+            let tInit = RTCRtpTransceiverInit()
+            tInit.direction = .recvOnly
+            if let t = pc?.addTransceiver(of: .video, init: tInit) { Self.preferH264(t) }
+        }
+    }
+
+    deinit {
+        pc?.close()
+    }
+
+    // MARK: - Host side
+
+    private var pendingVideo: (track: RTCVideoTrack, maxBitrateBps: Int, maxFps: Int)?
+
+    /// Host: the screen track to send. It is attached to the video transceiver
+    /// the client's offer creates (see `answer`), so it's negotiated on that m-line.
+    public func addVideoTrack(_ track: RTCVideoTrack, maxBitrateBps: Int, maxFps: Int) {
+        pendingVideo = (track, maxBitrateBps, maxFps)
+    }
+
+    private func attachPendingVideo() {
+        guard let pc, let v = pendingVideo else { return }
+        pendingVideo = nil
+        guard let t = pc.transceivers.first(where: { $0.mediaType == .video }) else {
+            log.error("offer has no video m-line")
+            return
+        }
+        t.sender.track = v.track
+        t.sender.streamIds = ["screen"]
+        t.setDirection(.sendOnly, error: nil)
+        Self.preferH264(t)
+        videoSender = t.sender
+        applyEncoding(maxBitrateBps: v.maxBitrateBps, maxFps: v.maxFps)
+    }
+
+    public func applyEncoding(maxBitrateBps: Int, maxFps: Int) {
+        guard let sender = videoSender else { return }
+        let params = sender.parameters
+        for e in params.encodings {
+            e.maxBitrateBps = NSNumber(value: maxBitrateBps)
+            e.minBitrateBps = NSNumber(value: min(500_000, maxBitrateBps / 4))
+            e.maxFramerate = NSNumber(value: maxFps)
+            e.networkPriority = .high
+        }
+        // Screens: keep text sharp, drop frames before resolution.
+        params.degradationPreference = NSNumber(value: RTCDegradationPreference.maintainResolution.rawValue)
+        sender.parameters = params
+    }
+
+    /// Host: apply the signed offer and produce the answer SDP.
+    public func answer(offerSDP: String) async throws -> String {
+        guard let pc else { throw PeerSessionError.noPeerConnection }
+        try await setRemote(RTCSessionDescription(type: .offer, sdp: H264SDP.raiseLevel(offerSDP)))
+        attachPendingVideo()
+        let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+        let answer: RTCSessionDescription = try await withCheckedThrowingContinuation { cont in
+            pc.answer(for: constraints) { sdp, err in
+                if let sdp { cont.resume(returning: sdp) } else { cont.resume(throwing: err ?? PeerSessionError.sdp("no answer")) }
+            }
+        }
+        try await setLocal(RTCSessionDescription(type: .answer, sdp: H264SDP.raiseLevel(answer.sdp)))
+        debugLog("answer m-lines: \((pc.localDescription?.sdp ?? "").components(separatedBy: "\r\n").filter { $0.hasPrefix("m=") || $0.hasPrefix("a=rtpmap") }.prefix(8))")
+        debugLog("encoder codecs: \(RTCDefaultVideoEncoderFactory().supportedCodecs().map { "\($0.name) \($0.parameters)" })")
+        return pc.localDescription?.sdp ?? answer.sdp
+    }
+
+    // MARK: - Client side
+
+    public func makeOffer(iceRestart: Bool = false) async throws -> String {
+        guard let pc else { throw PeerSessionError.noPeerConnection }
+        if iceRestart { pc.restartIce() }
+        let constraints = RTCMediaConstraints(mandatoryConstraints: ["OfferToReceiveVideo": "true"],
+                                              optionalConstraints: iceRestart ? ["IceRestart": "true"] : nil)
+        let offer: RTCSessionDescription = try await withCheckedThrowingContinuation { cont in
+            pc.offer(for: constraints) { sdp, err in
+                if let sdp { cont.resume(returning: sdp) } else { cont.resume(throwing: err ?? PeerSessionError.sdp("no offer")) }
+            }
+        }
+        try await setLocal(RTCSessionDescription(type: .offer, sdp: H264SDP.raiseLevel(offer.sdp)))
+        debugLog("offer m-lines: \((pc.localDescription?.sdp ?? "").components(separatedBy: "\r\n").filter { $0.hasPrefix("m=") || $0.hasPrefix("a=rtpmap") }.prefix(8))")
+        return pc.localDescription?.sdp ?? offer.sdp
+    }
+
+    public func applyAnswer(sdp: String) async throws {
+        try await setRemote(RTCSessionDescription(type: .answer, sdp: H264SDP.raiseLevel(sdp)))
+    }
+
+    // MARK: - Both
+
+    public func addRemoteCandidate(_ c: FHIceCandidate) {
+        guard !c.candidate.isEmpty else { return }
+        debugLog("\(role) remote candidate \(c.candidate)")
+        let cand = RTCIceCandidate(sdp: c.candidate, sdpMLineIndex: Int32(c.sdpMlineIndex), sdpMid: c.sdpMid.isEmpty ? nil : c.sdpMid)
+        queue.async {
+            if self.hasRemoteDescription {
+                self.pc?.add(cand) { err in if let err { self.log.error("addIceCandidate: \(err.localizedDescription, privacy: .public)") } }
+            } else {
+                self.pendingCandidates.append(cand)
+            }
+        }
+    }
+
+    public var isConnected: Bool { pc?.connectionState == .connected }
+
+    public var channelsOpen: Bool {
+        reliable?.readyState == .open
+    }
+
+    /// Sends a channel message. Pointer moves go on the unreliable channel.
+    @discardableResult
+    public func send(_ message: FHChannelMessage, reliable useReliable: Bool = true) -> Bool {
+        guard let data: Data = try? message.serializedBytes() else { return false }
+        let ch = useReliable ? reliable : (unreliable ?? reliable)
+        guard let ch, ch.readyState == .open else { return false }
+        // Drop unreliable traffic if the channel is backing up (moves are superseded anyway).
+        if !useReliable && ch.bufferedAmount > 16 * 1024 { return false }
+        return ch.sendData(RTCDataBuffer(data: data, isBinary: true))
+    }
+
+    public func close() {
+        let pc = self.pc
+        self.pc = nil
+        unreliable?.close()
+        reliable?.close()
+        pc?.close()
+    }
+
+    public func stats() async -> SessionStats {
+        guard let pc else { return SessionStats() }
+        let report: RTCStatisticsReport = await withCheckedContinuation { cont in
+            pc.statistics { cont.resume(returning: $0) }
+        }
+        var s = SessionStats(report: report)
+        // libwebrtc's framesPerSecond is a short-window estimate that overshoots after
+        // bursts (75-80 on a 60 fps stream). Frames counted between samples is exact.
+        let count = s.framesDecoded > 0 ? s.framesDecoded : s.framesEncoded
+        let now = Date()
+        frameSampleLock.withLock {
+            if let prev = lastFrameSample, count >= prev.count {
+                let dt = now.timeIntervalSince(prev.at)
+                if dt >= 0.5 { s.fps = Double(count - prev.count) / dt }
+                else if let f = lastFps { s.fps = f }
+                if dt < 0.5 { return }
+            }
+            lastFrameSample = (count, now)
+            if let f = s.fps { lastFps = f }
+        }
+        return s
+    }
+
+    private let frameSampleLock = NSLock()
+    private var lastFrameSample: (count: Int64, at: Date)?
+    private var lastFps: Double?
+
+    // MARK: - helpers
+
+    private func setRemote(_ sdp: RTCSessionDescription) async throws {
+        guard let pc else { throw PeerSessionError.noPeerConnection }
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            pc.setRemoteDescription(sdp) { err in if let err { cont.resume(throwing: err) } else { cont.resume() } }
+        }
+        queue.async {
+            self.hasRemoteDescription = true
+            let pending = self.pendingCandidates
+            self.pendingCandidates.removeAll()
+            for c in pending { pc.add(c) { _ in } }
+        }
+    }
+
+    private func setLocal(_ sdp: RTCSessionDescription) async throws {
+        guard let pc else { throw PeerSessionError.noPeerConnection }
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            pc.setLocalDescription(sdp) { err in if let err { cont.resume(throwing: err) } else { cont.resume() } }
+        }
+    }
+
+    private static func preferH264(_ transceiver: RTCRtpTransceiver) {
+        let caps = WebRTCEngine.factory.rtpReceiverCapabilities(forKind: kRTCMediaStreamTrackKindVideo)
+        let codecs = caps.codecs
+        func rank(_ c: RTCRtpCodecCapability) -> Int {
+            if c.name == kRTCVideoCodecH264Name {
+                let p = c.parameters["profile-level-id"] ?? ""
+                let pm = c.parameters["packetization-mode"] ?? "0"
+                return (p.hasPrefix("64") ? 0 : 2) + (pm == "1" ? 0 : 1)
+            }
+            if ["rtx", "red", "ulpfec"].contains(c.name.lowercased()) { return 10 }
+            return 20
+        }
+        let sorted = codecs.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+        // setCodecPreferences:error: and its deprecated twin import to the same Swift name; call the new one by selector.
+        typealias SetPrefs = @convention(c) (AnyObject, Selector, NSArray, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool
+        let sel = NSSelectorFromString("setCodecPreferences:error:")
+        guard transceiver.responds(to: sel) else { return }
+        let fn = unsafeBitCast(transceiver.method(for: sel), to: SetPrefs.self)
+        var err: NSError?
+        let ok = fn(transceiver, sel, sorted as NSArray, &err)
+        debugLog("setCodecPreferences ok=\(ok) err=\(String(describing: err)) first=\(sorted.first.map { "\($0.name) \($0.parameters)" } ?? "-")")
+    }
+
+    private func checkChannelsOpen() {
+        guard !channelsOpened, reliable?.readyState == .open else { return }
+        channelsOpened = true
+        delegate?.peerChannelsDidOpen(self)
+    }
+}
+
+extension PeerSession: RTCPeerConnectionDelegate {
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didChange stateChanged: RTCSignalingState) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didAdd stream: RTCMediaStream) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
+    public func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
+        debugLog("\(role) ice state \(newState.rawValue)")
+    }
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
+
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
+        debugLog("\(role) local candidate \(candidate.sdp)")
+        var c = FHIceCandidate()
+        c.candidate = candidate.sdp
+        c.sdpMid = candidate.sdpMid ?? ""
+        c.sdpMlineIndex = UInt32(max(0, candidate.sdpMLineIndex))
+        queue.async { self.delegate?.peer(self, didGenerate: c) }
+    }
+
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {
+        // Host side: channels created by the client.
+        queue.async {
+            dataChannel.delegate = self
+            if dataChannel.label == ChannelLabel.unreliable { self.unreliable = dataChannel }
+            if dataChannel.label == ChannelLabel.reliable { self.reliable = dataChannel }
+            self.checkChannelsOpen()
+        }
+    }
+
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCPeerConnectionState) {
+        debugLog("\(role) connection state \(newState.rawValue)")
+        let s: PeerLinkState
+        switch newState {
+        case .new: s = .new
+        case .connecting: s = .connecting
+        case .connected: s = .connected
+        case .disconnected: s = .disconnected
+        case .failed: s = .failed
+        case .closed: s = .closed
+        @unknown default: s = .failed
+        }
+        queue.async { self.delegate?.peer(self, didChange: s) }
+    }
+
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didAdd rtpReceiver: RTCRtpReceiver, streams mediaStreams: [RTCMediaStream]) {
+        debugLog("\(role) didAddReceiver track=\(String(describing: rtpReceiver.track?.kind))")
+        if let track = rtpReceiver.track as? RTCVideoTrack {
+            queue.async { self.delegate?.peer(self, didReceiveVideoTrack: track) }
+        }
+    }
+}
+
+extension PeerSession: RTCDataChannelDelegate {
+    public func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {
+        queue.async { self.checkChannelsOpen() }
+    }
+
+    public func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
+        guard let msg = try? FHChannelMessage(serializedBytes: buffer.data) else { return }
+        queue.async { self.delegate?.peer(self, didReceive: msg) }
+    }
+}

@@ -1,0 +1,163 @@
+# Progress
+
+Newest first. Each milestone ends with passing tests. The MVP goal table at the
+bottom tracks each acceptance check and the evidence for it.
+
+## Worker deployed to production (2026-11-27) ✅
+
+- **Deploy from scratch:** `scripts/deploy-worker.sh`, run after `wrangler login`. No other manual steps.
+  - It created D1 `farhand` (`96ea992a-…`) and applied the schema.
+  - All 29 tests passed, then it deployed.
+  - It registered `farhand.pmnotes.ai` as a Workers custom domain, which created the DNS record and certificate automatically.
+  - It generated `TOKEN_SECRET`, and the smoke test passed.
+- **Live checks:** `/pair` returns 200, the AASA file is served, and `/api/v1/ice` without a token returns 401.
+- **Swift ↔ production Worker** (`LiveWorkerTests` with `FARHAND_WORKER_URL=https://farhand.pmnotes.ai/api/v1`), **3 of 3 runs pass**. Each run covers: auth, the host room (Durable Object), QR invite, SAS matching on both sides, approve, D1 pairing, the host listed online, a signed offer and answer through the room, video, key input reaching the host, and revoke ending the session and removing access.
+  - Pairing protocol: **341–424 ms**.
+  - First frame: **329–354 ms**. Signaling crosses the internet to Cloudflare; the media path is local loopback.
+- **Not done:** TURN secrets aren't set yet, so `/ice` is STUN-only until you create the Realtime TURN key (setup.md §1 step 3). `APPLE_TEAM_ID` is still empty, so the AASA file shows `TEAMID`. The test runs left six test devices (named "Test Mac" and "Test iPhone") in D1; they're harmless.
+
+## M2–M4: Apple packages, Mac host and client, iPhone app (2026-11-27) ✅ automated, ⏳ hardware
+
+**FarhandCore** (shared Swift)
+- Device identity (Keychain, or a file fallback for unsigned builds).
+- Signed peer messages, with checks for key, signature, recipient, ±120 s skew and replay.
+- QR pairing (MAC, signatures, 6-digit SAS).
+- Worker API client and room WebSocket client with heartbeat and backoff.
+- WebRTC wrapper: H.264 forced first with the level raised to 5.2, VideoToolbox encode and decode, and data channels `fh-u` (unreliable) and `fh-r` (reliable).
+- HostService and ClientSession, with ICE restart on network change.
+- Trust is split into `trusted-clients.json` and `trusted-hosts.json`. Without the split, a Mac you paired *to* could have controlled *you*. A test covers this.
+- **20 tests** (one skips unless a Worker URL is set):
+  - vectors cross-checked with Node;
+  - pairing flow;
+  - loopback sessions: tampered offer rejected end to end, revoked device refused, server refuses unpaired device, revoke ends a live session, ICE restart recovers, paused host rejects;
+  - the live Worker test.
+
+**FarhandClient** (shared by the iPhone app and the Mac client)
+- Metal NV12/I420 renderer (BT.709). It keeps the last frame, so a stall freezes the picture instead of going black.
+- Viewport math: fit/1:1, zoom around an anchor, pan clamping, follow-cursor.
+- Gesture interpreter for trackpad and touch modes:
+  - tap, double-tap (clickCount 2), two-finger tap for right-click, two-finger natural scroll with momentum;
+  - double-tap-and-hold drag, long-press right-click;
+  - pinch zoom around the cursor.
+- Key mapping: macOS kVK→HID, generated from the protocol table; iOS UIKey HID; left/right modifiers; sticky ⌘⌥⌃⇧.
+- Session model, client directory (pairing, online status), snapshot store (blurred last frame while connecting), theme tokens, Relayed badge, stats HUD.
+- In release builds, a pairing QR can't redirect the app to another server.
+- **29 tests**, including a real offscreen Metal render that checks colour conversion within ±3 and that the letterbox stays dark.
+
+**FarhandHost** (macOS)
+- ScreenCaptureKit capture:
+  - NV12 output, scaled on the GPU to the quality profile, into a WebRTC screencast source;
+  - on a static screen, the last frame is re-sent at 5 fps, so keyframe requests and new viewers always get a picture;
+  - the cursor is drawn into the video only for phone clients (a Mac client uses its own zero-latency cursor);
+  - Farhand's own windows are left out of the capture.
+- CGEvent injector:
+  - absolute moves and drags, clicks with clickCount, pixel scroll with phase and momentum;
+  - HID→kVK keys with the Fn and numpad flags real keyboards set;
+  - Ctrl↔⌘ swap, Unicode text, clipboard;
+  - `releaseAll` lifts held keys and buttons, so nothing stays stuck.
+- Permissions (Screen Recording, Accessibility, login item) with deep links. Carbon global hotkey ⌃⌥⌘. Display-sleep assertion.
+- **13 tests**. `CaptureE2ETests` runs real ScreenCaptureKit → H.264 → decode and skips unless the test runner has Screen Recording.
+
+**Mac app** (`apple/Apps/Mac`, XcodeGen target `FarhandMac`)
+- Menu bar app with launch at login.
+- Onboarding checklist, pairing window (QR, copy link, countdown, SAS approve or reject).
+- Menu: status line, amber "Controlled from <device>" state, End Session, Pause, Paired devices with Revoke.
+- While a session is live: an amber pill at the top of the screen that ignores the mouse, the global hotkey, and a display-sleep assertion.
+- Client window:
+  - absolute pointer, fit/1:1, full screen, quality menu;
+  - optional ⌘Tab and system-shortcut passthrough through a CGEventTap;
+  - ⌃⌥⌘. releases the keyboard;
+  - clipboard is pushed when the window gains focus.
+- Settings: swap Ctrl/⌘, force relay. Sparkle starts only once a public key is set.
+
+**iPhone app** (`apple/Apps/iOS`, target `FarhandiOS`)
+- Home: host cards with the last screenshot and online state.
+- QR scanner (AVFoundation) and universal link or `farhand://` pairing, with an SAS screen.
+- Full-screen session:
+  - raw multi-touch fed to the interpreter;
+  - soft keyboard through UIKeyInput, and a hardware keyboard through UIPress HID codes;
+  - floating toolbar: keyboard, sticky ⌘⌥⌃⇧, special keys row, trackpad/touch toggle, quality, End;
+  - a light haptic on the first frame; the idle timer is off during a session.
+
+**Worker**
+- Added `/appcast.xml` and `/downloads/*`, served from an optional R2 bucket for Sparkle. **29 tests.**
+
+**Measured** (this Mac, Apple silicon, in-process with the WebRTC loopback adapter):
+
+| What | Result |
+|---|---|
+| Live Worker (`wrangler dev`: real WebSocket, D1, Durable Object), QR → SAS on both sides → approve → paired | **74 ms** |
+| First decoded frame after connect | **217–358 ms** |
+| Synthetic loopback, 1920×1080 at 60 fps, H.264 (VideoToolbox) | first frame 229–244 ms |
+| Synthetic loopback, data-channel round trip | median 0.2 ms |
+| Synthetic loopback, estimated video latency | ~29 ms |
+
+**Builds:** `scripts/build-apps.sh` builds FarhandMac and FarhandiOS (simulator) unsigned, with **0 warnings**. One line from Apple's AppIntents metadata tool is filtered, because it is a tool log message and not a diagnostic. The iPhone app was launched in the iOS 27.2 simulator, and the home screen renders as designed.
+
+**One command:** `scripts/test-all.sh` runs the protocol vectors, worker typecheck and tests, all Swift tests with a zero-warning gate, the live Swift↔Worker test against `wrangler dev`, and both app builds. Everything passes.
+
+**Client → host input, end to end** (`FarhandHost/ClientToHostInputTests`, 5 tests). Input goes from the client UI layer through a signed WebRTC session into the real `InputInjector`, which posts to a recording sink.
+- **Mac client:**
+  - the absolute pointer lands at exact display coordinates through the letterbox;
+  - double-click carries clickCount 2;
+  - ⌘C keeps the correct flags, and ⌘ is released afterwards;
+  - scroll direction is correct;
+  - **every mapped macOS key** round-trips kVK→HID→kVK to the same key, in order.
+- **iPhone client:**
+  - tap → click, two-finger tap → right-click;
+  - two-finger swipe → scroll in the natural direction;
+  - one-finger move → pointer move;
+  - sticky ⌘ + "a" → ⌘A, then ⌘ is released;
+  - Unicode text and backspace arrive correctly.
+- **Swap Ctrl/⌘:** Ctrl-C arrives as ⌘C.
+- **Hotkey end:** returns in under 1 s and releases a held Shift and mouse button on the host.
+
+**Waiting on you** (see `docs/setup.md`, `docs/verification.md`):
+- Cloudflare login, TURN key and deploy.
+- Apple Team ID and signing, Developer ID, notarization profile, Sparkle key.
+- Screen Recording for the real-capture test.
+- Measurements on real devices over Wi-Fi, 5G and NAT.
+
+## M1 — Protocol + Worker (2026-11-27) ✅
+
+**Protocol** (`/protocol`)
+- Five proto files cover the whole contract: common, signaling, peer (signed), pairing, data channel.
+- `scripts/codegen.sh` generates JS (reference tools), TS (Worker) and Swift (FarhandCore) from them.
+- The Node reference implementation (`protocol/tools/farhand.mjs`) covers Ed25519/X25519, signed peer messages, pairing MAC/signatures/SAS, invite URL, auth signature, and seq compare.
+- Test vectors are generated deterministically: keys, 11 peer-message cases (4 valid; 7 that must be rejected: tampered SDP, flipped signature bit, impostor key, unpaired sender, revoked sender, wrong recipient, stale), replay, pairing (SAS `475344`), auth, 19 channel messages, 6 seq cases, 3 signaling frames, and the HID table (126 keys, with macOS kVK and Windows scan codes).
+- `npm run verify` checks the vectors from the JSON alone: **224 passed, 0 failed**.
+- README: primitives, REST API, room rules, pairing, signed SDP rules, data channels, video, versioning.
+
+**Worker** (`/worker`)
+- Routes: `/auth/challenge`, `/auth/token` (Ed25519 challenge–response → 1 h HMAC token), `/auth/apple` (RS256 JWKS verification, links to D1 `users`), `/me`, `/hosts`, `/pairings` GET/POST/DELETE, `/ice` (Cloudflare TURN `generate-ice-servers`, port 53 filtered, STUN fallback, `FORCE_RELAY` env / per-device / query), `/rooms/{host}/ws`, `/pair` landing page, AASA.
+- `HostRoom` Durable Object, using the hibernation API:
+  - Roles are host, client and pairing guest. Guests are allowed only while a pairing window is open, and the window caps at 600 s.
+  - Relay goes only client→host or host→client, and the server stamps the sender.
+  - Presence is broadcast, and the host's online state is written to D1.
+  - `ping`/`pong` auto-response. The alarm sweep drops sockets after 60 s of silence.
+  - A device that reconnects replaces its old socket. A revoked device is kicked at once.
+- D1 schema: `users`, `devices`, `pairings` (`migrations/0001_init.sql`).
+- **`npm test`: 28 passed**. Tests cover auth, room roles, the full pairing flow, relay rules, revoke-kick in < 1 s with reconnect refused, presence, heartbeat, the pairing window, TURN minting and fallback, Apple token checks, pages, and cross-implementation vectors (WebCrypto verifies Node signatures). `tsc --noEmit` is clean, and the `wrangler deploy --dry-run` bundle is 175 KiB.
+
+## MVP acceptance checks
+
+| # | Check | Status | Evidence |
+|---|---|---|---|
+| 1 | Fresh Mac → permissions → QR < 2 min; pairing < 30 s | 🟡 | Onboarding checklist and deep links built. Pairing protocol over the real Worker takes 74 ms. **App-level pairing timed (2026-11-27):** the iPhone app (Simulator) opened a real invite link against the production Worker and a headless host, and pairing finished **0.52 s** later, with the SAS approved automatically. A person reading and comparing the six digits adds a few seconds, still far under 30 s. Still needed: a timed run on a fresh Mac, from permissions to QR (verification.md §1). |
+| 2 | First frame < 2 s LAN, < 3 s 5G | ✅ | **Physical iPhone, read from the on-device metrics log (`docs/evidence/iphone-metrics-1048.jsonl`).** Wi-Fi/LAN: **617, 398, 419, 438, 495 and 816 ms** (limit 2 s), direct host-to-host path, 1920×1080 H.264, RTT 6 ms. Cellular, with Wi-Fi off in Settings: **2235 and 1945 ms** (limit 3 s), TURN-relayed. 329–354 ms with signaling through the **production** Worker (media in-process); 606 ms even when forced through TURN. **Real ScreenCaptureKit capture** (CaptureE2ETests, Screen Recording granted): first frame 730 ms at 2560×1440. **iPhone app (Simulator) → production Worker → real-capture host, direct path** (`prflx/host`): first frame 890 ms, 1920×1080 H.264 (`docs/evidence/check2-direct-stats-ios-sim.png`). Still to do: the same on a physical iPhone on Wi-Fi and on 5G. |
+| 3 | Client on 5G, host behind NAT, no VPN | ✅ | **Verified 2026-11-27, 12:35–12:37:** the physical iPhone on cellular (`net=cellular`, Wi-Fi off) controlled this Mac behind the home router's NAT, with no VPN. ICE chose a TURN relay: local `prflx` (carrier NAT), remote `relay`, which is expected for carrier NAT to home NAT. RTT 57–99 ms, rising to about 270 ms late in one session as cellular conditions changed. Sessions ran 24 s and 50 s and ended by the user. Evidence: `docs/evidence/iphone-metrics-1048.jsonl`. Previous note: STUN and TURN wired (`/ice`). Needs a deployed Worker and a phone on 5G. |
+| 4 | FORCE_RELAY works via TURN, "Relayed" badge | ✅ | **Verified on screen against production (2026-11-27).** Cloudflare Realtime TURN key `farhand` is stored as Worker secrets. The iPhone app (Simulator) paired through the production Worker with a headless host running real ScreenCaptureKit (`ManualHostTests`), with **Always relay** on. The session showed the **Relayed** badge with stats `relayed relay/relay`, 1920×1080 at 56 fps H.264, rtt 11 ms, first frame 907 ms, 1406 frames, 0 dropped. Screenshots: `docs/evidence/check4-relayed-badge-ios.png`, `check4-relayed-stats-ios.png`. Automated: `FARHAND_FORCE_RELAY=1 … LiveWorkerTests` gives `path=relayed local=relay remote=relay`. |
+| 5 | LAN latency < 100 ms; 1080p+ 30–60 fps; input correct on iPhone + Mac | 🟡 | **Physical iPhone on Wi-Fi (12:32–12:34):** 1920×1080 H.264, direct LAN path, RTT 6–9 ms, decode 2–3 ms. It ran at **56–58 fps while the screen was changing** and dropped to about 5 fps when idle, because ScreenCaptureKit only sends changed frames. The latency estimate was 52–65 ms while active. It read about 237 ms when idle because the frame term used the idle fps; that's now floored at 30 fps (`SessionStatsTests`). Glass-to-glass and input on the device are still to do. Loopback 1080p60 H.264, ~29 ms estimated. Real SCK capture on this Mac: 2560×1440 at 23.8 fps on a mostly idle screen (SCK only delivers changed frames, so this is a floor, not a cap). Input is verified end to end, from both clients' UI layers to host CGEvents (`ClientToHostInputTests`, every key round-trips). Needs glass-to-glass measurement and fps while dragging, on devices. |
+| 6 | Wi-Fi ↔ 5G recovers < 5 s, frozen frame, never black | 🟡 | `testIceRestartRecovers` passes. The renderer keeps the last frame and a test checks it. The recovery time is shown in the HUD. Needs a real network switch. |
+| 7 | Tampered SDP rejected (automated); revoked can't connect; End/hotkey < 1 s | ✅ | Tampered SDP rejected end to end (loopback). Revoke tested against the live Worker and loopback. `endSessionNow` < 1 s is asserted. Hotkey wired through Carbon. |
+| 8 | Mac-to-Mac passes 2–7 | 🟡 | The Mac client shares FarhandClient and the same session stack. Pair with link. Needs a two-Mac run. |
+| 9 | Protocol README + vectors usable by a non-Swift client | ✅ | `protocol/tools` verifies all vectors from JSON (224 checks). |
+| 10 | Worker tests pass, zero-warning Swift builds, setup.md | 🟡 | Worker 29/29. Swift 69 tests (re-run 2026-11-27 after the liveness fix, `test-all.sh` green). The last-seen sweep fix is deployed (version 9c4c6586). Both apps build with 0 warnings. **The Worker deployed from scratch with setup.md and the script**, and the Swift end-to-end test passes against production. Team ID WM5L4JJN9A (found in the local Apple Development cert) is now set in `APPLE_TEAM_ID` and deployed; the AASA file lists both app IDs (2026-11-27). **Signed Debug builds succeed for both apps** with `DEVELOPMENT_TEAM=WM5L4JJN9A -allowProvisioningUpdates` (Mac: `TeamIdentifier=WM5L4JJN9A`; iOS: generic device build). Still to do: the Developer ID + notarization release (needs a Developer ID Application cert and a notary profile, setup.md §2b). |
+
+**Bug fixed during the Simulator run (2026-11-27):** the iPhone home screen left a newly paired host on "Checking…" indefinitely. Its poll loop captured the launch-time `scenePhase` (`.inactive`) and never refreshed. Now it is keyed on `scenePhase` with `.task(id:)`, and both clients refresh as soon as the host list changes. Verified: the card shows **Online** with a snapshot. Also confirmed on the physical iPhone at 12:15 (`docs/evidence/iphone-home-online.png`). At 12:20 the physical iPhone on Wi-Fi ran a live session against the signed Mac app on the latest build, and the Mac showed "Controlled from iPhone" (`docs/evidence/iphone-live-wifi-1220.png`). The iPhone app now writes per-session metrics on the device, read with `scripts/pull-iphone-metrics.sh` (verification.md), so the check 2, 3 and 6 numbers come from the phone itself.
+
+**Bugs fixed after the real-device run (2026-11-27):**
+- **Host stayed "Controlled" after the client vanished.** Killing the iPhone app (no End, no DTLS close) left the Mac controlled for more than 45 s. ICE needs about 30 s to go from `disconnected` to `failed`, and each state change restarted the 30 s grace timer. The fix: clients now send a 1 Hz heartbeat ping on the data channel. The host ends the session after 12 s with no inbound message (`HostService.livenessTimeout`), and `disconnected → failed` no longer restarts the grace timer. An ICE-restart offer resets the liveness window, so a network switch still recovers. Tested by `LoopbackTests.testSilentClientReleasesHost`, which releases in 2.3 s with a 2 s timeout. Verified on the real signed Farhand.app: the Simulator client was killed with `simctl terminate` and the Mac released after **10.2 s**, where before it was still controlled at 45 s.
+- **fps stat above 60** (75–83 on a 60 fps stream). libwebrtc's `framesPerSecond` is a short-window estimate that overshoots after bursts. `PeerSession.stats()` now counts frames decoded (client) or encoded (host) between samples.
+- **"Offline · seen 7 seconds ago" for a host stopped long ago.** In the Worker, a socket whose peer vanished stays half-closed in `getWebSockets()`. Every heartbeat sweep re-ran `onGone` on it and stamped `last_seen_at = now`. Sockets are now marked `gone` and handled once, a heartbeat timeout records the last sign of life rather than the sweep time, and the alarm stops once only gone sockets remain. The `room.test.ts` sweep test asserts both. Worker tests pass (29/29). Deployed 2026-11-27 (version 9c4c6586).
+- **A paired host the server didn't list stayed on "Checking…" forever** (for example after a revoke). `ClientDirectory.merge` now marks it Offline and keeps its last-seen time, tested by `HostStatusTests` (3 tests). The new iPhone build is installed on the device. Full suite green: FarhandClient now has 32 tests.

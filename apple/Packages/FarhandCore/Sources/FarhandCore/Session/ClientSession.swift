@@ -1,0 +1,456 @@
+import Foundation
+import Network
+import os
+@preconcurrency import WebRTC
+
+public enum ClientPhase: Equatable, Sendable {
+    case idle
+    case connecting(String)        // human-readable stage
+    case live
+    case reconnecting              // network changed; last frame stays on screen
+    case ended(FHEndReason)
+    case failed(String)
+}
+
+public protocol ClientSessionDelegate: AnyObject {
+    func client(_ session: ClientSession, didChange phase: ClientPhase)
+    func client(_ session: ClientSession, didReceiveVideo track: RTCVideoTrack)
+    func client(_ session: ClientSession, didReceive message: FHChannelMessage)
+    func client(_ session: ClientSession, didUpdate stats: SessionStats)
+}
+
+/// Timing marks for the acceptance checks (first frame, recovery).
+public struct ClientTimings: Sendable {
+    public var connectStarted: Date?
+    public var answerReceived: Date?
+    public var channelsOpen: Date?
+    public var firstFrame: Date?
+    public var lastRecoveryStarted: Date?
+    public var lastRecoveryMs: Double?
+
+    public var firstFrameMs: Double? {
+        guard let s = connectStarted, let f = firstFrame else { return nil }
+        return f.timeIntervalSince(s) * 1000
+    }
+}
+
+/// Client side of a Farhand session: signed offer/answer over the room,
+/// WebRTC media + input channels, automatic ICE restart on network changes.
+public final class ClientSession: NSObject, @unchecked Sendable {
+    public let host: TrustedPeer
+    public let identity: DeviceIdentity
+    public weak var delegate: ClientSessionDelegate?
+    public var delegateQueue: DispatchQueue = .main
+    public let queue = DispatchQueue(label: "farhand.client", qos: .userInteractive)
+    public var options = FHSessionOptions()
+
+    private let transport: SignalingTransport
+    private let iceProvider: () async throws -> IceConfig
+    private let verifier: PeerMessageVerifier
+    private var peerSession: PeerSession?
+    private var sessionID = Data.random(16).hex
+    private var offerSent = false
+    private var pendingLocalCandidates: [FHIceCandidate] = []
+    private var hostOnline = false
+    private var iceConfig: IceConfig?
+    private var started = false
+    private var answerTimer: DispatchWorkItem?
+    private var restartTimer: DispatchWorkItem?
+    private var statsTimer: DispatchSourceTimer?
+    private var pathMonitor: NWPathMonitor?
+    private var lastPathSignature = ""
+    private var moveSeq: UInt32 = 0
+    private var restarting = false
+    private var heartbeatID: UInt64 = 0
+    /// Tests turn this off to simulate a client that dies without saying goodbye.
+    var heartbeatEnabled = true
+    private let log = Logger(subsystem: "ai.pmnotes.farhand", category: "client")
+
+    public private(set) var timings = ClientTimings()
+    public private(set) var display: FHDisplayInfo?
+    public private(set) var phase: ClientPhase = .idle {
+        didSet {
+            guard phase != oldValue else { return }
+            let p = phase
+            delegateQueue.async { self.delegate?.client(self, didChange: p) }
+        }
+    }
+
+    public init(host: TrustedPeer, identity: DeviceIdentity, transport: SignalingTransport,
+                iceProvider: @escaping () async throws -> IceConfig) {
+        self.host = host
+        self.identity = identity
+        self.transport = transport
+        self.iceProvider = iceProvider
+        self.verifier = PeerMessageVerifier(receiverID: identity.deviceID)
+        super.init()
+        transport.transportDelegate = self
+    }
+
+    // MARK: - lifecycle
+
+    public func connect() {
+        queue.async {
+            guard !self.started else { return }
+            self.started = true
+            self.timings = ClientTimings(connectStarted: Date())
+            self.phase = .connecting("Reaching \(self.host.name)…")
+            self.transport.start()
+            Task {
+                do {
+                    let ice = try await self.iceProvider()
+                    self.queue.async { self.iceConfig = ice; self.tryOffer() }
+                } catch {
+                    self.queue.async { self.fail("Couldn't get network config: \(error.localizedDescription)") }
+                }
+            }
+            self.startPathMonitor()
+        }
+    }
+
+    /// End from the client side (End button). Fast path over the data channel, then signed via the room.
+    public func end() {
+        queue.async { self.teardown(sendEnd: true, phase: .ended(.user)) }
+    }
+
+    private func teardown(sendEnd: Bool, phase newPhase: ClientPhase) {
+        answerTimer?.cancel()
+        restartTimer?.cancel()
+        statsTimer?.cancel()
+        statsTimer = nil
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        if sendEnd, let ps = peerSession {
+            ps.send(Channel.releaseAll)
+            ps.send(Channel.end(.user))
+            var e = FHSessionEnd()
+            e.reason = .user
+            sendSigned(.end(e))
+        }
+        peerSession?.close()
+        peerSession = nil
+        // Give the signed end a moment to leave before closing the socket.
+        let t = transport
+        queue.asyncAfter(deadline: .now() + 0.3) { t.stop() }
+        started = false
+        phase = newPhase
+    }
+
+    private func fail(_ message: String) {
+        log.error("session failed: \(message, privacy: .public)")
+        teardown(sendEnd: false, phase: .failed(message))
+    }
+
+    // MARK: - input
+
+    /// Absolute pointer position, normalized 0...1. Unreliable channel.
+    public func move(x: Float, y: Float) {
+        queue.async {
+            self.moveSeq &+= 1
+            self.peerSession?.send(Channel.move(seq: self.moveSeq, x: x, y: y), reliable: false)
+        }
+    }
+
+    public func send(_ message: FHChannelMessage) {
+        queue.async { self.peerSession?.send(message) }
+    }
+
+    public func setQuality(_ preset: FHQualityPreset) {
+        var q = FHVideoQuality()
+        q.preset = preset
+        options.quality = q
+        var c = FHChannelMessage()
+        c.quality = q
+        send(c)
+    }
+
+    /// Manual "reconnect": ICE restart on the existing session (frozen frame stays up).
+    public func reconnect() {
+        queue.async {
+            self.transport.reconnectNow()
+            self.iceRestart(reason: "manual")
+        }
+    }
+
+    /// Called by the renderer when the first decoded frame is drawn.
+    public func markFirstFrame() {
+        queue.async {
+            if self.timings.firstFrame == nil { self.timings.firstFrame = Date() }
+            if let r = self.timings.lastRecoveryStarted {
+                self.timings.lastRecoveryMs = Date().timeIntervalSince(r) * 1000
+                self.timings.lastRecoveryStarted = nil
+            }
+        }
+    }
+
+    // MARK: - negotiation (queue)
+
+    private func tryOffer() {
+        guard started, peerSession == nil, hostOnline, let ice = iceConfig else { return }
+        if case .connected(let role) = transport.state, role != .client {
+            return fail(role == .pairingGuest ? "This device isn't paired with \(host.name)." : "Unexpected role")
+        }
+        var ice2 = ice
+        if options.forceRelay { ice2.forceRelay = true }
+        options.forceRelay = ice2.forceRelay
+        let ps = PeerSession(role: .client, ice: ice2, queue: queue, delegate: self)
+        peerSession = ps
+        offerSent = false
+        phase = .connecting("Starting secure session…")
+        let opts = options
+        Task {
+            do {
+                let sdp = try await ps.makeOffer()
+                self.queue.async {
+                    guard self.peerSession === ps else { return }
+                    var o = FHSessionOffer()
+                    o.sdp = sdp
+                    o.options = opts
+                    self.sendSigned(.offer(o))
+                    self.offerSent = true
+                    for c in self.pendingLocalCandidates { self.sendSigned(.ice(c)) }
+                    self.pendingLocalCandidates.removeAll()
+                    self.armAnswerTimer()
+                }
+            } catch {
+                self.queue.async { self.fail("Couldn't start WebRTC: \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    private func armAnswerTimer() {
+        answerTimer?.cancel()
+        let t = DispatchWorkItem { [weak self] in
+            guard let self, self.timings.answerReceived == nil else { return }
+            self.fail("\(self.host.name) didn't answer. Is Farhand running there?")
+        }
+        answerTimer = t
+        queue.asyncAfter(deadline: .now() + 10, execute: t)
+    }
+
+    private func iceRestart(reason: String) {
+        guard let ps = peerSession, !restarting, timings.answerReceived != nil else { return }
+        restarting = true
+        log.info("ICE restart: \(reason, privacy: .public)")
+        if timings.lastRecoveryStarted == nil { timings.lastRecoveryStarted = Date() }
+        phase = .reconnecting
+        let opts = options
+        Task {
+            do {
+                let sdp = try await ps.makeOffer(iceRestart: true)
+                self.queue.async {
+                    var o = FHSessionOffer()
+                    o.sdp = sdp
+                    o.iceRestart = true
+                    o.options = opts
+                    self.sendSigned(.offer(o))
+                }
+            } catch {
+                self.queue.async { self.restarting = false }
+            }
+        }
+        // If no recovery within 30 s, give up (host does the same).
+        restartTimer?.cancel()
+        let t = DispatchWorkItem { [weak self] in
+            guard let self, case .reconnecting = self.phase else { return }
+            self.fail("Lost connection to \(self.host.name).")
+        }
+        restartTimer = t
+        queue.asyncAfter(deadline: .now() + 30, execute: t)
+        // Retry the restart every 4 s while still disconnected.
+        queue.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, case .reconnecting = self.phase else { return }
+            self.restarting = false
+            self.iceRestart(reason: "retry")
+        }
+    }
+
+    private func recovered(_ session: PeerSession) {
+        guard session === peerSession else { return }
+        restarting = false
+        restartTimer?.cancel()
+        phase = .live
+        startStats()
+        if timings.lastRecoveryStarted != nil {
+            // Recovery completes when frames flow again; ask for a keyframe to speed it up.
+            session.send(Channel.keyframeRequest)
+        }
+    }
+
+    private func sendSigned(_ kind: FHPeerMessageBody.OneOf_Kind) {
+        let body = PeerMessages.body(from: identity.deviceID, to: host.deviceID, sessionID: sessionID, kind: kind)
+        guard let wire = try? PeerMessages.sign(body, with: identity) else { return }
+        transport.relay(to: host.deviceID, payload: wire)
+    }
+
+    private func handleRelay(_ relay: FHRelay) {
+        let result = verifier.verify(relay.payload) { [host] id in id == host.deviceID ? host.ed25519 : nil }
+        guard case .success(let body) = result, body.fromDeviceID == relay.fromDeviceID else {
+            if case .failure(let e) = result { log.error("dropped peer message: \(e.code, privacy: .public)") }
+            return
+        }
+        guard body.sessionID == sessionID || body.sessionID.isEmpty else { return }
+        switch body.kind {
+        case .answer(let a)?:
+            guard let ps = peerSession else { return }
+            if timings.answerReceived == nil {
+                timings.answerReceived = Date()
+                answerTimer?.cancel()
+                if a.hasDisplay { display = a.display }
+                phase = .connecting("Connecting video…")
+            }
+            let isRestart = restarting
+            Task {
+                do {
+                    try await ps.applyAnswer(sdp: a.sdp)
+                    // An ICE restart on a link that never dropped doesn't produce a new
+                    // "connected" event, so finish recovery here.
+                    if isRestart, ps.isConnected { self.queue.async { self.recovered(ps) } }
+                } catch {
+                    self.queue.async { self.fail("Bad answer from host: \(error.localizedDescription)") }
+                }
+            }
+        case .ice(let c)?:
+            peerSession?.addRemoteCandidate(c)
+        case .reject(let r)?:
+            fail(Self.describe(r))
+        case .end(let e)?:
+            teardown(sendEnd: false, phase: .ended(e.reason))
+        default:
+            break
+        }
+    }
+
+    static func describe(_ r: FHSessionReject) -> String {
+        switch r.reason {
+        case .notPaired: "This device is no longer paired. Pair again from the Mac."
+        case .hostPaused: "Hosting is paused on that Mac."
+        case .permissionsMissing: "That Mac needs Screen Recording and Accessibility permission."
+        case .busy: "That Mac is busy."
+        default: r.message.isEmpty ? "The Mac refused the connection." : r.message
+        }
+    }
+
+    // MARK: - network changes
+
+    private func startPathMonitor() {
+        let m = NWPathMonitor()
+        m.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let sig = path.availableInterfaces.map { "\($0.type)-\($0.name)" }.joined(separator: ",") + "|\(path.status)"
+            self.queue.async {
+                defer { self.lastPathSignature = sig }
+                guard !self.lastPathSignature.isEmpty, sig != self.lastPathSignature, path.status == .satisfied else { return }
+                // Interface set changed (Wi-Fi <-> cellular): refresh signaling + ICE right away.
+                self.transport.reconnectNow()
+                if self.peerSession != nil, self.timings.answerReceived != nil { self.iceRestart(reason: "path change") }
+            }
+        }
+        m.start(queue: queue)
+        pathMonitor = m
+    }
+
+    private func startStats() {
+        guard statsTimer == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 0.5, repeating: 1)
+        t.setEventHandler { [weak self] in
+            guard let self, let ps = self.peerSession else { return }
+            // Heartbeat: lets the host notice a client that vanished without a goodbye.
+            if self.heartbeatEnabled {
+                self.heartbeatID &+= 1
+                ps.send(Channel.ping(id: self.heartbeatID))
+            }
+            Task {
+                let s = await ps.stats()
+                self.delegateQueue.async { self.delegate?.client(self, didUpdate: s) }
+            }
+        }
+        t.resume()
+        statsTimer = t
+    }
+}
+
+extension ClientSession: SignalingTransportDelegate {
+    public func transport(_ transport: SignalingTransport, didChange state: SignalingState) {
+        queue.async {
+            switch state {
+            case .rejected(let why):
+                self.fail(why == "revoked" ? "This device was removed by \(self.host.name)." : "This device isn't paired with \(self.host.name).")
+            case .reconnecting:
+                if case .connecting = self.phase { self.phase = .connecting("Reaching \(self.host.name)…") }
+            default:
+                break
+            }
+        }
+    }
+
+    public func transport(_ transport: SignalingTransport, didReceive frame: FHSignalingFrame) {
+        queue.async {
+            switch frame.kind {
+            case .welcome(let w)?:
+                self.hostOnline = w.hostOnline
+                if !w.hostOnline, self.peerSession == nil { self.phase = .connecting("Waiting for \(self.host.name) to come online…") }
+                self.tryOffer()
+            case .presence(let p)?:
+                if p.peer.deviceID == self.host.deviceID {
+                    self.hostOnline = p.online
+                    self.tryOffer()
+                }
+            case .relay(let r)?:
+                self.handleRelay(r)
+            default:
+                break
+            }
+        }
+    }
+}
+
+extension ClientSession: PeerSessionDelegate {
+    public func peer(_ session: PeerSession, didGenerate candidate: FHIceCandidate) {
+        guard session === peerSession else { return }
+        if offerSent { sendSigned(.ice(candidate)) } else { pendingLocalCandidates.append(candidate) }
+    }
+
+    public func peer(_ session: PeerSession, didChange state: PeerLinkState) {
+        guard session === peerSession else { return }
+        switch state {
+        case .connected:
+            recovered(session)
+        case .disconnected:
+            // Brief blips are common; restart if not back within a second.
+            queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, self.peerSession === session else { return }
+                if case .live = self.phase { self.iceRestart(reason: "disconnected") }
+            }
+        case .failed:
+            iceRestart(reason: "failed")
+        case .closed:
+            if case .live = phase { teardown(sendEnd: false, phase: .ended(.unspecified)) }
+        default:
+            break
+        }
+    }
+
+    public func peer(_ session: PeerSession, didReceive message: FHChannelMessage) {
+        guard session === peerSession else { return }
+        switch message.kind {
+        case .end(let e)?:
+            teardown(sendEnd: false, phase: .ended(e.reason))
+            return
+        case .display(let d)?:
+            display = d
+        default:
+            break
+        }
+        delegateQueue.async { self.delegate?.client(self, didReceive: message) }
+    }
+
+    public func peer(_ session: PeerSession, didReceiveVideoTrack track: RTCVideoTrack) {
+        delegateQueue.async { self.delegate?.client(self, didReceiveVideo: track) }
+    }
+
+    public func peerChannelsDidOpen(_ session: PeerSession) {
+        if timings.channelsOpen == nil { timings.channelsOpen = Date() }
+    }
+}

@@ -1,0 +1,795 @@
+{
+  "description": "USB HID page 0x07 usages Farhand uses. mac_vk = Carbon kVK_* code the macOS host injects; win_scan = PC set-1 scan code for a Windows client (0xE0xx = E0-prefixed). null = none.",
+  "keys": [
+    {
+      "usage": 4,
+      "name": "A",
+      "mac_vk": 0,
+      "win_scan": 30
+    },
+    {
+      "usage": 5,
+      "name": "B",
+      "mac_vk": 11,
+      "win_scan": 48
+    },
+    {
+      "usage": 6,
+      "name": "C",
+      "mac_vk": 8,
+      "win_scan": 46
+    },
+    {
+      "usage": 7,
+      "name": "D",
+      "mac_vk": 2,
+      "win_scan": 32
+    },
+    {
+      "usage": 8,
+      "name": "E",
+      "mac_vk": 14,
+      "win_scan": 18
+    },
+    {
+      "usage": 9,
+      "name": "F",
+      "mac_vk": 3,
+      "win_scan": 33
+    },
+    {
+      "usage": 10,
+      "name": "G",
+      "mac_vk": 5,
+      "win_scan": 34
+    },
+    {
+      "usage": 11,
+      "name": "H",
+      "mac_vk": 4,
+      "win_scan": 35
+    },
+    {
+      "usage": 12,
+      "name": "I",
+      "mac_vk": 34,
+      "win_scan": 23
+    },
+    {
+      "usage": 13,
+      "name": "J",
+      "mac_vk": 38,
+      "win_scan": 36
+    },
+    {
+      "usage": 14,
+      "name": "K",
+      "mac_vk": 40,
+      "win_scan": 37
+    },
+    {
+      "usage": 15,
+      "name": "L",
+      "mac_vk": 37,
+      "win_scan": 38
+    },
+    {
+      "usage": 16,
+      "name": "M",
+      "mac_vk": 46,
+      "win_scan": 50
+    },
+    {
+      "usage": 17,
+      "name": "N",
+      "mac_vk": 45,
+      "win_scan": 49
+    },
+    {
+      "usage": 18,
+      "name": "O",
+      "mac_vk": 31,
+      "win_scan": 24
+    },
+    {
+      "usage": 19,
+      "name": "P",
+      "mac_vk": 35,
+      "win_scan": 25
+    },
+    {
+      "usage": 20,
+      "name": "Q",
+      "mac_vk": 12,
+      "win_scan": 16
+    },
+    {
+      "usage": 21,
+      "name": "R",
+      "mac_vk": 15,
+      "win_scan": 19
+    },
+    {
+      "usage": 22,
+      "name": "S",
+      "mac_vk": 1,
+      "win_scan": 31
+    },
+    {
+      "usage": 23,
+      "name": "T",
+      "mac_vk": 17,
+      "win_scan": 20
+    },
+    {
+      "usage": 24,
+      "name": "U",
+      "mac_vk": 32,
+      "win_scan": 22
+    },
+    {
+      "usage": 25,
+      "name": "V",
+      "mac_vk": 9,
+      "win_scan": 47
+    },
+    {
+      "usage": 26,
+      "name": "W",
+      "mac_vk": 13,
+      "win_scan": 17
+    },
+    {
+      "usage": 27,
+      "name": "X",
+      "mac_vk": 7,
+      "win_scan": 45
+    },
+    {
+      "usage": 28,
+      "name": "Y",
+      "mac_vk": 16,
+      "win_scan": 21
+    },
+    {
+      "usage": 29,
+      "name": "Z",
+      "mac_vk": 6,
+      "win_scan": 44
+    },
+    {
+      "usage": 30,
+      "name": "1",
+      "mac_vk": 18,
+      "win_scan": 2
+    },
+    {
+      "usage": 31,
+      "name": "2",
+      "mac_vk": 19,
+      "win_scan": 3
+    },
+    {
+      "usage": 32,
+      "name": "3",
+      "mac_vk": 20,
+      "win_scan": 4
+    },
+    {
+      "usage": 33,
+      "name": "4",
+      "mac_vk": 21,
+      "win_scan": 5
+    },
+    {
+      "usage": 34,
+      "name": "5",
+      "mac_vk": 23,
+      "win_scan": 6
+    },
+    {
+      "usage": 35,
+      "name": "6",
+      "mac_vk": 22,
+      "win_scan": 7
+    },
+    {
+      "usage": 36,
+      "name": "7",
+      "mac_vk": 26,
+      "win_scan": 8
+    },
+    {
+      "usage": 37,
+      "name": "8",
+      "mac_vk": 28,
+      "win_scan": 9
+    },
+    {
+      "usage": 38,
+      "name": "9",
+      "mac_vk": 25,
+      "win_scan": 10
+    },
+    {
+      "usage": 39,
+      "name": "0",
+      "mac_vk": 29,
+      "win_scan": 11
+    },
+    {
+      "usage": 40,
+      "name": "Return",
+      "mac_vk": 36,
+      "win_scan": 28
+    },
+    {
+      "usage": 41,
+      "name": "Escape",
+      "mac_vk": 53,
+      "win_scan": 1
+    },
+    {
+      "usage": 42,
+      "name": "Backspace",
+      "mac_vk": 51,
+      "win_scan": 14
+    },
+    {
+      "usage": 43,
+      "name": "Tab",
+      "mac_vk": 48,
+      "win_scan": 15
+    },
+    {
+      "usage": 44,
+      "name": "Space",
+      "mac_vk": 49,
+      "win_scan": 57
+    },
+    {
+      "usage": 45,
+      "name": "Minus",
+      "mac_vk": 27,
+      "win_scan": 12
+    },
+    {
+      "usage": 46,
+      "name": "Equal",
+      "mac_vk": 24,
+      "win_scan": 13
+    },
+    {
+      "usage": 47,
+      "name": "LeftBracket",
+      "mac_vk": 33,
+      "win_scan": 26
+    },
+    {
+      "usage": 48,
+      "name": "RightBracket",
+      "mac_vk": 30,
+      "win_scan": 27
+    },
+    {
+      "usage": 49,
+      "name": "Backslash",
+      "mac_vk": 42,
+      "win_scan": 43
+    },
+    {
+      "usage": 51,
+      "name": "Semicolon",
+      "mac_vk": 41,
+      "win_scan": 39
+    },
+    {
+      "usage": 52,
+      "name": "Quote",
+      "mac_vk": 39,
+      "win_scan": 40
+    },
+    {
+      "usage": 53,
+      "name": "Grave",
+      "mac_vk": 50,
+      "win_scan": 41
+    },
+    {
+      "usage": 54,
+      "name": "Comma",
+      "mac_vk": 43,
+      "win_scan": 51
+    },
+    {
+      "usage": 55,
+      "name": "Period",
+      "mac_vk": 47,
+      "win_scan": 52
+    },
+    {
+      "usage": 56,
+      "name": "Slash",
+      "mac_vk": 44,
+      "win_scan": 53
+    },
+    {
+      "usage": 57,
+      "name": "CapsLock",
+      "mac_vk": 57,
+      "win_scan": 58
+    },
+    {
+      "usage": 58,
+      "name": "F1",
+      "mac_vk": 122,
+      "win_scan": 59
+    },
+    {
+      "usage": 59,
+      "name": "F2",
+      "mac_vk": 120,
+      "win_scan": 60
+    },
+    {
+      "usage": 60,
+      "name": "F3",
+      "mac_vk": 99,
+      "win_scan": 61
+    },
+    {
+      "usage": 61,
+      "name": "F4",
+      "mac_vk": 118,
+      "win_scan": 62
+    },
+    {
+      "usage": 62,
+      "name": "F5",
+      "mac_vk": 96,
+      "win_scan": 63
+    },
+    {
+      "usage": 63,
+      "name": "F6",
+      "mac_vk": 97,
+      "win_scan": 64
+    },
+    {
+      "usage": 64,
+      "name": "F7",
+      "mac_vk": 98,
+      "win_scan": 65
+    },
+    {
+      "usage": 65,
+      "name": "F8",
+      "mac_vk": 100,
+      "win_scan": 66
+    },
+    {
+      "usage": 66,
+      "name": "F9",
+      "mac_vk": 101,
+      "win_scan": 67
+    },
+    {
+      "usage": 67,
+      "name": "F10",
+      "mac_vk": 109,
+      "win_scan": 68
+    },
+    {
+      "usage": 68,
+      "name": "F11",
+      "mac_vk": 103,
+      "win_scan": 87
+    },
+    {
+      "usage": 69,
+      "name": "F12",
+      "mac_vk": 111,
+      "win_scan": 88
+    },
+    {
+      "usage": 70,
+      "name": "PrintScreen",
+      "mac_vk": 105,
+      "win_scan": 57399
+    },
+    {
+      "usage": 71,
+      "name": "ScrollLock",
+      "mac_vk": 107,
+      "win_scan": 70
+    },
+    {
+      "usage": 72,
+      "name": "Pause",
+      "mac_vk": 113,
+      "win_scan": null
+    },
+    {
+      "usage": 73,
+      "name": "Insert",
+      "mac_vk": 114,
+      "win_scan": 57426
+    },
+    {
+      "usage": 74,
+      "name": "Home",
+      "mac_vk": 115,
+      "win_scan": 57415
+    },
+    {
+      "usage": 75,
+      "name": "PageUp",
+      "mac_vk": 116,
+      "win_scan": 57417
+    },
+    {
+      "usage": 76,
+      "name": "DeleteForward",
+      "mac_vk": 117,
+      "win_scan": 57427
+    },
+    {
+      "usage": 77,
+      "name": "End",
+      "mac_vk": 119,
+      "win_scan": 57423
+    },
+    {
+      "usage": 78,
+      "name": "PageDown",
+      "mac_vk": 121,
+      "win_scan": 57425
+    },
+    {
+      "usage": 79,
+      "name": "RightArrow",
+      "mac_vk": 124,
+      "win_scan": 57421
+    },
+    {
+      "usage": 80,
+      "name": "LeftArrow",
+      "mac_vk": 123,
+      "win_scan": 57419
+    },
+    {
+      "usage": 81,
+      "name": "DownArrow",
+      "mac_vk": 125,
+      "win_scan": 57424
+    },
+    {
+      "usage": 82,
+      "name": "UpArrow",
+      "mac_vk": 126,
+      "win_scan": 57416
+    },
+    {
+      "usage": 83,
+      "name": "NumLockClear",
+      "mac_vk": 71,
+      "win_scan": 69
+    },
+    {
+      "usage": 84,
+      "name": "KeypadDivide",
+      "mac_vk": 75,
+      "win_scan": 57397
+    },
+    {
+      "usage": 85,
+      "name": "KeypadMultiply",
+      "mac_vk": 67,
+      "win_scan": 55
+    },
+    {
+      "usage": 86,
+      "name": "KeypadMinus",
+      "mac_vk": 78,
+      "win_scan": 74
+    },
+    {
+      "usage": 87,
+      "name": "KeypadPlus",
+      "mac_vk": 69,
+      "win_scan": 78
+    },
+    {
+      "usage": 88,
+      "name": "KeypadEnter",
+      "mac_vk": 76,
+      "win_scan": 57372
+    },
+    {
+      "usage": 89,
+      "name": "Keypad1",
+      "mac_vk": 83,
+      "win_scan": 79
+    },
+    {
+      "usage": 90,
+      "name": "Keypad2",
+      "mac_vk": 84,
+      "win_scan": 80
+    },
+    {
+      "usage": 91,
+      "name": "Keypad3",
+      "mac_vk": 85,
+      "win_scan": 81
+    },
+    {
+      "usage": 92,
+      "name": "Keypad4",
+      "mac_vk": 86,
+      "win_scan": 75
+    },
+    {
+      "usage": 93,
+      "name": "Keypad5",
+      "mac_vk": 87,
+      "win_scan": 76
+    },
+    {
+      "usage": 94,
+      "name": "Keypad6",
+      "mac_vk": 88,
+      "win_scan": 77
+    },
+    {
+      "usage": 95,
+      "name": "Keypad7",
+      "mac_vk": 89,
+      "win_scan": 71
+    },
+    {
+      "usage": 96,
+      "name": "Keypad8",
+      "mac_vk": 91,
+      "win_scan": 72
+    },
+    {
+      "usage": 97,
+      "name": "Keypad9",
+      "mac_vk": 92,
+      "win_scan": 73
+    },
+    {
+      "usage": 98,
+      "name": "Keypad0",
+      "mac_vk": 82,
+      "win_scan": 82
+    },
+    {
+      "usage": 99,
+      "name": "KeypadDecimal",
+      "mac_vk": 65,
+      "win_scan": 83
+    },
+    {
+      "usage": 100,
+      "name": "NonUSBackslash",
+      "mac_vk": 10,
+      "win_scan": 86
+    },
+    {
+      "usage": 101,
+      "name": "Application",
+      "mac_vk": 110,
+      "win_scan": 57437
+    },
+    {
+      "usage": 103,
+      "name": "KeypadEqual",
+      "mac_vk": 81,
+      "win_scan": null
+    },
+    {
+      "usage": 104,
+      "name": "F13",
+      "mac_vk": 105,
+      "win_scan": null
+    },
+    {
+      "usage": 105,
+      "name": "F14",
+      "mac_vk": 107,
+      "win_scan": null
+    },
+    {
+      "usage": 106,
+      "name": "F15",
+      "mac_vk": 113,
+      "win_scan": null
+    },
+    {
+      "usage": 107,
+      "name": "F16",
+      "mac_vk": 106,
+      "win_scan": null
+    },
+    {
+      "usage": 108,
+      "name": "F17",
+      "mac_vk": 64,
+      "win_scan": null
+    },
+    {
+      "usage": 109,
+      "name": "F18",
+      "mac_vk": 79,
+      "win_scan": null
+    },
+    {
+      "usage": 110,
+      "name": "F19",
+      "mac_vk": 80,
+      "win_scan": null
+    },
+    {
+      "usage": 111,
+      "name": "F20",
+      "mac_vk": 90,
+      "win_scan": null
+    },
+    {
+      "usage": 127,
+      "name": "Mute",
+      "mac_vk": 74,
+      "win_scan": 57376
+    },
+    {
+      "usage": 128,
+      "name": "VolumeUp",
+      "mac_vk": 72,
+      "win_scan": 57392
+    },
+    {
+      "usage": 129,
+      "name": "VolumeDown",
+      "mac_vk": 73,
+      "win_scan": 57390
+    },
+    {
+      "usage": 135,
+      "name": "International1Ro",
+      "mac_vk": 94,
+      "win_scan": 115
+    },
+    {
+      "usage": 137,
+      "name": "International3Yen",
+      "mac_vk": 93,
+      "win_scan": 125
+    },
+    {
+      "usage": 144,
+      "name": "Lang1Kana",
+      "mac_vk": 104,
+      "win_scan": null
+    },
+    {
+      "usage": 145,
+      "name": "Lang2Eisu",
+      "mac_vk": 102,
+      "win_scan": null
+    },
+    {
+      "usage": 224,
+      "name": "LeftControl",
+      "mac_vk": 59,
+      "win_scan": 29
+    },
+    {
+      "usage": 225,
+      "name": "LeftShift",
+      "mac_vk": 56,
+      "win_scan": 42
+    },
+    {
+      "usage": 226,
+      "name": "LeftAlt",
+      "mac_vk": 58,
+      "win_scan": 56
+    },
+    {
+      "usage": 227,
+      "name": "LeftGUI",
+      "mac_vk": 55,
+      "win_scan": 57435
+    },
+    {
+      "usage": 228,
+      "name": "RightControl",
+      "mac_vk": 62,
+      "win_scan": 57373
+    },
+    {
+      "usage": 229,
+      "name": "RightShift",
+      "mac_vk": 60,
+      "win_scan": 54
+    },
+    {
+      "usage": 230,
+      "name": "RightAlt",
+      "mac_vk": 61,
+      "win_scan": 57400
+    },
+    {
+      "usage": 231,
+      "name": "RightGUI",
+      "mac_vk": 54,
+      "win_scan": 57436
+    }
+  ],
+  "modifier_bits": {
+    "LeftControl": 1,
+    "LeftShift": 2,
+    "LeftAlt": 4,
+    "LeftGUI": 8,
+    "RightControl": 16,
+    "RightShift": 32,
+    "RightAlt": 64,
+    "RightGUI": 128
+  },
+  "swap_ctrl_cmd": {
+    "usages": [
+      {
+        "in": 224,
+        "out": 227
+      },
+      {
+        "in": 227,
+        "out": 224
+      },
+      {
+        "in": 228,
+        "out": 231
+      },
+      {
+        "in": 231,
+        "out": 228
+      },
+      {
+        "in": 4,
+        "out": 4
+      }
+    ],
+    "modifiers": [
+      {
+        "in": 1,
+        "out": 8
+      },
+      {
+        "in": 8,
+        "out": 1
+      },
+      {
+        "in": 9,
+        "out": 9
+      },
+      {
+        "in": 16,
+        "out": 128
+      },
+      {
+        "in": 128,
+        "out": 16
+      },
+      {
+        "in": 34,
+        "out": 34
+      },
+      {
+        "in": 255,
+        "out": 255
+      }
+    ]
+  }
+}

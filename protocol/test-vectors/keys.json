@@ -1,0 +1,29 @@
+{
+  "description": "Fixed device keys used by every other vector. device_id = hex(SHA-256(ed25519_public)[0..16]).",
+  "devices": [
+    {
+      "name": "host",
+      "ed25519_seed_hex": "4a44f9f5ee2357caf90f05d82765c97346ddb23068bff2db5035a9e1826eb1aa",
+      "ed25519_public_hex": "737cebd5626f53298198c8810be28bb41e3aac00f2bf3f96c1ee1052c2826d41",
+      "x25519_private_hex": "8d2211a194baa3e039ce99c85896dd08d827f0ba993fae8377dc4f0506d515e0",
+      "x25519_public_hex": "4a431713fb630db2615447082a0c5fb94654c444556683a8c5f5ba4b6389a559",
+      "device_id": "ce44a4bf3521c57c0fb26cb73a70275e"
+    },
+    {
+      "name": "client",
+      "ed25519_seed_hex": "42022c1370197a62d5537997d3ffcc22ae82c4c40f72c8583c749fe10527c929",
+      "ed25519_public_hex": "4f8c7ff817dda301cab67d43479b7466a4f1ad8caa6281286d8f330386e7bc17",
+      "x25519_private_hex": "a7b0207d8d5af441cc1675a1f42b8b2b4f6ff28823866cdf3dbb8e64db0ea09b",
+      "x25519_public_hex": "a2164b6e58fe144465d360c7a22e093cb8f0c853c60c505b1ef5079d243a880e",
+      "device_id": "2cd456567289bf7a715e649874959f13"
+    },
+    {
+      "name": "mallory (never paired)",
+      "ed25519_seed_hex": "09d812a3f546168bddd6f78abb15caead1fa474121b61fce59051200ee192f8d",
+      "ed25519_public_hex": "790c2a7bf7b72b8acca3afd97fcfbdf4b843c49b0e7fb22d55c543536f6e8b4b",
+      "x25519_private_hex": "3e55aa2bb82fcd708208077c1413b6fbb437e8c8591a8183fea1a204c10e62a8",
+      "x25519_public_hex": "5579416a7dfbe63e7789303f3c152e42094b646bfc89794eb57604a46acece27",
+      "device_id": "cf750f81cc4d68114f38ab45be2a11d2"
+    }
+  ]
+}

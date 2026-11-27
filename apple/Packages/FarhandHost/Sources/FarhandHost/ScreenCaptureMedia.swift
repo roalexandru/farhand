@@ -1,0 +1,229 @@
+import AppKit
+import CoreMedia
+import FarhandCore
+import Foundation
+import os
+@preconcurrency import ScreenCaptureKit
+@preconcurrency import WebRTC
+
+public enum CaptureError: Error, CustomStringConvertible {
+    case noDisplay
+    case permissionDenied
+    public var description: String {
+        switch self {
+        case .noDisplay: "No display to capture"
+        case .permissionDenied: "Screen Recording permission is missing"
+        }
+    }
+}
+
+/// HostMediaProvider for the Mac: ScreenCaptureKit (NV12, GPU-side scaling)
+/// into a WebRTC screencast source; VideoToolbox H.264 does the encoding.
+/// Static screens produce no new frames, so the last frame is re-sent at a
+/// low rate to keep the encoder able to answer keyframe requests.
+public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    public let injector: InputInjector
+    public let permissions: () -> PermissionsSnapshot
+    public var isPaused: () -> Bool = { false }
+    /// Sends host->client messages (cursor moves by the local user).
+    public var sendToClient: ((FHChannelMessage) -> Void)?
+    public var onError: ((String) -> Void)?
+
+    private let log = Logger(subsystem: "ai.pmnotes.farhand", category: "capture")
+    private let captureQueue = DispatchQueue(label: "farhand.capture", qos: .userInteractive)
+    private let lock = NSLock()
+    private var stream: SCStream?
+    private var source: RTCVideoSource?
+    private var capturer: RTCVideoCapturer?
+    private var lastBuffer: CVPixelBuffer?
+    private var lastFrameTime: CFTimeInterval = 0
+    private var repeatTimer: DispatchSourceTimer?
+    private var cursorTimer: DispatchSourceTimer?
+    private var lastSentCursor: CGPoint?
+    private var displayID: CGDirectDisplayID = CGMainDisplayID()
+    private var nativePixels = (width: 0, height: 0)
+    /// Mac clients draw their own (zero-latency) cursor; phones need it in the video.
+    private var cursorInVideo = true
+    private var profile = QualityProfile(maxWidth: 1920, fps: 60, maxBitrateBps: 8_000_000)
+    public private(set) var framesCaptured = 0
+
+    public init(injector: InputInjector = InputInjector(), permissions: @escaping () -> PermissionsSnapshot = { Permissions.snapshot() }) {
+        self.injector = injector
+        self.permissions = permissions
+    }
+
+    // MARK: HostMediaProvider
+
+    public func hostingBlockedReason() -> FHRejectReason? {
+        if isPaused() { return .hostPaused }
+        let p = permissions()
+        return p.screenRecording && p.accessibility ? nil : .permissionsMissing
+    }
+
+    public func startVideo(quality: FHVideoQuality, clientIsPhone: Bool) async throws -> HostVideo {
+        stopVideo()
+        guard permissions().screenRecording else { throw CaptureError.permissionDenied }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let main = CGMainDisplayID()
+        guard let display = content.displays.first(where: { $0.displayID == main }) ?? content.displays.first else { throw CaptureError.noDisplay }
+        displayID = display.displayID
+        cursorInVideo = clientIsPhone
+        let mode = CGDisplayCopyDisplayMode(display.displayID)
+        nativePixels = (mode?.pixelWidth ?? display.width * 2, mode?.pixelHeight ?? display.height * 2)
+        profile = QualityProfile.resolve(quality, nativeWidth: nativePixels.width, clientIsPhone: clientIsPhone)
+        let size = profile.outputSize(nativeWidth: nativePixels.width, nativeHeight: nativePixels.height)
+
+        let factory = WebRTCEngine.factory
+        let source = factory.videoSource(forScreenCast: true)
+        source.adaptOutputFormat(toWidth: Int32(size.width), height: Int32(size.height), fps: Int32(profile.fps))
+        let capturer = RTCVideoCapturer(delegate: source)
+        let track = factory.videoTrack(with: source, trackId: "screen0")
+
+        // Exclude Farhand's own windows (pairing, onboarding) from the stream.
+        let mine = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+        let filter = SCContentFilter(display: display, excludingApplications: mine, exceptingWindows: [])
+        let stream = SCStream(filter: filter, configuration: configuration(size), delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
+
+        install(source: source, capturer: capturer, stream: stream)
+
+        injector.displayBounds = CGDisplayBounds(display.displayID)
+        try await stream.startCapture()
+        startTimers()
+
+        var info = FHDisplayInfo()
+        info.displayID = display.displayID
+        info.widthPx = UInt32(size.width)
+        info.heightPx = UInt32(size.height)
+        info.widthPt = UInt32(display.width)
+        info.heightPt = UInt32(display.height)
+        info.name = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID }?.localizedName ?? "Display"
+        log.info("capture started \(size.width)x\(size.height)@\(self.profile.fps)")
+        return HostVideo(track: track, display: info, profile: profile)
+    }
+
+    private func install(source: RTCVideoSource, capturer: RTCVideoCapturer, stream: SCStream) {
+        lock.withLock {
+            self.source = source
+            self.capturer = capturer
+            self.stream = stream
+        }
+    }
+
+    private func configuration(_ size: (width: Int, height: Int)) -> SCStreamConfiguration {
+        let c = SCStreamConfiguration()
+        c.width = size.width
+        c.height = size.height
+        c.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(profile.fps))
+        c.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        c.colorSpaceName = CGColorSpace.sRGB
+        c.showsCursor = cursorInVideo
+        c.queueDepth = 5
+        c.scalesToFit = true
+        c.capturesAudio = false
+        return c
+    }
+
+    public func updateVideo(quality: FHVideoQuality, clientIsPhone: Bool) -> QualityProfile? {
+        lock.lock()
+        let stream = self.stream
+        lock.unlock()
+        guard let stream else { return nil }
+        profile = QualityProfile.resolve(quality, nativeWidth: nativePixels.width, clientIsPhone: clientIsPhone)
+        let size = profile.outputSize(nativeWidth: nativePixels.width, nativeHeight: nativePixels.height)
+        source?.adaptOutputFormat(toWidth: Int32(size.width), height: Int32(size.height), fps: Int32(profile.fps))
+        stream.updateConfiguration(configuration(size)) { [weak self] err in
+            if let err { self?.log.error("updateConfiguration: \(err.localizedDescription)") }
+        }
+        return profile
+    }
+
+    public func stopVideo() {
+        lock.lock()
+        let stream = self.stream
+        self.stream = nil
+        source = nil
+        capturer = nil
+        lastBuffer = nil
+        repeatTimer?.cancel(); repeatTimer = nil
+        cursorTimer?.cancel(); cursorTimer = nil
+        lock.unlock()
+        if let stream { stream.stopCapture { _ in } }
+    }
+
+    public func handle(input: FHChannelMessage, options: FHSessionOptions) {
+        injector.handle(input, options: options)
+    }
+
+    public func releaseAllInput() { injector.releaseAll() }
+
+    // MARK: SCStreamOutput
+
+    public func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sb.isValid,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let statusRaw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: statusRaw) == .complete,
+              let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+        deliver(pb)
+    }
+
+    public func stream(_ stream: SCStream, didStopWithError error: Error) {
+        log.error("stream stopped: \(error.localizedDescription)")
+        onError?(error.localizedDescription)
+    }
+
+    private func deliver(_ pb: CVPixelBuffer) {
+        lock.lock()
+        guard let source, let capturer else { lock.unlock(); return }
+        lastBuffer = pb
+        lastFrameTime = CACurrentMediaTime()
+        framesCaptured += 1
+        lock.unlock()
+        let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pb), rotation: ._0, timeStampNs: Int64(CACurrentMediaTime() * 1_000_000_000))
+        source.capturer(capturer, didCapture: frame)
+    }
+
+    // MARK: timers
+
+    private func startTimers() {
+        let t = DispatchSource.makeTimerSource(queue: captureQueue)
+        t.schedule(deadline: .now() + 0.2, repeating: 0.2)
+        t.setEventHandler { [weak self] in self?.repeatIfIdle() }
+        t.resume()
+        let c = DispatchSource.makeTimerSource(queue: .main)
+        c.schedule(deadline: .now() + 0.1, repeating: 0.1)
+        c.setEventHandler { [weak self] in self?.checkCursor() }
+        c.resume()
+        lock.lock()
+        repeatTimer = t
+        cursorTimer = c
+        lock.unlock()
+    }
+
+    /// Re-send the last frame when the screen is static (5 fps), so a new
+    /// client or a keyframe request after loss always gets a picture.
+    private func repeatIfIdle() {
+        lock.lock()
+        let pb = lastBuffer
+        let idle = CACurrentMediaTime() - lastFrameTime > 0.19
+        lock.unlock()
+        if idle, let pb { deliver(pb) }
+    }
+
+    /// Tell the client when the local user moved the cursor, so trackpad mode stays in sync.
+    private func checkCursor() {
+        guard let loc = CGEvent(source: nil)?.location else { return }
+        let b = injector.displayBounds
+        guard b.width > 0, b.contains(loc) else { return }
+        if let inj = injector.lastInjectedPoint, hypot(inj.x - loc.x, inj.y - loc.y) < 2 { return }
+        if let last = lastSentCursor, hypot(last.x - loc.x, last.y - loc.y) < 2 { return }
+        lastSentCursor = loc
+        var c = FHCursorPosition()
+        c.x = Float((loc.x - b.minX) / b.width)
+        c.y = Float((loc.y - b.minY) / b.height)
+        c.visible = true
+        var m = FHChannelMessage()
+        m.cursor = c
+        sendToClient?(m)
+    }
+}

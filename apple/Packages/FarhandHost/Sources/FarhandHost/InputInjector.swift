@@ -1,0 +1,224 @@
+import AppKit
+import CoreGraphics
+import FarhandCore
+import Foundation
+
+/// Where synthesized events go. The real one posts to the HID event tap;
+/// tests record them.
+public protocol EventSink: AnyObject {
+    func post(_ event: CGEvent)
+}
+
+public final class SystemEventSink: EventSink {
+    public init() {}
+    public func post(_ event: CGEvent) { event.post(tap: .cghidEventTap) }
+}
+
+/// Turns Farhand input messages into CGEvents on the captured display.
+/// Keeps track of held keys/buttons so `releaseAll` (session end, hotkey)
+/// never leaves a stuck modifier on the host.
+public final class InputInjector: @unchecked Sendable {
+    public let sink: EventSink
+    /// Global display bounds in points (top-left origin), the area normalized coordinates map to.
+    public var displayBounds: CGRect
+    private let source: CGEventSource?
+    private let lock = NSLock()
+
+    private var heldKeys = Set<UInt32>()        // HID usages after swap, as injected
+    private var heldButtons = Set<Int>()         // FHMouseButton raw values
+    private var lastPoint: CGPoint
+    private var lastClick: [Int: UInt32] = [:]
+    /// Last point we moved the cursor to (global points), to tell our moves from the local user's.
+    public private(set) var lastInjectedPoint: CGPoint?
+
+    public init(sink: EventSink = SystemEventSink(), displayBounds: CGRect = CGDisplayBounds(CGMainDisplayID())) {
+        self.sink = sink
+        self.displayBounds = displayBounds
+        self.lastPoint = CGPoint(x: displayBounds.midX, y: displayBounds.midY)
+        source = CGEventSource(stateID: .hidSystemState)
+        source?.localEventsSuppressionInterval = 0
+    }
+
+    // MARK: - entry point
+
+    public func handle(_ message: FHChannelMessage, options: FHSessionOptions) {
+        lock.lock()
+        defer { lock.unlock() }
+        switch message.kind {
+        case .pointerMove(let m)?: move(to: point(m.x, m.y))
+        case .pointerButton(let b)?: button(b)
+        case .scroll(let s)?: scroll(s)
+        case .key(let k)?: key(k, swap: options.swapCtrlCmd)
+        case .text(let t)?: text(t.text)
+        case .releaseAll?: releaseAllLocked()
+        case .clipboard(let c)?: setClipboard(c.text)
+        default: break
+        }
+    }
+
+    public func releaseAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        releaseAllLocked()
+    }
+
+    // MARK: - pointer
+
+    func point(_ x: Float, _ y: Float) -> CGPoint {
+        let nx = CGFloat(Channel.clamp01(x)), ny = CGFloat(Channel.clamp01(y))
+        // Stay inside the display: maxX/maxY themselves belong to the next display.
+        return CGPoint(x: min(displayBounds.minX + nx * displayBounds.width, displayBounds.maxX - 1),
+                       y: min(displayBounds.minY + ny * displayBounds.height, displayBounds.maxY - 1))
+    }
+
+    private func move(to p: CGPoint) {
+        lastPoint = p
+        lastInjectedPoint = p
+        let type: CGEventType
+        let button: CGMouseButton
+        if heldButtons.contains(FHMouseButton.left.rawValue) { type = .leftMouseDragged; button = .left }
+        else if heldButtons.contains(FHMouseButton.right.rawValue) { type = .rightMouseDragged; button = .right }
+        else if let other = heldButtons.first { type = .otherMouseDragged; button = CGMouseButton(rawValue: UInt32(other)) ?? .center }
+        else { type = .mouseMoved; button = .left }
+        guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button) else { return }
+        e.flags = currentFlags
+        sink.post(e)
+    }
+
+    private func button(_ b: FHPointerButton) {
+        let p = point(b.x, b.y)
+        if p != lastPoint { move(to: p) }
+        let raw = b.button.rawValue
+        let type: CGEventType
+        let cgButton: CGMouseButton
+        switch b.button {
+        case .left: type = b.down ? .leftMouseDown : .leftMouseUp; cgButton = .left
+        case .right: type = b.down ? .rightMouseDown : .rightMouseUp; cgButton = .right
+        default:
+            type = b.down ? .otherMouseDown : .otherMouseUp
+            cgButton = CGMouseButton(rawValue: UInt32(raw == FHMouseButton.middle.rawValue ? 2 : raw)) ?? .center
+        }
+        if b.down { heldButtons.insert(raw) } else {
+            guard heldButtons.contains(raw) else { return } // ignore stray ups
+            heldButtons.remove(raw)
+        }
+        guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: cgButton) else { return }
+        let count = Int64(max(1, min(b.clickCount, 3)))
+        e.setIntegerValueField(.mouseEventClickState, value: count)
+        e.flags = currentFlags
+        lastClick[raw] = UInt32(count)
+        sink.post(e)
+    }
+
+    private func scroll(_ s: FHScroll) {
+        // Protocol: +dy scrolls content down (see lower). CG wheel: negative = scroll down.
+        let dy = Int32((-s.dy).rounded()), dx = Int32((-s.dx).rounded())
+        guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) else { return }
+        e.flags = currentFlags
+        e.location = lastPoint
+        switch s.phase {
+        case .none:
+            break
+        case .momentum:
+            e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            e.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 2) // continue
+        default:
+            e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            let phase: Int64 = switch s.phase { case .began: 1; case .changed: 2; case .ended: 4; default: 0 }
+            e.setIntegerValueField(CGEventField(rawValue: 99)!, value: phase) // kCGScrollWheelEventScrollPhase
+        }
+        sink.post(e)
+    }
+
+    // MARK: - keyboard
+
+    private func key(_ k: FHKeyEvent, swap: Bool) {
+        let usage = swap ? HID.swapCtrlCmd(k.usage) : k.usage
+        guard let vk = HIDTable.usageToMacVK[usage] else { return }
+        if k.down { heldKeys.insert(usage) } else {
+            guard heldKeys.contains(usage) else { return }
+            heldKeys.remove(usage)
+        }
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(vk), keyDown: k.down) else { return }
+        if HID.isModifier(usage) || usage == 0x39 {
+            e.type = .flagsChanged
+        }
+        if k.repeat { e.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+        e.flags = currentFlags.union(Self.keyFlags(usage))
+        sink.post(e)
+    }
+
+    /// Arrow/function keys carry these flags on real keyboards; some apps check them.
+    static func keyFlags(_ usage: UInt32) -> CGEventFlags {
+        switch usage {
+        case 0x4F...0x52: [.maskNumericPad, .maskSecondaryFn]
+        case 0x3A...0x45, 0x68...0x6F, 0x49...0x4E: .maskSecondaryFn
+        case 0x54...0x63, 0x67: .maskNumericPad
+        default: []
+        }
+    }
+
+    var currentFlags: CGEventFlags {
+        var f: CGEventFlags = []
+        for u in heldKeys {
+            switch u {
+            case 0xE0, 0xE4: f.insert(.maskControl)
+            case 0xE1, 0xE5: f.insert(.maskShift)
+            case 0xE2, 0xE6: f.insert(.maskAlternate)
+            case 0xE3, 0xE7: f.insert(.maskCommand)
+            default: break
+            }
+        }
+        // Device-dependent side bits, as hardware sets them.
+        let side: [UInt32: UInt64] = [0xE0: 0x1, 0xE1: 0x2, 0xE5: 0x4, 0xE3: 0x8, 0xE7: 0x10, 0xE2: 0x20, 0xE6: 0x40, 0xE4: 0x2000]
+        var raw = f.rawValue
+        for u in heldKeys { raw |= side[u] ?? 0 }
+        return CGEventFlags(rawValue: raw)
+    }
+
+    private func text(_ s: String) {
+        // Unicode text without key mapping; chunks of ≤ 20 UTF-16 units per event.
+        let units = Array(s.utf16)
+        var i = 0
+        while i < units.count {
+            let chunk = Array(units[i..<min(i + 20, units.count)])
+            for down in [true, false] {
+                guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
+                e.flags = []
+                chunk.withUnsafeBufferPointer { e.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
+                sink.post(e)
+            }
+            i += 20
+        }
+    }
+
+    private func setClipboard(_ s: String) {
+        DispatchQueue.main.async {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(s, forType: .string)
+        }
+    }
+
+    private func releaseAllLocked() {
+        for u in heldKeys.filter({ !HID.isModifier($0) }) { key(Self.keyUp(u), swap: false) }
+        for u in heldKeys { key(Self.keyUp(u), swap: false) }
+        for raw in heldButtons {
+            var b = FHPointerButton()
+            b.button = FHMouseButton(rawValue: raw) ?? .left
+            b.down = false
+            b.x = Float((lastPoint.x - displayBounds.minX) / max(displayBounds.width, 1))
+            b.y = Float((lastPoint.y - displayBounds.minY) / max(displayBounds.height, 1))
+            button(b)
+        }
+    }
+
+    static func keyUp(_ usage: UInt32) -> FHKeyEvent {
+        var k = FHKeyEvent()
+        k.usage = usage
+        k.down = false
+        return k
+    }
+
+    var heldKeysForTests: Set<UInt32> { lock.lock(); defer { lock.unlock() }; return heldKeys }
+    var heldButtonsForTests: Set<Int> { lock.lock(); defer { lock.unlock() }; return heldButtons }
+}

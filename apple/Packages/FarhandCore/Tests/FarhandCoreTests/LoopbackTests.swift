@@ -1,0 +1,374 @@
+import CoreVideo
+import Foundation
+import QuartzCore
+@preconcurrency import WebRTC
+import XCTest
+@testable import FarhandCore
+
+/// Synthetic screen: pushes NV12 frames into a WebRTC screencast source and records input.
+final class FakeMedia: HostMediaProvider, @unchecked Sendable {
+    let lock = NSLock()
+    var inputs: [FHChannelMessage] = []
+    var blocked: FHRejectReason?
+    private var source: RTCVideoSource?
+    private var capturer: RTCVideoCapturer?
+    private var timer: DispatchSourceTimer?
+    private(set) var framesPushed = 0
+    let width: Int, height: Int
+
+    init(width: Int = 1920, height: Int = 1080) {
+        self.width = width
+        self.height = height
+    }
+
+    func hostingBlockedReason() -> FHRejectReason? { blocked }
+
+    func startVideo(quality: FHVideoQuality, clientIsPhone: Bool) async throws -> HostVideo {
+        let factory = WebRTCEngine.factory
+        let source = factory.videoSource(forScreenCast: true)
+        let capturer = RTCVideoCapturer(delegate: source)
+        let track = factory.videoTrack(with: source, trackId: "screen")
+        self.source = source
+        self.capturer = capturer
+        let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "fake.capture"))
+        t.schedule(deadline: .now(), repeating: 1.0 / 60)
+        t.setEventHandler { [weak self] in self?.push() }
+        t.resume()
+        timer = t
+        var d = FHDisplayInfo()
+        d.widthPx = UInt32(width); d.heightPx = UInt32(height); d.widthPt = UInt32(width); d.heightPt = UInt32(height)
+        return HostVideo(track: track, display: d, profile: QualityProfile(maxWidth: width, fps: 60, maxBitrateBps: 8_000_000))
+    }
+
+    private func push() {
+        guard let source, let capturer else { return }
+        var pb: CVPixelBuffer?
+        let attrs = [kCVPixelBufferIOSurfacePropertiesKey as String: [:] as CFDictionary] as CFDictionary
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, attrs, &pb)
+        guard let pb else { return }
+        CVPixelBufferLockBaseAddress(pb, [])
+        let n = framesPushed
+        if let y = CVPixelBufferGetBaseAddressOfPlane(pb, 0) {
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0)
+            for row in 0..<height { memset(y + row * stride, Int32((row + n * 4) & 0xFF), width) }
+        }
+        if let uv = CVPixelBufferGetBaseAddressOfPlane(pb, 1) {
+            memset(uv, 128, CVPixelBufferGetBytesPerRowOfPlane(pb, 1) * height / 2)
+        }
+        CVPixelBufferUnlockBaseAddress(pb, [])
+        let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pb), rotation: ._0, timeStampNs: Int64(CACurrentMediaTime() * 1e9))
+        source.capturer(capturer, didCapture: frame)
+        framesPushed += 1
+    }
+
+    func updateVideo(quality: FHVideoQuality, clientIsPhone: Bool) -> QualityProfile? { nil }
+
+    func stopVideo() {
+        timer?.cancel()
+        timer = nil
+        source = nil
+        capturer = nil
+    }
+
+    func handle(input: FHChannelMessage, options: FHSessionOptions) {
+        lock.lock(); inputs.append(input); lock.unlock()
+    }
+
+    func releaseAllInput() {}
+
+    var inputCount: Int { lock.lock(); defer { lock.unlock() }; return inputs.count }
+}
+
+final class FrameCounter: NSObject, RTCVideoRenderer, @unchecked Sendable {
+    let lock = NSLock()
+    var count = 0
+    var lastFrameAt: Date?
+    var size = CGSize.zero
+    var onFirst: (() -> Void)?
+
+    func setSize(_ size: CGSize) { lock.lock(); self.size = size; lock.unlock() }
+
+    func renderFrame(_ frame: RTCVideoFrame?) {
+        guard frame != nil else { return }
+        lock.lock()
+        count += 1
+        lastFrameAt = Date()
+        let first = count == 1
+        lock.unlock()
+        if first { onFirst?() }
+    }
+
+    var frames: Int { lock.lock(); defer { lock.unlock() }; return count }
+}
+
+final class ClientRecorder: ClientSessionDelegate, @unchecked Sendable {
+    let lock = NSLock()
+    var phases: [ClientPhase] = []
+    var messages: [FHChannelMessage] = []
+    var lastStats = SessionStats()
+    let counter = FrameCounter()
+    weak var session: ClientSession?
+    private var track: RTCVideoTrack?
+
+    func client(_ session: ClientSession, didChange phase: ClientPhase) { lock.lock(); phases.append(phase); lock.unlock() }
+    func client(_ session: ClientSession, didReceiveVideo track: RTCVideoTrack) {
+        self.track = track
+        counter.onFirst = { [weak session] in session?.markFirstFrame() }
+        track.add(counter)
+    }
+    var pongRTTms: [Double] = []
+    func client(_ session: ClientSession, didReceive message: FHChannelMessage) {
+        lock.lock()
+        messages.append(message)
+        if case .pong(let p)? = message.kind { pongRTTms.append(Double(Clock.nowUs - p.echoedSentUs) / 1000) }
+        lock.unlock()
+    }
+    func client(_ session: ClientSession, didUpdate stats: SessionStats) { lock.lock(); lastStats = stats; lock.unlock() }
+
+    var phase: ClientPhase? { lock.lock(); defer { lock.unlock() }; return phases.last }
+    var pongs: [FHLatencyPong] { lock.lock(); defer { lock.unlock() }; return messages.compactMap { if case .pong(let p)? = $0.kind { p } else { nil } } }
+}
+
+final class HostRecorder: HostServiceDelegate, @unchecked Sendable {
+    let lock = NSLock()
+    var rejections: [PeerMessageError] = []
+    var phases: [HostSessionPhase] = []
+    func hostService(_ service: HostService, sessionDidChange phase: HostSessionPhase) { lock.lock(); phases.append(phase); lock.unlock() }
+    func hostService(_ service: HostService, pairingDidChange phase: HostPairingPhase) {}
+    func hostService(_ service: HostService, signalingDidChange state: SignalingState) {}
+    func hostService(_ service: HostService, rejected error: PeerMessageError, from deviceID: String) { lock.lock(); rejections.append(error); lock.unlock() }
+    var rejected: [PeerMessageError] { lock.lock(); defer { lock.unlock() }; return rejections }
+}
+
+final class LoopbackTests: XCTestCase {
+    override func setUp() {
+        signal(SIGPIPE, SIG_IGN)
+        WebRTCEngine.useLoopbackAdapter = ProcessInfo.processInfo.environment["FARHAND_LAN_TESTS"] != "1"
+    }
+
+    var lastRig: Rig?
+
+    struct Rig {
+        let room: InMemoryRoom
+        let host: HostService
+        let client: ClientSession
+        let media: FakeMedia
+        let hostRec: HostRecorder
+        let clientRec: ClientRecorder
+        let hostTrust: TrustStore
+    }
+
+    func tempTrust() -> TrustStore {
+        TrustStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("trust-\(UUID().uuidString).json"))
+    }
+
+    func makeRig(pairedOnHost: Bool = true, pairedOnServer: Bool = true) -> Rig {
+        let hostID = DeviceIdentity.generate(), clientID = DeviceIdentity.generate()
+        let room = InMemoryRoom(hostID: hostID.deviceID)
+        if pairedOnServer { room.pairedClients = [clientID.deviceID] }
+        let hostTrust = tempTrust(), clientTrust = tempTrust()
+        let clientPeer = TrustedPeer(deviceID: clientID.deviceID, ed25519: clientID.ed25519Public, x25519: clientID.x25519Public, name: "Client", platform: FHPlatform.macos.rawValue)
+        let hostPeer = TrustedPeer(deviceID: hostID.deviceID, ed25519: hostID.ed25519Public, x25519: hostID.x25519Public, name: "Host", platform: FHPlatform.macos.rawValue)
+        if pairedOnHost { hostTrust.add(clientPeer) }
+        clientTrust.add(hostPeer)
+        let ice: () async throws -> IceConfig = { IceConfig(servers: [], forceRelay: false) }
+        let host = HostService(identity: hostID, trust: hostTrust, transport: room.endpoint(deviceID: hostID.deviceID, name: "Host"),
+                               api: nil, hostName: "Host", iceProvider: ice)
+        let media = ProcessInfo.processInfo.environment["FAKE_720"] == "1" ? FakeMedia(width: 1280, height: 720) : FakeMedia()
+        let hostRec = HostRecorder()
+        host.media = media
+        host.delegate = hostRec
+        host.delegateQueue = DispatchQueue(label: "host.delegate")
+        host.start()
+        let client = ClientSession(host: hostPeer, identity: clientID, transport: room.endpoint(deviceID: clientID.deviceID, name: "Client"), iceProvider: ice)
+        let clientRec = ClientRecorder()
+        clientRec.session = client
+        client.delegate = clientRec
+        client.delegateQueue = DispatchQueue(label: "client.delegate")
+        let rig = Rig(room: room, host: host, client: client, media: media, hostRec: hostRec, clientRec: clientRec, hostTrust: hostTrust)
+        lastRig = rig
+        return rig
+    }
+
+    func waitUntil(_ timeout: TimeInterval, _ what: String, _ cond: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if cond() { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTFail("timed out waiting for \(what); client phases: \(lastRig?.clientRec.phases ?? []) host phases: \(lastRig?.hostRec.phases ?? []) rejections: \(lastRig?.hostRec.rejected ?? []) inputs: \(lastRig?.media.inputCount ?? -1) pushed: \(lastRig?.media.framesPushed ?? -1)")
+    }
+
+    /// Checks 2/5/7 analogs on loopback: first frame, input delivery, latency, end < 1 s.
+    func testFullSessionOverLoopback() throws {
+        let rig = makeRig()
+        // Host needs a moment to join its room so the client sees it online.
+        Thread.sleep(forTimeInterval: 0.2)
+        rig.client.connect()
+
+        waitUntil(3, "live first") { rig.clientRec.phase == .live }
+        if ProcessInfo.processInfo.environment["FARHAND_DEBUG"] == "1" {
+            for _ in 0..<3 {
+                Thread.sleep(forTimeInterval: 1)
+                print("[farhand] host stats: \(rig.host.lastStats)")
+                print("[farhand] client stats: \(rig.clientRec.lastStats)")
+            }
+        }
+        waitUntil(5, "first frame") { rig.clientRec.counter.frames > 0 }
+        waitUntil(2, "timings") { rig.client.timings.firstFrame != nil }
+        let firstFrameMs = try XCTUnwrap(rig.client.timings.firstFrameMs)
+        print("METRIC loopback first_frame_ms=\(Int(firstFrameMs))")
+        XCTAssertLessThan(firstFrameMs, 2000, "first frame on LAN must be < 2 s")
+        waitUntil(3, "live") { rig.clientRec.phase == .live }
+
+        // Input: unreliable move + reliable key/button reach the host provider.
+        rig.client.move(x: 0.25, y: 0.75)
+        rig.client.send(Channel.button(.left, down: true, x: 0.25, y: 0.75))
+        rig.client.send(Channel.button(.left, down: false, x: 0.25, y: 0.75))
+        rig.client.send(Channel.key(usage: 0x04, down: true, modifiers: 0))
+        rig.client.send(Channel.key(usage: 0x04, down: false, modifiers: 0))
+        rig.client.send(Channel.text("héllo 👋"))
+        waitUntil(3, "inputs") { rig.media.inputCount >= 5 }
+
+        // Data-channel round trip.
+        for i in 1...10 { rig.client.send(Channel.ping(id: UInt64(i))); Thread.sleep(forTimeInterval: 0.02) }
+        waitUntil(3, "pongs") { rig.clientRec.pongs.count >= 10 }
+        let rtts = rig.clientRec.pongRTTms.sorted()
+        print("METRIC loopback datachannel_rtt_ms median=\(rtts[rtts.count / 2]) max=\(rtts.last!)")
+        XCTAssertLessThan(rtts[rtts.count / 2], 20)
+
+        // Let video run, then check frame rate and resolution.
+        let before = rig.clientRec.counter.frames
+        Thread.sleep(forTimeInterval: 2)
+        let fps = Double(rig.clientRec.counter.frames - before) / 2
+        print("METRIC loopback received_fps=\(fps) size=\(rig.clientRec.counter.size)")
+        XCTAssertGreaterThanOrEqual(fps, 25)
+        XCTAssertEqual(rig.clientRec.counter.size.width, 1920)
+        let stats = rig.clientRec.lastStats
+        print("METRIC loopback stats path=\(stats.path) codec=\(stats.codec) rtt=\(stats.rttMs ?? -1) decode=\(stats.avgDecodeMs ?? -1) jitter=\(stats.jitterBufferMs ?? -1) est_latency=\(stats.estimatedLatencyMs ?? -1)")
+        XCTAssertEqual(stats.path, .direct)
+        XCTAssertTrue(stats.codec.lowercased().contains("h264"), "codec was \(stats.codec)")
+
+        // Host hotkey: stream must stop on the client within 1 s.
+        let t0 = Date()
+        rig.host.endSessionNow(reason: .hotkey)
+        waitUntil(1, "client ended") { rig.clientRec.phase == .ended(.hotkey) }
+        let endMs = Date().timeIntervalSince(t0) * 1000
+        print("METRIC loopback end_to_client_ms=\(Int(endMs))")
+        XCTAssertLessThan(endMs, 1000)
+        let framesAtEnd = rig.clientRec.counter.frames
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertLessThanOrEqual(rig.clientRec.counter.frames - framesAtEnd, 2, "frames kept arriving after end")
+        XCTAssertNil(rig.media.hostingBlockedReason())
+    }
+
+    /// Check 7: a malicious signaling server swapping the DTLS fingerprint is detected and refused.
+    func testTamperedOfferIsRejectedEndToEnd() throws {
+        let rig = makeRig()
+        rig.room.tamper = { frame in
+            guard case .relay(var r)? = frame.kind,
+                  var env = try? FHSignedPeerMessage(serializedBytes: r.payload),
+                  var body = try? FHPeerMessageBody(serializedBytes: env.body),
+                  case .offer(var o)? = body.kind else { return frame }
+            o.sdp = o.sdp.replacingOccurrences(of: "a=fingerprint:sha-256 ", with: "a=fingerprint:sha-256 00:")
+            body.offer = o
+            env.body = (try? body.serializedBytes()) ?? env.body
+            r.payload = (try? env.serializedBytes()) ?? r.payload
+            var f = frame
+            f.relay = r
+            return f
+        }
+        Thread.sleep(forTimeInterval: 0.2)
+        rig.client.connect()
+        waitUntil(3, "host rejection") { rig.hostRec.rejected.contains(.badSignature) }
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(rig.clientRec.counter.frames, 0)
+        XCTAssertNotEqual(rig.clientRec.phase, .live)
+        XCTAssertEqual(rig.media.inputCount, 0)
+        rig.client.end()
+    }
+
+    /// Check 7: a device the host revoked can't connect, even if the server still lets it in.
+    func testRevokedDeviceCannotConnect() throws {
+        let rig = makeRig(pairedOnHost: false, pairedOnServer: true)
+        Thread.sleep(forTimeInterval: 0.2)
+        rig.client.connect()
+        waitUntil(3, "reject") {
+            if case .failed(let m)? = rig.clientRec.phase { return m.contains("no longer paired") }
+            return false
+        }
+        XCTAssertTrue(rig.hostRec.rejected.contains(.unknownSender))
+        XCTAssertEqual(rig.clientRec.counter.frames, 0)
+    }
+
+    /// Check 7: and the server refuses it before any of that.
+    func testServerRefusesUnpairedDevice() throws {
+        let rig = makeRig(pairedOnHost: true, pairedOnServer: false)
+        Thread.sleep(forTimeInterval: 0.2)
+        rig.client.connect()
+        waitUntil(3, "refused") {
+            if case .failed(let m)? = rig.clientRec.phase { return m.contains("isn't paired") }
+            return false
+        }
+    }
+
+    /// Revoking a live session ends it at once.
+    func testRevokeEndsLiveSession() async throws {
+        let rig = makeRig()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        rig.client.connect()
+        for _ in 0..<500 where rig.clientRec.counter.frames == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertGreaterThan(rig.clientRec.counter.frames, 0)
+        let clientID = rig.hostTrust.all.first!.deviceID
+        let t0 = Date()
+        try await rig.host.revoke(clientID)
+        for _ in 0..<100 { if case .ended? = rig.clientRec.phase { break }; try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(rig.clientRec.phase, .ended(.revoked))
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 1)
+    }
+
+    /// Check 6 analog: an ICE restart on a live session recovers and frames resume; the session never tears down.
+    func testIceRestartRecovers() throws {
+        let rig = makeRig()
+        Thread.sleep(forTimeInterval: 0.2)
+        rig.client.connect()
+        waitUntil(5, "live") { rig.clientRec.phase == .live && rig.clientRec.counter.frames > 0 }
+        rig.client.reconnect()
+        waitUntil(5, "reconnecting then live") { rig.clientRec.phases.contains(.reconnecting) && rig.clientRec.phase == .live }
+        let before = rig.clientRec.counter.frames
+        waitUntil(3, "frames after restart") { rig.clientRec.counter.frames > before + 10 }
+        if let ms = rig.client.timings.lastRecoveryMs { print("METRIC loopback ice_restart_recovery_ms=\(Int(ms))") }
+        XCTAssertFalse(rig.clientRec.phases.contains { if case .ended = $0 { return true }; return false })
+        rig.client.end()
+    }
+
+    /// A client that vanishes without an end (app killed, phone off) must release the
+    /// host. ICE can take 30 s+ to notice, so the host watches the 1 Hz heartbeat.
+    func testSilentClientReleasesHost() throws {
+        let saved = HostService.livenessTimeout
+        HostService.livenessTimeout = 2
+        defer { HostService.livenessTimeout = saved }
+        let rig = makeRig()
+        Thread.sleep(forTimeInterval: 0.2)
+        rig.client.connect()
+        waitUntil(5, "live") { rig.clientRec.phase == .live && rig.clientRec.counter.frames > 0 }
+        Thread.sleep(forTimeInterval: 1.6)   // at least one heartbeat reaches the host
+        if case .live = rig.host.sessionPhase {} else { XCTFail("host not live") }
+        rig.client.queue.sync { rig.client.heartbeatEnabled = false }
+        let t0 = Date()
+        waitUntil(6, "host idle after silence") { rig.host.sessionPhase == .idle }
+        print("METRIC loopback silent_client_release_s=\(String(format: "%.1f", Date().timeIntervalSince(t0)))")
+        XCTAssertEqual(rig.clientRec.phase, .ended(.error), "client is told why")
+    }
+
+    func testPausedHostRejects() throws {
+        let rig = makeRig()
+        rig.host.paused = true
+        Thread.sleep(forTimeInterval: 0.2)
+        rig.client.connect()
+        waitUntil(3, "paused reject") {
+            if case .failed(let m)? = rig.clientRec.phase { return m.contains("paused") }
+            return false
+        }
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "farhand-protocol-tools",
+  "private": true,
+  "type": "module",
+  "description": "Reference (non-Swift) implementation of the Farhand v1 crypto + encoding rules; generates and verifies test vectors.",
+  "scripts": {
+    "gen-vectors": "node generate-vectors.mjs",
+    "verify": "node verify-vectors.mjs"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.0.0"
+  },
+  "devDependencies": {
+    "@bufbuild/protoc-gen-es": "^2.0.0"
+  }
+}

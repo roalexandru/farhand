@@ -1,0 +1,144 @@
+// Farhand protocol v1 — WebRTC data channel messages.
+//
+// Channels (created by the client, negotiated in-band, binary messages):
+//   "fh-u"  ordered=false, maxRetransmits=0  -> only PointerMove
+//   "fh-r"  ordered=true, reliable           -> everything else
+// Each data channel message is exactly one serialized ChannelMessage.
+// Data channels are protected by DTLS whose fingerprint is inside the signed
+// SDP, so messages here are not individually signed.
+syntax = "proto3";
+
+package farhand.v1;
+
+import "farhand/v1/peer.proto";
+
+option swift_prefix = "FH";
+
+message ChannelMessage {
+  oneof kind {
+    // client -> host input
+    PointerMove pointer_move = 1;
+    PointerButton pointer_button = 2;
+    Scroll scroll = 3;
+    KeyEvent key = 4;
+    TextInput text = 5;
+    ReleaseAll release_all = 6;
+
+    // either direction
+    Clipboard clipboard = 10;
+    LatencyPing ping = 11;
+    LatencyPong pong = 12;
+    SessionEnd end = 13;
+
+    // client -> host control
+    KeyframeRequest keyframe_request = 20;
+    VideoQuality quality = 21;
+
+    // host -> client
+    DisplayInfo display = 30;
+    CursorPosition cursor = 31;
+    HostStatus host_status = 32;
+  }
+}
+
+// Absolute pointer position, normalized to the captured display:
+// x, y in [0, 1], origin top-left. seq increases by 1 per move (wraps at
+// 2^32); the host drops a move whose seq is not newer than the last applied
+// (serial-number arithmetic, RFC 1982).
+message PointerMove {
+  uint32 seq = 1;
+  float x = 2;
+  float y = 3;
+}
+
+enum MouseButton {
+  MOUSE_BUTTON_LEFT = 0;
+  MOUSE_BUTTON_RIGHT = 1;
+  MOUSE_BUTTON_MIDDLE = 2;
+  MOUSE_BUTTON_BACK = 3;
+  MOUSE_BUTTON_FORWARD = 4;
+}
+
+// Position is included so a click lands where intended even if the
+// preceding unreliable move was lost. click_count: 1 single, 2 double, ...
+message PointerButton {
+  MouseButton button = 1;
+  bool down = 2;
+  float x = 3;
+  float y = 4;
+  uint32 click_count = 5;
+}
+
+enum ScrollPhase {
+  SCROLL_PHASE_NONE = 0;     // discrete wheel tick
+  SCROLL_PHASE_BEGAN = 1;
+  SCROLL_PHASE_CHANGED = 2;
+  SCROLL_PHASE_ENDED = 3;
+  SCROLL_PHASE_MOMENTUM = 4;
+}
+
+// Deltas in host logical points; positive dy scrolls content DOWN (finger
+// moves up), positive dx scrolls content RIGHT. Clients apply natural/
+// reversed scrolling before sending.
+message Scroll {
+  float dx = 1;
+  float dy = 2;
+  ScrollPhase phase = 3;
+}
+
+// USB HID Usage Page 0x07 (Keyboard/Keypad) usage id, e.g. 0x04 = 'a',
+// 0x28 = Return, 0xE0..0xE7 = modifiers (LCtrl, LShift, LAlt, LGUI,
+// RCtrl, RShift, RAlt, RGUI). GUI = Command on macOS.
+// Modifiers are sent as their own key events. `modifiers` is the sender's
+// full modifier state after this event (bitmask below) so the host can
+// resync if an event was missed.
+message KeyEvent {
+  uint32 usage = 1;
+  bool down = 2;
+  uint32 modifiers = 3;
+  bool repeat = 4;
+}
+
+// Modifier bitmask (matches the HID boot-protocol modifier byte):
+//   0x01 LCtrl  0x02 LShift  0x04 LAlt  0x08 LGUI
+//   0x10 RCtrl  0x20 RShift  0x40 RAlt  0x80 RGUI
+
+// Unicode text to type as-is (soft keyboards, IME, emoji, dictation).
+// Independent of the host keyboard layout.
+message TextInput {
+  string text = 1;
+}
+
+// Release every key and button the client may hold (focus loss, end).
+message ReleaseAll {}
+
+message Clipboard {
+  string text = 1;
+}
+
+message LatencyPing {
+  uint64 id = 1;
+  uint64 sent_us = 2;       // sender clock, microseconds
+}
+
+message LatencyPong {
+  uint64 id = 1;
+  uint64 echoed_sent_us = 2;
+  uint64 host_capture_to_send_us = 3; // optional host pipeline estimate
+}
+
+message KeyframeRequest {}
+
+// Host cursor position, normalized like PointerMove. Sent when the host's
+// cursor moves for reasons other than client input (local user, app warp).
+message CursorPosition {
+  float x = 1;
+  float y = 2;
+  bool visible = 3;
+}
+
+message HostStatus {
+  bool paused = 1;
+  bool screen_locked = 2;
+  bool accessibility_missing = 3;
+}

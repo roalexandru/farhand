@@ -1,0 +1,88 @@
+import CoreGraphics
+import FarhandCore
+import Foundation
+import XCTest
+@preconcurrency import WebRTC
+@testable import FarhandHost
+
+/// A headless host for driving a real client (the iOS Simulator app or a second Mac)
+/// against a deployed Worker, with real ScreenCaptureKit capture. Input goes to a
+/// recording sink, so the real mouse never moves. Skipped unless FARHAND_MANUAL_HOST
+/// names a directory: the invite link is written to <dir>/invite.txt, pairing is
+/// auto-approved, events go to <dir>/host.log, and `touch <dir>/stop` ends it.
+///   FARHAND_MANUAL_HOST=/tmp/fh FARHAND_WORKER_URL=https://farhand.pmnotes.ai/api/v1 \
+///     swift test --filter ManualHostTests
+final class ManualHostTests: XCTestCase {
+    final class Rec: HostServiceDelegate, @unchecked Sendable {
+        let log: (String) -> Void
+        weak var host: HostService?
+        init(log: @escaping (String) -> Void) { self.log = log }
+        func hostService(_ s: HostService, sessionDidChange p: HostSessionPhase) { log("session \(p)") }
+        func hostService(_ s: HostService, pairingDidChange p: HostPairingPhase) {
+            log("pairing \(p)")
+            if case .confirming(_, _, let sas) = p { log("SAS \(sas), approving"); s.approvePairing() }
+        }
+        let lock = NSLock()
+        private var _connected = false
+        var connected: Bool { lock.withLock { _connected } }
+        func hostService(_ s: HostService, signalingDidChange st: SignalingState) {
+            log("signaling \(st)")
+            if case .connected = st { lock.withLock { _connected = true } }
+        }
+        func hostService(_ s: HostService, rejected e: PeerMessageError, from d: String) { log("rejected \(e) from \(d)") }
+    }
+
+    func testRunHeadlessHost() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dirPath = env["FARHAND_MANUAL_HOST"], let base = env["FARHAND_WORKER_URL"], let baseURL = URL(string: base) else {
+            throw XCTSkip("set FARHAND_MANUAL_HOST and FARHAND_WORKER_URL to run a headless host")
+        }
+        try XCTSkipUnless(CGPreflightScreenCaptureAccess(), "Screen Recording not granted to the test runner")
+        signal(SIGPIPE, SIG_IGN)
+        let dir = URL(fileURLWithPath: dirPath)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let logURL = dir.appendingPathComponent("host.log"), stopURL = dir.appendingPathComponent("stop")
+        try? FileManager.default.removeItem(at: stopURL)
+        FileManager.default.createFile(atPath: logURL.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: logURL)
+        let t0 = Date()
+        let log: (String) -> Void = { line in
+            handle.write(Data(String(format: "%7.0f ms  %@\n", Date().timeIntervalSince(t0) * 1000, line).utf8))
+        }
+
+        let identity = DeviceIdentity.generate()
+        let api = APIClient(baseURL: baseURL, identity: identity, deviceName: { "Headless Mac" })
+        let trust = TrustStore(url: dir.appendingPathComponent("trusted-clients-\(UUID()).json"))
+        let media = ScreenCaptureMedia(injector: InputInjector(sink: RecordingSink())) {
+            PermissionsSnapshot(screenRecording: true, accessibility: true, launchAtLogin: false)
+        }
+        let host = HostService(identity: identity, trust: trust, transport: SignalingClient(hostID: identity.deviceID, api: api),
+                               api: api, hostName: "Headless Mac") { try await api.iceConfig() }
+        let rec = Rec(log: log)
+        host.media = media
+        host.delegate = rec
+        host.delegateQueue = DispatchQueue(label: "manual.host")
+        host.apiBaseForInvites = base
+        host.start()
+
+        var opened = false
+        let end = Date().addingTimeInterval(Double(env["FARHAND_MANUAL_SECONDS"] ?? "600") ?? 600)
+        while Date() < end, !FileManager.default.fileExists(atPath: stopURL.path) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            if !opened, rec.connected {
+                host.openPairing(ttlSeconds: 600)
+                opened = true
+            }
+            if case .showingCode(let invite, _) = host.pairingPhase {
+                let link = invite.url.absoluteString
+                if (try? String(contentsOf: dir.appendingPathComponent("invite.txt"), encoding: .utf8)) != link {
+                    try link.write(to: dir.appendingPathComponent("invite.txt"), atomically: true, encoding: .utf8)
+                    log("invite written")
+                }
+            }
+        }
+        log("stopping")
+        host.stop()
+        try handle.close()
+    }
+}

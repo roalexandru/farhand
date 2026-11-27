@@ -1,0 +1,32 @@
+// Farhand protocol v1 — shared types.
+// See protocol/README.md for byte-level rules (signatures, IDs, encodings).
+syntax = "proto3";
+
+package farhand.v1;
+
+option swift_prefix = "FH";
+
+enum Platform {
+  PLATFORM_UNSPECIFIED = 0;
+  PLATFORM_MACOS = 1;
+  PLATFORM_IOS = 2;
+  PLATFORM_WINDOWS = 3;
+  PLATFORM_WEB = 4;
+}
+
+// A device's long-term public keys.
+// ed25519: 32-byte raw Ed25519 public key (RFC 8032).
+// x25519:  32-byte raw X25519 public key (RFC 7748).
+// Device ID = lowercase hex of the first 16 bytes of SHA-256(ed25519).
+message DeviceKeys {
+  bytes ed25519 = 1;
+  bytes x25519 = 2;
+}
+
+message DeviceInfo {
+  string device_id = 1;
+  DeviceKeys keys = 2;
+  string name = 3;      // user-visible, e.g. "Alex's MacBook Pro"
+  Platform platform = 4;
+  string app_version = 5;
+}

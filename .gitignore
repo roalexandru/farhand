@@ -1,0 +1,17 @@
+.DS_Store
+node_modules/
+.wrangler/
+.dev.vars
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+apple/build/
+apple/DerivedData/
+apple/Farhand.xcodeproj/
+.build/
+.swiftpm/
+*.p8
+*.p12
+secrets/
+
+# Local verification evidence (screenshots of the dev machine, device logs): keep out of the repo
+docs/evidence/

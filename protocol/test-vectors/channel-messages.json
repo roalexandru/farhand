@@ -1,0 +1,251 @@
+{
+  "description": "ChannelMessage encodings (proto3 binary as hex + canonical proto3 JSON). Floats chosen to be exact in float32.",
+  "cases": [
+    {
+      "name": "pointer_move_center",
+      "note": "fh-u channel",
+      "hex": "0a0c0801150000003f1d0000003f",
+      "json": {
+        "pointerMove": {
+          "seq": 1,
+          "x": 0.5,
+          "y": 0.5
+        }
+      }
+    },
+    {
+      "name": "pointer_move_wrapped_seq",
+      "note": "seq wraps: 0 is newer than 0xffffffff",
+      "hex": "0a1008ffffffff0f150000803e1d0000403f",
+      "json": {
+        "pointerMove": {
+          "seq": 4294967295,
+          "x": 0.25,
+          "y": 0.75
+        }
+      }
+    },
+    {
+      "name": "left_down",
+      "note": "",
+      "hex": "120e10011d0000003f250000003f2801",
+      "json": {
+        "pointerButton": {
+          "down": true,
+          "x": 0.5,
+          "y": 0.5,
+          "clickCount": 1
+        }
+      }
+    },
+    {
+      "name": "left_up",
+      "note": "",
+      "hex": "120c1d0000003f250000003f2801",
+      "json": {
+        "pointerButton": {
+          "x": 0.5,
+          "y": 0.5,
+          "clickCount": 1
+        }
+      }
+    },
+    {
+      "name": "right_click_down",
+      "note": "two-finger tap on iPhone",
+      "hex": "1210080110011d0000003e250000603f2801",
+      "json": {
+        "pointerButton": {
+          "button": "MOUSE_BUTTON_RIGHT",
+          "down": true,
+          "x": 0.125,
+          "y": 0.875,
+          "clickCount": 1
+        }
+      }
+    },
+    {
+      "name": "double_click_second_down",
+      "note": "",
+      "hex": "120e10011d0000003f250000003f2802",
+      "json": {
+        "pointerButton": {
+          "down": true,
+          "x": 0.5,
+          "y": 0.5,
+          "clickCount": 2
+        }
+      }
+    },
+    {
+      "name": "scroll_trackpad",
+      "note": "positive dy scrolls content down",
+      "hex": "1a0715000048411802",
+      "json": {
+        "scroll": {
+          "dy": 12.5,
+          "phase": "SCROLL_PHASE_CHANGED"
+        }
+      }
+    },
+    {
+      "name": "scroll_wheel_tick",
+      "note": "",
+      "hex": "1a0515000020c2",
+      "json": {
+        "scroll": {
+          "dy": -40
+        }
+      }
+    },
+    {
+      "name": "key_cmd_down",
+      "note": "Left GUI (Command) down",
+      "hex": "220708e30110011808",
+      "json": {
+        "key": {
+          "usage": 227,
+          "down": true,
+          "modifiers": 8
+        }
+      }
+    },
+    {
+      "name": "key_c_down_with_cmd",
+      "note": "⌘C",
+      "hex": "2206080610011808",
+      "json": {
+        "key": {
+          "usage": 6,
+          "down": true,
+          "modifiers": 8
+        }
+      }
+    },
+    {
+      "name": "key_c_up",
+      "note": "",
+      "hex": "220408061808",
+      "json": {
+        "key": {
+          "usage": 6,
+          "modifiers": 8
+        }
+      }
+    },
+    {
+      "name": "key_cmd_up",
+      "note": "",
+      "hex": "220308e301",
+      "json": {
+        "key": {
+          "usage": 227
+        }
+      }
+    },
+    {
+      "name": "key_return_repeat",
+      "note": "",
+      "hex": "2206082810012001",
+      "json": {
+        "key": {
+          "usage": 40,
+          "down": true,
+          "repeat": true
+        }
+      }
+    },
+    {
+      "name": "text_unicode",
+      "note": "soft keyboard text, typed as Unicode on the host",
+      "hex": "2a0d0a0b68c3a96c6c6f20f09f918b",
+      "json": {
+        "text": {
+          "text": "héllo 👋"
+        }
+      }
+    },
+    {
+      "name": "release_all",
+      "note": "",
+      "hex": "3200",
+      "json": {
+        "releaseAll": {}
+      }
+    },
+    {
+      "name": "clipboard",
+      "note": "",
+      "hex": "520d0a0b636f706965642074657874",
+      "json": {
+        "clipboard": {
+          "text": "copied text"
+        }
+      }
+    },
+    {
+      "name": "keyframe_request",
+      "note": "",
+      "hex": "a20100",
+      "json": {
+        "keyframeRequest": {}
+      }
+    },
+    {
+      "name": "end_user",
+      "note": "",
+      "hex": "6a020801",
+      "json": {
+        "end": {
+          "reason": "END_REASON_USER"
+        }
+      }
+    },
+    {
+      "name": "ping",
+      "note": "",
+      "hex": "5a08080710d285d8cc04",
+      "json": {
+        "ping": {
+          "id": "7",
+          "sentUs": "1234567890"
+        }
+      }
+    }
+  ],
+  "seq_newer": {
+    "rule": "a is newer than b iff ((a - b) mod 2^32) is in [1, 2^31)",
+    "cases": [
+      {
+        "a": 1,
+        "b": 0,
+        "newer": true
+      },
+      {
+        "a": 0,
+        "b": 4294967295,
+        "newer": true
+      },
+      {
+        "a": 4294967295,
+        "b": 0,
+        "newer": false
+      },
+      {
+        "a": 5,
+        "b": 5,
+        "newer": false
+      },
+      {
+        "a": 2147483648,
+        "b": 0,
+        "newer": false
+      },
+      {
+        "a": 2147483647,
+        "b": 0,
+        "newer": true
+      }
+    ]
+  }
+}

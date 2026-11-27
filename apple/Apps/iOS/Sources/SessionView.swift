@@ -1,0 +1,186 @@
+import FarhandClient
+import FarhandCore
+import SwiftUI
+import UIKit
+
+struct SessionView: View {
+    @StateObject private var model: RemoteSessionModel
+    var onClose: () -> Void
+    @State private var keyboardUp = false
+    @State private var toolbarExpanded = true
+    @AppStorage("inputMode") private var inputMode = TrackpadInterpreter.Mode.trackpad.rawValue
+    @AppStorage("showHUD") private var showHUD = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(model: @autoclosure @escaping () -> RemoteSessionModel, onClose: @escaping () -> Void) {
+        _model = StateObject(wrappedValue: model())
+        self.onClose = onClose
+    }
+
+    var body: some View {
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            Surface(model: model, keyboardUp: $keyboardUp)
+                .ignoresSafeArea(.container)
+            ConnectingOverlay(model: model).allowsHitTesting(false)
+            VStack {
+                HStack(alignment: .top) {
+                    if showHUD { StatsHUD(model: model) }
+                    Spacer()
+                    if model.stats.path == .relayed { RelayedBadge() }
+                }
+                .padding(.horizontal, 12)
+                Spacer()
+                SessionToolbar(model: model, expanded: $toolbarExpanded, keyboardUp: $keyboardUp,
+                               inputMode: $inputMode, showHUD: $showHUD) {
+                    model.end()
+                    onClose()
+                }
+                .padding(.bottom, keyboardUp ? 6 : 12)
+            }
+            if case .ended(let msg) = model.display { endedCard(msg) }
+            if case .failed(let msg) = model.display { endedCard(msg) }
+        }
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
+        .onAppear {
+            model.interpreter.mode = TrackpadInterpreter.Mode(rawValue: inputMode) ?? .trackpad
+            model.onFirstFrame = { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            model.start()
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        .onDisappear {
+            model.end()
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+        .onChange(of: inputMode) { _, m in model.interpreter.mode = TrackpadInterpreter.Mode(rawValue: m) ?? .trackpad }
+        .onChange(of: scenePhase) { _, p in
+            if p == .background { model.saveSnapshot() }
+            if p == .active, model.display == .reconnecting { model.reconnect() }
+        }
+    }
+
+    private func endedCard(_ msg: String) -> some View {
+        VStack(spacing: 14) {
+            Text(msg).font(Theme.body(15)).multilineTextAlignment(.center)
+            Button("Close") { onClose() }.buttonStyle(AccentButtonStyle())
+        }
+        .padding(22)
+        .farhandSurface()
+        .padding(40)
+    }
+}
+
+/// UIKit surface bridge; keeps the soft keyboard in sync with `keyboardUp`.
+struct Surface: UIViewRepresentable {
+    let model: RemoteSessionModel
+    @Binding var keyboardUp: Bool
+
+    func makeUIView(context: Context) -> TouchSurfaceView { TouchSurfaceView(model: model) }
+
+    func updateUIView(_ v: TouchSurfaceView, context: Context) {
+        DispatchQueue.main.async {
+            if keyboardUp, !v.isFirstResponder { v.becomeFirstResponder() }
+            if !keyboardUp, v.isFirstResponder { v.resignFirstResponder() }
+        }
+    }
+}
+
+/// Floating toolbar: keyboard, sticky ⌘⌥⌃⇧, special keys, mode, quality, end.
+struct SessionToolbar: View {
+    @ObservedObject var model: RemoteSessionModel
+    @Binding var expanded: Bool
+    @Binding var keyboardUp: Bool
+    @Binding var inputMode: String
+    @Binding var showHUD: Bool
+    var onEnd: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if keyboardUp { specialKeys }
+            HStack(spacing: 6) {
+                if expanded {
+                    tool(keyboardUp ? "keyboard.chevron.compact.down" : "keyboard", "Keyboard", on: keyboardUp) { keyboardUp.toggle() }
+                    modifier("⌘", 0xE3); modifier("⌥", 0xE2); modifier("⌃", 0xE0); modifier("⇧", 0xE1)
+                    tool(inputMode == "touch" ? "hand.point.up" : "rectangle.and.hand.point.up.left", inputMode == "touch" ? "Touch mode" : "Trackpad mode") {
+                        inputMode = inputMode == "touch" ? "trackpad" : "touch"
+                        UISelectionFeedbackGenerator().selectionChanged()
+                    }
+                    Menu {
+                        Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
+                            Text("Auto").tag(FHQualityPreset.auto)
+                            Text("High").tag(FHQualityPreset.high)
+                            Text("Balanced").tag(FHQualityPreset.balanced)
+                            Text("Low").tag(FHQualityPreset.low)
+                        }
+                        Button(model.viewport.zoom > 1 ? "Reset zoom" : "Fit screen") { model.resetZoom() }
+                        Toggle("Show stats", isOn: $showHUD)
+                        Button("Reconnect") { model.reconnect() }
+                    } label: { icon("slider.horizontal.3") }
+                        .accessibilityLabel("Quality")
+                    Button(action: onEnd) {
+                        Text("End").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.background)
+                            .padding(.horizontal, 12).frame(height: 36)
+                            .background(Theme.danger, in: Capsule())
+                    }
+                    .accessibilityLabel("End session")
+                }
+                tool(expanded ? "chevron.down" : "chevron.up", expanded ? "Hide toolbar" : "Show toolbar") {
+                    withAnimation(.spring(duration: 0.25)) { expanded.toggle() }
+                }
+            }
+            .padding(6)
+            .background(.ultraThinMaterial, in: Capsule())
+            .environment(\.colorScheme, .dark)
+        }
+    }
+
+    private var specialKeys: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                key("esc", 0x29); key("tab", 0x2B); key("←", 0x50); key("↑", 0x52); key("↓", 0x51); key("→", 0x4F)
+                key("del", 0x4C); key("home", 0x4A); key("end", 0x4D); key("pgup", 0x4B); key("pgdn", 0x4E)
+                ForEach(1...12, id: \.self) { n in key("F\(n)", 0x3A + UInt32(n - 1)) }
+            }
+            .padding(.horizontal, 10)
+        }
+        .frame(height: 38)
+    }
+
+    private func key(_ label: String, _ usage: UInt32) -> some View {
+        Button { model.tapKey(usage: usage) } label: {
+            Text(label).font(Theme.mono(13, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                .padding(.horizontal, 10).frame(height: 32)
+                .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    private func modifier(_ label: String, _ usage: UInt32) -> some View {
+        let state = model.sticky.state(usage)
+        return Button {
+            model.sticky.tap(usage)
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: {
+            Text(label).font(.system(size: 17, weight: .medium))
+                .frame(width: 36, height: 36)
+                .foregroundStyle(state == .off ? Theme.textPrimary : Theme.background)
+                .background(state == .off ? Color.clear : Theme.accent.opacity(state == .locked ? 1 : 0.7), in: Circle())
+                .overlay(Circle().strokeBorder(state == .locked ? Theme.textPrimary : .clear, lineWidth: 1.5))
+        }
+        .accessibilityLabel(Self.names[usage] ?? label)
+        .accessibilityValue(state == .off ? "off" : state == .locked ? "locked" : "on for next key")
+    }
+
+    static let names: [UInt32: String] = [0xE3: "Command", 0xE2: "Option", 0xE0: "Control", 0xE1: "Shift"]
+
+    private func tool(_ symbol: String, _ label: String, on: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) { icon(symbol, on: on) }.accessibilityLabel(label)
+    }
+
+    private func icon(_ symbol: String, on: Bool = false) -> some View {
+        Image(systemName: symbol).font(.system(size: 16, weight: .medium))
+            .frame(width: 36, height: 36)
+            .foregroundStyle(on ? Theme.background : Theme.textPrimary)
+            .background(on ? Theme.accent : Color.clear, in: Circle())
+    }
+}
