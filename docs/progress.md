@@ -3,6 +3,13 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Released 0.1.3: Mac (Sparkle + DMG) and iPhone (TestFlight) (2026-11-27) ✅
+
+- **Contents since 0.1.2:** real Settings screens on iPhone and Mac; Mac session pill hides on click and updates install automatically; iPhone card buttons (terminal); apps report `app_version` "test" outside a Farhand bundle so test runs stay out of analytics. Worker (deployed separately): `/admin` behind Cloudflare Access and rebuilt as a story (`/admin/api/overview`).
+- **Before release:** `scripts/test-all.sh` passed (240 vectors, Worker 122, FarhandCore 146, FarhandClient 80, FarhandHost 42, Swift↔Worker e2e first frame 236 ms, both apps 0 warnings).
+- **Mac 0.1.3 (58):** `release-mac.sh` with `PUBLISH=1` notarized and stapled the app and DMG, uploaded ZIP, DMG, `releases.json` and the appcast, and checked every live URL. The appcast lists builds 58, 53, 48; `latest.dmg` → `Farhand-0.1.3.dmg`. Installed Macs get it from Sparkle.
+- **iPhone 0.1.3 (58):** archived and uploaded ("Upload succeeded"; the WebRTC dSYM warning is expected). App Store Connect shows 0.1.3 (58) Processing; the Internal group gets it automatically once processing finishes.
+
 ## Released 0.1.2: Mac (Sparkle + DMG) and iPhone (TestFlight) (2026-11-27) ✅
 
 - **Mac 0.1.2 (53)** with telemetry: both notarizations Accepted; `PUBLISH=1` uploaded ZIP, DMG, `releases.json` and the appcast, and checked every live URL. `latest.dmg` → `Farhand-0.1.2.dmg`; the appcast lists builds 53, 48, 37. Installed Macs get it from Sparkle.
