@@ -16,6 +16,11 @@ final class RemoteInputView: NSView {
 
     private var tap: KeyEventTap?
     private var tracking: NSTrackingArea?
+    /// AppKit never delivers keyUp for a key pressed with ⌘ held (it is consumed as a key
+    /// equivalent), so the remote Mac would see ⌘A's "A" go down and never come up. A local
+    /// monitor catches those keyUps; keys still down when ⌘ is released are released too.
+    private var keyUpMonitor: Any?
+    private var commandChordKeys = Set<UInt16>()
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -33,12 +38,21 @@ final class RemoteInputView: NSView {
         super.viewDidMoveToWindow()
         window?.acceptsMouseMovedEvents = true
         window?.makeFirstResponder(self)
+        if keyUpMonitor == nil {
+            keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] e in
+                guard let self, e.window === self.window, e.modifierFlags.contains(.command),
+                      self.captureKeyboard, !self.tapActive else { return e }
+                self.forwardKey(keyCode: e.keyCode, down: false, flags: e.modifierFlags.rawValue, isRepeat: false)
+                return nil
+            }
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(windowKeyChanged), name: NSWindow.didResignKeyNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(windowKeyChanged), name: NSWindow.didBecomeKeyNotification, object: window)
     }
 
     @objc private func windowKeyChanged(_ n: Notification) {
         if n.name == NSWindow.didResignKeyNotification {
+            commandChordKeys.removeAll()
             model?.send([Channel.releaseAll])
         } else {
             syncClipboard()
@@ -110,11 +124,18 @@ final class RemoteInputView: NSView {
 
     override func flagsChanged(with e: NSEvent) {
         guard captureKeyboard, !tapActive else { return }
-        forwardFlags(keyCode: e.keyCode, flags: e.modifierFlags.rawValue)
+        let flags = e.modifierFlags.rawValue
+        // ⌘ released with chord keys still down: release them first, with ⌘ still held.
+        if !e.modifierFlags.contains(.command), !commandChordKeys.isEmpty {
+            for key in commandChordKeys { forwardKey(keyCode: key, down: false, flags: flags | NSEvent.ModifierFlags.command.rawValue, isRepeat: false) }
+        }
+        forwardFlags(keyCode: e.keyCode, flags: flags)
     }
 
     func forwardKey(keyCode: UInt16, down: Bool, flags: UInt, isRepeat: Bool) {
         guard let usage = KeyMapping.usage(macKeyCode: keyCode) else { return }
+        if down, flags & NSEvent.ModifierFlags.command.rawValue != 0 { commandChordKeys.insert(keyCode) }
+        if !down { commandChordKeys.remove(keyCode) }
         model?.send([Channel.key(usage: usage, down: down, modifiers: KeyMapping.modifiers(macFlags: flags), isRepeat: isRepeat)])
     }
 
@@ -180,6 +201,7 @@ final class RemoteInputView: NSView {
 
     deinit {
         tap?.stop()
+        if let keyUpMonitor { NSEvent.removeMonitor(keyUpMonitor) }
         NotificationCenter.default.removeObserver(self)
     }
 }

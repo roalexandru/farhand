@@ -7,7 +7,7 @@ import XCTest
 
 /// A headless host for driving a real client (the iOS Simulator app or a second Mac)
 /// against a deployed Worker, with real ScreenCaptureKit capture. Input goes to a
-/// recording sink, so the real mouse never moves. Skipped unless FARHAND_MANUAL_HOST
+/// logging sink (host.log), so the real mouse never moves. Skipped unless FARHAND_MANUAL_HOST
 /// names a directory: the invite link is written to <dir>/invite.txt; to approve,
 /// write the 6-digit code the client shows to <dir>/code.txt (the host never
 /// reveals its own code, see HostService.approvePairing(code:)). Events go to
@@ -34,6 +34,29 @@ final class ManualHostTests: XCTestCase {
         func hostService(_ s: HostService, rejected e: PeerMessageError, from d: String) { log("rejected \(e) from \(d)") }
     }
 
+    /// Records injected events to host.log instead of posting them, so the real pointer
+    /// never moves while a client drives this host.
+    final class LoggingSink: EventSink, @unchecked Sendable {
+        let log: (String) -> Void
+        init(log: @escaping (String) -> Void) { self.log = log }
+        func post(_ e: CGEvent) {
+            switch e.type {
+            case .keyDown, .keyUp:
+                let code = e.getIntegerValueField(.keyboardEventKeycode)
+                var len = 0; var chars = [UniChar](repeating: 0, count: 8)
+                e.keyboardGetUnicodeString(maxStringLength: 8, actualStringLength: &len, unicodeString: &chars)
+                let text = String(utf16CodeUnits: chars, count: len)
+                log("input \(e.type == .keyDown ? "keyDown" : "keyUp") code=\(code) text=\(text.debugDescription) flags=0x\(String(e.flags.rawValue, radix: 16))")
+            case .scrollWheel:
+                log("input scroll dy=\(e.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)) dx=\(e.getIntegerValueField(.scrollWheelEventPointDeltaAxis2))")
+            case .mouseMoved, .leftMouseDragged, .rightMouseDragged:
+                break  // too many to log; clicks below carry the position
+            default:
+                log("input type=\(e.type.rawValue) at=(\(Int(e.location.x)),\(Int(e.location.y))) clicks=\(e.getIntegerValueField(.mouseEventClickState))")
+            }
+        }
+    }
+
     func testRunHeadlessHost() throws {
         let env = ProcessInfo.processInfo.environment
         guard let dirPath = env["FARHAND_MANUAL_HOST"], let base = env["FARHAND_WORKER_URL"], let baseURL = URL(string: base) else {
@@ -55,7 +78,7 @@ final class ManualHostTests: XCTestCase {
         let identity = DeviceIdentity.generate()
         let api = APIClient(baseURL: baseURL, identity: identity, deviceName: { "Headless Mac" })
         let trust = TrustStore(url: dir.appendingPathComponent("trusted-clients-\(UUID()).json"))
-        let media = ScreenCaptureMedia(injector: InputInjector(sink: RecordingSink())) {
+        let media = ScreenCaptureMedia(injector: InputInjector(sink: LoggingSink(log: log))) {
             PermissionsSnapshot(screenRecording: true, accessibility: true, launchAtLogin: false)
         }
         let host = HostService(identity: identity, trust: trust, transport: SignalingClient(hostID: identity.deviceID, api: api),
