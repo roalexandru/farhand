@@ -3,6 +3,13 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Released 0.1.4: idle install for Mac updates; Mac (Sparkle + DMG) and iPhone (TestFlight) (2026-11-27) ✅
+
+- **Contents:** the Mac installs a downloaded update once it has been idle for 2 minutes (no hosted or terminal session, pairing, Farhand window or setup guide) and relaunches, instead of waiting for a quit (`IdleInstallGate`, unit-tested). `scripts/test-all.sh` passed before release (FarhandCore 149, both apps 0 warnings).
+- **Mac 0.1.4 (61):** published with `PUBLISH=1`; the appcast lists 0.1.4, 0.1.3, 0.1.2, 0.1.1 and `latest.dmg` → `Farhand-0.1.4.dmg`.
+- **This Mac updated by Sparkle:** the installed 0.1.3 checked the feed, downloaded and staged 0.1.4 within 5 s, and installed it on quit in 2 s; relaunched and running 0.1.4 (61), notarized. 0.1.3 predates idle install, so this update still went through a quit. The idle install-and-relaunch path is first exercised by the next release (0.1.4 → 0.1.5); not yet seen on a real update.
+- **iPhone 0.1.4 (61):** archived and uploaded ("Upload succeeded"). TestFlight processing status not checked (App Store Connect session had expired).
+
 ## Released 0.1.3: Mac (Sparkle + DMG) and iPhone (TestFlight) (2026-11-27) ✅
 
 - **Contents since 0.1.2:** real Settings screens on iPhone and Mac; Mac session pill hides on click and updates install automatically; iPhone card buttons (terminal); apps report `app_version` "test" outside a Farhand bundle so test runs stay out of analytics. Worker (deployed separately): `/admin` behind Cloudflare Access and rebuilt as a story (`/admin/api/overview`).

@@ -229,7 +229,7 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
      -exportOptionsPlist <(printf '<?xml version="1.0"?><plist version="1.0"><dict><key>method</key><string>app-store-connect</string><key>destination</key><string>upload</string><key>teamID</key><string>%s</string></dict></plist>' $DEVELOPMENT_TEAM)
    ```
 
-   Use the same version and build number as the Mac release from the same commit. The upload goes through the Apple account signed in to Xcode (add `-allowProvisioningUpdates` to the export too). Builds reach the Internal TestFlight group automatically after Apple's processing (about 5–15 minutes). The "Upload Symbols Failed" warning for `WebRTC.framework` is expected: the prebuilt framework ships no dSYM. Status (2026-11-27): 0.1.3 (58) uploaded (0.1.2 (53) before it).
+   Use the same version and build number as the Mac release from the same commit. The upload goes through the Apple account signed in to Xcode (add `-allowProvisioningUpdates` to the export too). Builds reach the Internal TestFlight group automatically after Apple's processing (about 5–15 minutes). The "Upload Symbols Failed" warning for `WebRTC.framework` is expected: the prebuilt framework ships no dSYM. Status (2026-11-27): 0.1.4 (61) uploaded (0.1.3 (58) and 0.1.2 (53) before it).
 
 3. Answer the App Review questions:
    - Export compliance: `ITSAppUsesNonExemptEncryption` is false, because the app uses only standard TLS, DTLS-SRTP and CryptoKit.
