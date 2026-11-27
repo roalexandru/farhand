@@ -56,6 +56,10 @@ Each one ends with passing tests and an entry in `docs/progress.md`.
 5. **TURN/remote.** Deployed worker, Cloudflare TURN, FORCE_RELAY + "Relayed" badge, ICE restart on network change with frozen frame.
 6. **Polish + release.** Sparkle, notarization script, `setup.md` end to end, zero-warning builds, verification pass.
 
+## Telemetry
+
+Planned in `docs/telemetry.md`: server-side events first (Analytics Engine + D1 rollups), a 30-day IP security log kept apart from product analytics, client quality and funnel events, MetricKit on the Mac, and an `/admin` dashboard behind Cloudflare Access.
+
 ## What I can verify vs. what needs you
 
 I can verify automatically: worker tests, protocol vectors in Node and Swift, the tamper test, zero-warning builds, and Mac-to-Mac loopback on this machine (first frame, latency, end < 1 s). I can also do simulator smoke tests of the iPhone UI.

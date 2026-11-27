@@ -1,0 +1,143 @@
+# Telemetry plan
+
+Status: **planned, not built.** It runs on what we already have: the Worker, D1, the hourly cron, Analytics Engine, Cloudflare Access and Apple MetricKit. No third-party analytics SDK. At the expected scale it should cost nothing (see Costs).
+
+## What it should answer
+
+| Area | Questions |
+|---|---|
+| Users | How many hosts (Macs) and clients (iPhones, Macs) are active each day, week and month? How many new ones? |
+| Cohorts | Of the devices first seen in week W, how many are still active on day 1, 7 and 30? Split by platform, version, country and download source. |
+| Funnel | Website DMG download → first launch → permissions granted → pairing window opened → paired → first session → session on a second day. Where do people drop out? |
+| Patterns | Sessions per device per day, session length, local hour of day, screen vs terminal sessions, iPhone→Mac vs Mac→Mac, input mode, Macs per client. |
+| Region | Country, region and network (ASN, e.g. carrier vs home ISP) of active devices and sessions. |
+| Quality | First-frame time, direct vs relayed, round-trip time, fps, Wi-Fi↔cellular recovery time, ICE failures and their reasons. By version, country and network type. |
+| Stability | Crashes and hangs (MetricKit) by version; update adoption per version. |
+| Abuse | Brute-force pairing, token or auth failures, one IP or network registering many devices, revoked devices retrying, TURN bandwidth hogs. |
+| Cost | TURN gigabytes per day and per device, Worker requests, R2 downloads, compared with the free allowances. |
+
+## Principles
+
+1. **Measure on the server first.** Every app already authenticates to the Worker and signals through it. That traffic alone gives active users, cohorts, region, pairing, session starts, relay use and abuse signals, with no app change, and an app can't fake it. The apps only send what the server can't see: quality numbers, the funnel steps before pairing, crashes.
+2. **Two kinds of data, kept apart:**
+   - **Product analytics:** pseudonymous, aggregated, and the user can switch it off.
+   - **Security log:** IP addresses and auth events, used only for abuse and security, kept 30 days, always on, and never mixed into product dashboards.
+3. **Never collect content:** no screen pixels, keystrokes, clipboard, terminal input or output, window titles or file names. Every event uses an allowlist schema, so a new field needs a code change and review.
+
+## Identity
+
+- **Device:** the existing device ID (hex of the hashed Ed25519 key). It's stable per install, which cohorts need. Product analytics use `aid = HMAC(TELEMETRY_SALT, device_id)` (first 16 bytes, hex), so dashboards never show the real ID. Rotating `TELEMETRY_SALT` breaks the link to past data if that's ever needed.
+- **Person:** most people have one Mac and one iPhone. A *household* is the group of devices connected by pairings, computed in D1, so "active users" can count households, not just devices. When Sign in with Apple links devices, `user_id` gives the same thing more precisely.
+- **Download source:** the website button links to `/downloads/latest.dmg?src=site`. The Worker counts DMG downloads by `src` and country. iPhone installs come from App Store Connect analytics, which Apple provides free.
+
+## Region and IP
+
+- **Region doesn't need the IP.** Cloudflare attaches `request.cf` to every request: `country`, `region`, `city`, `timezone`, `asn`, `asOrganization`, `colo`. Product analytics store country, region, ASN and AS organization. They don't store city: with small numbers, city plus timestamps can identify a person.
+- **The full IP is stored only in the security log** (see Storage). That covers what you described for spotting malicious use:
+  - many devices registered from one IP or network
+  - many failed SAS (pairing code) attempts from one IP
+  - auth failures and rate-limit hits
+  - revoked devices retrying
+  - ICE requests far beyond the number of sessions
+  - Sign in with Apple link and unlink events
+
+  It feeds automatic blocks (the existing `rate_limits`, plus a `blocked_networks` table for an IP range or ASN) and manual investigation.
+- In product analytics the IP appears only truncated (IPv4 /24, IPv6 /48), and only if you want a "networks" view. By default it's left out.
+
+## What gets collected
+
+### Server-side (Worker, no app change)
+
+| Event | Fields (besides `ts`, `aid`, platform, app version, OS, `cf` region) |
+|---|---|
+| `auth` | ok / failure reason |
+| `device_registered` | new device first seen |
+| `pair_window_opened` / `pair_completed` / `pair_failed` | failure reason (bad SAS, expired, rate-limited), time to pair |
+| `session_signal` | the host room relayed an offer, which counts a session start. Role, peer platform |
+| `session_end` | from the signed end message, if present: duration, reason |
+| `ice_request` | whether TURN credentials were issued |
+| `revoke` | revoked device kicked or retried |
+| `download` | DMG or ZIP, version, `src`, country (from `/downloads/*`) |
+| `update_check` | appcast fetched: current version, from the User-Agent Sparkle sends. Shows version adoption |
+
+### Client-side (new batched endpoint)
+
+| Event | Fields |
+|---|---|
+| `app_launch` | cold start, first launch (yes/no), install age in days |
+| `onboarding` | step (permissions shown, Screen Recording granted, Accessibility granted, relaunch done, pairing code shown), seconds since first launch |
+| `session_quality` | the same numbers as `metrics.jsonl` today: first frame ms, path (direct/relayed), local and remote candidate types, RTT p50/p95, fps p50, resolution, codec, decode ms, bytes in/out, relayed bytes, duration, end reason, network type (Wi-Fi / cellular / wired) |
+| `network_switch` | from/to network type, recovery ms, black frames (should be 0) |
+| `feature` | input mode changed, keyboard opened, zoom used, terminal opened, Always Relay on, Ctrl↔⌘ swap. Counts only |
+| `error` | a fixed error code enum, never free text |
+| `metrickit` | crash or hang diagnostic: exception type, signal, symbolicated top frames. Mac only, because iOS crashes already reach Xcode Organizer |
+
+The apps queue events on disk, send at most once a minute plus on going to the background, and drop them after 7 days offline. The endpoint is `POST /api/v1/telemetry` (JSON, signed in with the device token, at most 50 events per batch and 64 KB per request, rate-limited per device). Events with an unknown name or field are rejected.
+
+## Storage
+
+| Store | Holds | Retention |
+|---|---|---|
+| **Analytics Engine** dataset `farhand_events` | every event above, as `blobs` (event, platform, version, OS, country, region, ASN, path, reason…), `doubles` (ms, bytes, counts) and an `index` (`aid`). Queried with SQL | about 3 months (the platform's limit) |
+| **D1** `devices` (new columns) | `first_seen`, `last_seen`, `first_version`, `last_version`, `platform`, `os`, `country`, `src`. This keeps cohorts beyond 3 months | while the device exists; deleted when the device is deleted |
+| **D1** `daily_stats` (new table) | the hourly cron rolls up the previous day's events: active devices and households, new devices, retention counts per cohort, sessions, relayed share, p50/p95 quality, TURN GB, crashes per version, downloads by country | permanent (aggregates only) |
+| **D1** `security_events` (new table) | `ts`, IP, `asn`, country, event, device ID (if known), outcome | **30 days**, deleted by the cron |
+| **D1** `blocked_networks` (new table) | IP or range or ASN, reason, until | manual |
+
+## Dashboard and alerts
+
+- **A private admin page** in the Worker at `/admin`, protected by **Cloudflare Access** (free for up to 50 users; you sign in with your email). 🔑 You set up the Access application once.
+- The page shows:
+  - **Users:** DAU/WAU/MAU, new devices, a cohort retention grid (D1, D7, D30), funnel bars.
+  - **Activity:** country map and table, sessions by local hour, version adoption.
+  - **Quality:** first-frame and RTT percentiles, relayed share.
+  - **Stability and cost:** crash list, TURN GB against the free allowance.
+  - **Security:** the security log with filters by IP, ASN and device.
+- **Alerts from the cron**, sent by email through Cloudflare Email Routing to your verified address (🔑 one-time setup):
+  - crash rate of a new version above its predecessor
+  - relayed share or first-frame p95 jumping
+  - a spike in pairing failures from one network
+  - TURN usage above 80 % of the free allowance
+  - 5xx errors above 1 %
+
+## Privacy and legal
+
+You and most early users are in the EU, so GDPR applies. IP addresses and pseudonymous device IDs are personal data.
+- **Security log:** legal basis is legitimate interest (security and fraud prevention). 30-day retention, and no opt-out.
+- **Product analytics:** legitimate interest, with a clear **"Share anonymous usage data"** switch in both apps (Settings) and on the Mac's onboarding screen.
+  - Default on is defensible for pseudonymous data with an easy opt-out.
+  - Default off is the safest choice.
+  - Your call. The plan assumes on, with the switch visible during onboarding.
+- **A privacy page** on the website lists every event and field above, the retention periods and the processor (Cloudflare). App Store Connect's privacy label must match it: "Identifiers" and "Usage Data" and "Diagnostics", linked to the device, not used for tracking. No App Tracking Transparency prompt is needed, because nothing is shared with other companies.
+- **Deletion:** revoking or deleting a device removes its `devices` row and its security events. Analytics Engine rows age out within 3 months, and aggregates contain no IDs.
+- **Logs:** Worker observability logs must not print IPs or tokens beyond what Cloudflare records by default.
+
+## Costs (free tiers; check the current limits before launch)
+
+| Item | Free allowance (Workers Free plan) | Expected use |
+|---|---|---|
+| Analytics Engine | about 100k events written and 10k queries a day | about 30 events per active device per day, so roughly 3,000 daily active devices before it matters |
+| D1 | 5 GB storage; millions of row reads a day | rollups and a 30-day security log are small |
+| Workers requests | 100k a day | telemetry batches add about 1 request per active device per hour |
+| Cloudflare Access | 50 users | 1 |
+| TURN (Cloudflare Realtime) | 1 TB a month free, then paid per GB | **the one real cost to watch**, which is why TURN GB is on the dashboard and has an alert |
+
+The paid Workers plan ($5/month) raises every limit by about 100×, if usage outgrows the free tier.
+
+## What else you need (beyond counts, cohorts, region and IP)
+
+1. **The funnel**, especially the permissions step. It's the hardest part of setup (macOS 27 needs a password and a relaunch), so the steps where people give up are the most useful number for growth.
+2. **Session quality by network type and country.** It tells you whether "works over 5G" holds outside Romania, and catches regressions per version.
+3. **TURN cost per device**, so a heavy relayed user can't run up a bill unnoticed.
+4. **Version adoption and update success:** did Sparkle actually move people to the new build?
+5. **Crash-free sessions per version**, a release gate: hold back a rollout if it's worse than the previous version.
+6. **Abuse signals with automatic action** (block a range or ASN), not just a log.
+7. **A privacy page and an in-app switch** before any public launch. They're legally needed and fit the product's privacy positioning.
+
+## Build order
+
+1. Worker: server-side events into Analytics Engine; the new `devices` columns; `security_events` with 30-day purge; `daily_stats` rollup in the existing cron. Tests in vitest.
+2. Apps: a shared `TelemetryClient` in FarhandCore (on-disk queue, batching, allowlisted events, the switch); send `session_quality` from the existing metrics log, plus the onboarding funnel steps.
+3. Mac: MetricKit forwarding.
+4. `/admin` dashboard behind Cloudflare Access; email alerts.
+5. Privacy page on the site; App Store privacy label; turn off the Cloudflare Web Analytics beacon that the zone injects (the site's CSP already blocks it, so it collects nothing).

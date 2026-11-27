@@ -38,7 +38,8 @@ apple/      project.yml (XcodeGen; Farhand.xcodeproj is generated, never committ
 scripts/    test-all.sh, build-apps.sh, deploy-worker.sh, release-mac.sh, codegen.sh,
             pull-iphone-metrics.sh, make-icons.swift, site/ (screenshot staging)
 docs/       plan.md (decisions), progress.md (log + MVP table), setup.md (deploy from scratch),
-            verification.md (manual test steps), security-review.md
+            verification.md (manual test steps), security-review.md,
+            telemetry.md (planned analytics, security log, privacy)
 ```
 
 ## Architecture
@@ -126,4 +127,4 @@ To install the official build on this Mac, mount the published DMG and copy the 
 
 ## Status
 
-The MVP acceptance checks and their evidence are in the table at the bottom of `docs/progress.md`. The Terminal feature (iPhone → Mac shell) has shipped. The Mac client has no terminal screen yet. Out of scope for the MVP: Windows, audio, file transfer, multiple monitors, the login screen, a virtual display, single-app mode.
+The MVP acceptance checks and their evidence are in the table at the bottom of `docs/progress.md`. The Terminal feature (iPhone → Mac shell) has shipped. The Mac client has no terminal screen yet. Telemetry is planned (`docs/telemetry.md`), not built. Out of scope for the MVP: Windows, audio, file transfer, multiple monitors, the login screen, a virtual display, single-app mode.
