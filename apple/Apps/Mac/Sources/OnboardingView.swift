@@ -3,17 +3,18 @@ import FarhandClient
 import FarhandHost
 import SwiftUI
 
-/// First-run checklist: permissions with deep links, launch at login, then the QR.
+/// First-run setup. One button walks every missing permission with the docked
+/// System Settings guide; the list only shows where things stand.
 struct OnboardingView: View {
     @EnvironmentObject var host: HostController
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
     @State private var loginError: String?
-    #if DEBUG
-    @State private var askedScreenRecording = ProcessInfo.processInfo.environment["FARHAND_PREVIEW_SR_HELP"] != nil
-    #else
-    @State private var askedScreenRecording = false
-    #endif
+    /// Screen Recording granted but not yet visible to this process (needs a relaunch).
+    @State private var screenRecordingPending = false
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var permissionsGranted: Bool { host.permissions.screenRecording && host.permissions.accessibility }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -21,51 +22,46 @@ struct OnboardingView: View {
                 .padding(.bottom, 22)
 
             VStack(spacing: 0) {
-                StepRow(number: 1, done: host.permissions.screenRecording,
+                StepRow(number: 1, state: state(host.permissions.screenRecording, pending: screenRecordingPending),
                         title: "Screen Recording",
-                        detail: "Lets Farhand send your screen to your paired devices.",
-                        action: "Allow") {
-                    Permissions.requestScreenRecording()
-                    askedScreenRecording = true
-                } extra: {
-                    if askedScreenRecording && !host.permissions.screenRecording { screenRecordingHelp }
-                }
+                        detail: "Lets Farhand send your screen to your paired devices.")
                 Divider().overlay(Theme.stroke).padding(.leading, 58)
-                StepRow(number: 2, done: host.permissions.accessibility,
+                StepRow(number: 2, state: state(host.permissions.accessibility),
                         title: "Accessibility",
-                        detail: "Lets paired devices move the pointer and type.",
-                        action: "Allow") {
-                    Permissions.requestAccessibility()
-                } extra: { EmptyView() }
+                        detail: "Lets paired devices move the pointer and type.")
                 Divider().overlay(Theme.stroke).padding(.leading, 58)
-                StepRow(number: 3, done: host.permissions.launchAtLogin,
-                        title: "Open at login",
-                        detail: "Keeps this Mac reachable after a restart.",
-                        action: "Turn on") {
-                    do { try Permissions.setLaunchAtLogin(true) } catch { loginError = error.localizedDescription }
-                    host.refreshPermissions()
-                } extra: {
-                    if let loginError {
-                        Text(loginError).font(Theme.body(12)).foregroundStyle(Theme.danger)
+                HStack(alignment: .top, spacing: 16) {
+                    StepBadge(number: 3, state: host.permissions.launchAtLogin ? .done : .todo)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Open at login").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                        Text("Keeps this Mac reachable after a restart.").font(Theme.body(12)).foregroundStyle(Theme.textSecondary)
+                        if let loginError {
+                            Text(loginError).font(Theme.body(12)).foregroundStyle(Theme.danger)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Toggle("", isOn: Binding(get: { host.permissions.launchAtLogin }, set: { on in
+                        do { try Permissions.setLaunchAtLogin(on); loginError = nil } catch { loginError = error.localizedDescription }
+                        host.refreshPermissions()
+                    }))
+                    .toggleStyle(.switch).tint(Theme.accent).labelsHidden().controlSize(.small)
                 }
+                .padding(16)
             }
             .farhandSurface()
 
             Spacer(minLength: 20)
 
             HStack(alignment: .center) {
-                Text(host.permissions.allGranted ? "All set." : "You can finish these later from the menu bar.")
-                    .font(Theme.body(12))
-                    .foregroundStyle(Theme.textTertiary)
-                Spacer()
-                Button(host.permissions.allGranted ? "Show pairing code" : "Skip for now") {
+                Button(permissionsGranted ? "" : "Later") {
                     UserDefaults.standard.set(true, forKey: "onboarding.done")
-                    openWindow(id: "pair")
                     dismiss()
                 }
-                .buttonStyle(host.permissions.allGranted ? AnyButtonStyle(AccentButtonStyle()) : AnyButtonStyle(QuietButtonStyle()))
-                .keyboardShortcut(.defaultAction)
+                .buttonStyle(QuietButtonStyle())
+                .opacity(permissionsGranted ? 0 : 1)
+                .disabled(permissionsGranted)
+                Spacer()
+                primaryButton
             }
         }
         .padding(.horizontal, 28)
@@ -74,6 +70,40 @@ struct OnboardingView: View {
         .frame(width: 520, height: 480)
         .background(Theme.background)
         .preferredColorScheme(.dark)
+        .onAppear(perform: refresh)
+        .onReceive(tick) { _ in refresh() }
+    }
+
+    @ViewBuilder private var primaryButton: some View {
+        if permissionsGranted {
+            Button("Show pairing code") {
+                UserDefaults.standard.set(true, forKey: "onboarding.done")
+                openWindow(id: "pair")
+                dismiss()
+            }
+            .buttonStyle(AccentButtonStyle())
+            .keyboardShortcut(.defaultAction)
+        } else if screenRecordingPending {
+            Button("Reopen Farhand") { PermissionGuide.shared.relaunch() }
+                .buttonStyle(AccentButtonStyle())
+                .keyboardShortcut(.defaultAction)
+        } else {
+            Button("Allow access") {
+                PermissionGuide.shared.startAll()
+                dismiss()
+            }
+            .buttonStyle(AccentButtonStyle())
+            .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    private func refresh() {
+        host.refreshPermissions()
+        screenRecordingPending = !host.permissions.screenRecording && PermissionGuide.screenRecordingGrantedLive()
+    }
+
+    private func state(_ granted: Bool, pending: Bool = false) -> StepState {
+        granted ? .done : pending ? .pending : .todo
     }
 
     private var header: some View {
@@ -85,29 +115,10 @@ struct OnboardingView: View {
                 .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text("Set up Farhand").font(Theme.title(22)).foregroundStyle(Theme.textPrimary)
-                Text("Three steps so your iPhone or another Mac can control this one.")
+                Text("Farhand needs two macOS permissions. We'll walk you through them.")
                     .font(Theme.body(13)).foregroundStyle(Theme.textSecondary)
             }
         }
-    }
-
-    /// Shown after "Allow" until the grant is seen. macOS only reports a new Screen
-    /// Recording grant to a fresh process, so this also offers the relaunch.
-    private var screenRecordingHelp: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Turn on Farhand in System Settings, then reopen it. If Farhand isn't listed, click + and add it.")
-                .font(Theme.body(12))
-                .foregroundStyle(Theme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Button("Reopen Farhand") { Self.relaunch() }.buttonStyle(PillButtonStyle())
-                Button("Show in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                }
-                .buttonStyle(QuietButtonStyle(compact: true))
-            }
-        }
-        .padding(.top, 10)
     }
 
     static func relaunch() {
@@ -119,51 +130,51 @@ struct OnboardingView: View {
     }
 }
 
-/// One numbered checklist row. Done rows swap the button for a teal check.
-private struct StepRow<Extra: View>: View {
+enum StepState { case todo, pending, done }
+
+private struct StepBadge: View {
     let number: Int
-    let done: Bool
+    let state: StepState
+    var body: some View {
+        ZStack {
+            Circle().fill(state == .done ? Theme.accent : Theme.surfaceRaised)
+            if state == .done {
+                Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.background)
+            } else {
+                Text("\(number)").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .frame(width: 26, height: 26)
+    }
+}
+
+/// One numbered status row; the guide does the granting.
+private struct StepRow: View {
+    let number: Int
+    let state: StepState
     let title: String
     let detail: String
-    let action: String
-    let perform: () -> Void
-    @ViewBuilder let extra: () -> Extra
-
-    init(number: Int, done: Bool, title: String, detail: String, action: String,
-         perform: @escaping () -> Void, @ViewBuilder extra: @escaping () -> Extra) {
-        self.number = number; self.done = done; self.title = title; self.detail = detail
-        self.action = action; self.perform = perform; self.extra = extra
-    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
-            ZStack {
-                Circle().fill(done ? Theme.accent : Theme.surfaceRaised)
-                if done {
-                    Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.background)
-                } else {
-                    Text("\(number)").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textSecondary)
-                }
-            }
-            .frame(width: 26, height: 26)
-
+            StepBadge(number: number, state: state)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                 Text(detail).font(Theme.body(12)).foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                extra()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            if done {
-                Text("Done").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent)
-                    .frame(height: 26)
-            } else {
-                Button(action, action: perform).buttonStyle(PillButtonStyle())
+            Group {
+                switch state {
+                case .done: Text("On").foregroundStyle(Theme.accent)
+                case .pending: Text("Reopen to finish").foregroundStyle(Theme.controlled)
+                case .todo: Text("Needed").foregroundStyle(Theme.textTertiary)
+                }
             }
+            .font(.system(size: 12, weight: .medium))
+            .frame(height: 26)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 16)
+        .padding(16)
     }
 }
 

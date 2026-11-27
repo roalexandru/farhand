@@ -75,7 +75,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let s = AppServices.shared
             s.host.start()
             s.updater.start()
-            if !UserDefaults.standard.bool(forKey: "onboarding.done") || !s.host.permissions.allGranted {
+            if UserDefaults.standard.bool(forKey: "guide.resumeAccessibility") {
+                PermissionGuide.shared.resumeIfNeeded()   // back from the Screen Recording relaunch
+            } else if !UserDefaults.standard.bool(forKey: "onboarding.done") || !s.host.permissions.allGranted {
                 OpenWindowBridge.request("onboarding")
             }
         }
