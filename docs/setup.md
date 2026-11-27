@@ -160,9 +160,11 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
 4. **Release** from a clean checkout of `main`:
 
    ```bash
-   VERSION=0.1.0 ./scripts/release-mac.sh --preflight    # optional: checks only, no signing
-   DEVELOPMENT_TEAM=WM5L4JJN9A VERSION=0.1.0 ./scripts/release-mac.sh
+   VERSION=0.1.1 ./scripts/release-mac.sh --preflight    # optional: checks only, no signing
+   DEVELOPMENT_TEAM=WM5L4JJN9A VERSION=0.1.1 PUBLISH=1 ./scripts/release-mac.sh
    ```
+
+   `PUBLISH=1` uploads everything to the R2 bucket and checks the live URLs (step 5). Leave it out to build only; the script then prints the upload commands.
 
    The script stops at the first failed check (`set -euo pipefail`, no swallowed errors). It:
    - refuses a dirty working tree (XcodeGen globs source folders, so untracked files would ship); `ALLOW_DIRTY=1` overrides;
@@ -172,20 +174,25 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
    - notarizes, staples, checks `stapler validate` and that `spctl` reports a notarized Developer ID app, then re-verifies the app unpacked from the final ZIP;
    - signs the ZIP with this build's own `sign_update` (from the checksum-verified Sparkle artifact), checks the keychain key matches `SPARKLE_PUBLIC_KEY`, and verifies the signature;
    - builds `appcast.xml`: the published feed's items plus this release first, with any duplicate build rejected. It embeds the feed's EdDSA signature with `sign_update`, then verifies the signature;
-   - writes `release-manifest.txt` (commit, ZIP and appcast SHA-256, pins, entitlements).
+   - builds the website download `Farhand-<version>.dmg` (the stapled app plus an Applications shortcut), signs it with the same Developer ID, notarizes and staples it, checks `spctl --type open` reports "Notarized Developer ID", and re-verifies the app inside the mounted image;
+   - writes `releases.json`, the version list the website shows: this release first, then the published list's entries, rejecting a duplicate version or build. A 404 for the published list is an error unless `NEW_RELEASES_LIST=1` (only for the first DMG release);
+   - writes `release-manifest.txt` (commit, ZIP, DMG and appcast SHA-256, pins, entitlements).
 
    Output goes to `apple/.build/release/<version>-<build>/`. `./scripts/release-mac.sh --self-test` runs the unit tests for the checks (no network, no signing).
-5. **🔑 you: publish.** Upload `Farhand-<version>.zip` and the generated, already-signed `apple/.build/release/<version>-<build>/appcast.xml` as-is. **Do not edit `appcast.xml` after signing.** Hosts reject a feed whose signature doesn't match, so any change means running `sign_update appcast.xml` again. The Worker serves `/appcast.xml` and `/downloads/*` from the optional R2 bucket bound as `UPDATES`:
+5. **🔑 you: publish** (or `PUBLISH=1` above, which does exactly this and then compares each live URL with the local file). Upload the files as-is. **Do not edit `appcast.xml` after signing.** Hosts reject a feed whose signature doesn't match. Order matters: archives, then the list, then the feed, so nothing points at a missing file. The Worker serves `/appcast.xml` and `/downloads/*` from the R2 bucket bound as `UPDATES`:
 
    ```bash
    cd worker
    R=../apple/.build/release/<version>-<build>
    npx wrangler r2 object put farhand-updates/downloads/Farhand-<version>.zip --file $R/Farhand-<version>.zip --content-type application/zip --remote
-   npx wrangler r2 object put farhand-updates/appcast.xml --file $R/appcast.xml --content-type application/xml --remote   # last, so the feed never points at a missing ZIP
-   curl -sI https://farhand.pmnotes.ai/appcast.xml | head -1   # 200
+   npx wrangler r2 object put farhand-updates/downloads/Farhand-<version>.dmg --file $R/Farhand-<version>.dmg --content-type application/x-apple-diskimage --remote
+   npx wrangler r2 object put farhand-updates/downloads/releases.json --file $R/releases.json --content-type application/json --remote
+   npx wrangler r2 object put farhand-updates/appcast.xml --file $R/appcast.xml --content-type application/xml --remote
    ```
 
-   **Use a new `VERSION` for every release.** The ZIP is named `Farhand-<version>.zip`, so a second build with the same version overwrites the file that the previous appcast entry (and its signature) points at, and clients cache ZIPs for a day.
+   **Website download.** The Get Farhand section of `https://farhand.pmnotes.ai/` reads `/downloads/releases.json` and shows the latest version on the button plus a table of every version with its DMG. Without JavaScript the button still works: `/downloads/latest.dmg` is a Worker redirect to the newest DMG in `releases.json`, so it is also the link to share.
+
+   **Use a new `VERSION` for every release.** The ZIP and DMG are named by version, so a second build with the same version overwrites the file that the previous appcast entry (and its signature) points at, and clients cache ZIPs for a day.
 
    How hosts update: Sparkle checks the feed about once a day (and from **Check for Updates…** in the menu). It requires the feed's EdDSA signature, offers any item with a higher `CFBundleVersion`, downloads the ZIP, checks its EdDSA signature and Developer ID signature, and replaces the app. No GitHub release or CI pipeline is involved; releases are built on the Mac that holds the signing keys.
 

@@ -43,4 +43,39 @@
       });
     });
   });
+
+  // Mac releases: version on the download button and the full list, from the same
+  // releases.json the release script publishes. Without it the button still works
+  // (/downloads/latest.dmg redirects to the newest DMG).
+  const rows = document.querySelector("[data-releases-rows]");
+  if (rows && "fetch" in window) {
+    fetch("/downloads/releases.json", { cache: "no-cache" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then(({ releases }) => {
+        const valid = (releases || []).filter((r) => typeof r.dmg === "string" && /^[A-Za-z0-9._-]+\.dmg$/.test(r.dmg));
+        if (!valid.length) return;
+        const mb = (b) => (b / 1048576).toFixed(1) + " MB";
+        const day = (d) => {
+          const t = new Date(d + "T00:00:00Z");
+          return isNaN(t) ? String(d) : t.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+        };
+        const latest = valid[0];
+        const btn = document.querySelector("[data-latest-dmg]");
+        if (btn) { btn.href = "/downloads/" + latest.dmg; btn.textContent = "Download for Mac · " + latest.version; }
+        const meta = document.querySelector("[data-latest-meta]");
+        if (meta) meta.textContent = `Version ${latest.version} (${latest.build}) · ${day(latest.date)} · ${mb(latest.dmg_bytes)} · signed and notarized`;
+        for (const [i, r] of valid.entries()) {
+          const tr = document.createElement("tr");
+          const cells = [String(r.version), day(r.date), "macOS " + (r.minimum_macos || "14.0").replace(/\.0$/, "") + "+", r.dmg_bytes ? mb(r.dmg_bytes) : ""];
+          for (const text of cells) { const td = document.createElement("td"); td.textContent = text; tr.appendChild(td); }
+          if (i === 0) { const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = "Latest"; tr.firstChild.appendChild(tag); }
+          const td = document.createElement("td");
+          const a = document.createElement("a");
+          a.href = "/downloads/" + r.dmg; a.textContent = "Download"; a.setAttribute("aria-label", "Download Farhand " + r.version);
+          td.appendChild(a); tr.appendChild(td); rows.appendChild(tr);
+        }
+        rows.closest("[data-releases]").hidden = false;
+      })
+      .catch(() => {});
+  }
 })();

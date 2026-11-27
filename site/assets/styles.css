@@ -226,6 +226,21 @@ p { margin: 0; }
 .dl__card p { color: var(--text-2); }
 .dl__card .req { color: var(--text-3); font-size: 14px; margin-bottom: 10px; }
 .dl__card .btn { margin-top: auto; }
+.dl__meta { font-size: 13px; color: var(--text-3) !important; margin: 0; font-variant-numeric: tabular-nums; }
+.releases { margin-top: 28px; background: var(--bg); border: 1px solid var(--stroke); border-radius: 24px; padding: 28px 34px; }
+.releases h3 { font-size: 18px; margin-bottom: 14px; }
+.releases table { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+.releases th { text-align: left; font-weight: 500; color: var(--text-3); font-size: 13px; padding: 0 12px 10px 0; border-bottom: 1px solid var(--stroke); }
+.releases td { padding: 12px 12px 12px 0; border-bottom: 1px solid var(--stroke); color: var(--text-2); }
+.releases td:first-child { color: var(--text); font-weight: 600; }
+.releases td:last-child, .releases th:last-child { text-align: right; padding-right: 0; }
+.releases tr:last-child td { border-bottom: 0; }
+.releases a { color: var(--accent); text-decoration: none; }
+.releases a:hover { text-decoration: underline; }
+.releases .tag { margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--accent); background: rgba(45, 212, 191, .12); border-radius: 99px; padding: 2px 8px; vertical-align: 2px; }
+.releases__note { margin: 14px 0 0; font-size: 13px; color: var(--text-3); }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 640px) { .releases { padding: 22px 18px; } .releases th:nth-child(3), .releases td:nth-child(3) { display: none; } }
 
 /* FAQ */
 .faq > * { max-width: 820px; }

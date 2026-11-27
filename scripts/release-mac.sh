@@ -6,8 +6,10 @@
 #
 #   VERSION=0.1.0 DEVELOPMENT_TEAM=... ./scripts/release-mac.sh
 #
-# Output: the notarized ZIP and a signed appcast.xml (previous items + this release, with
-# the EdDSA feed signature embedded by sign_update; hosts require it, SURequireSignedFeed).
+# Output: the notarized ZIP (Sparkle updates), a signed + notarized DMG (website download),
+# a signed appcast.xml (previous items + this release, with the EdDSA feed signature
+# embedded by sign_update; hosts require it, SURequireSignedFeed) and releases.json (the
+# version list the website shows; previous entries + this release).
 #   ./scripts/release-mac.sh --preflight   # only the checks that need no signing
 #   ./scripts/release-mac.sh --self-test   # unit tests for the check helpers (no network)
 #
@@ -17,6 +19,9 @@
 #                      The new BUILD must be greater than every sparkle:version in it (F-13).
 #   ALLOW_DIRTY=1      Allow a release from a working tree with uncommitted changes.
 #   ALLOW_NO_PREVIOUS_APPCAST=1  Continue when the previous appcast can't be fetched.
+#   PUBLISH=1          Upload ZIP, DMG, releases.json and (last) appcast.xml to the R2 bucket
+#                      with wrangler, then check the live URLs. Without it, print the commands.
+#   NEW_RELEASES_LIST=1  Accept HTTP 404 for downloads/releases.json (the first DMG release).
 #   FIRST_RELEASE=1    Accept HTTP 404 from the feed as "nothing published yet". Without it a
 #                      404 is an error: after launch it means the Worker lost its UPDATES
 #                      bucket binding, and treating it as a first release would silently skip
@@ -183,6 +188,43 @@ fetch_previous_appcast() { # path-or-url dest
   esac
 }
 
+# Writes releases.json: this release first, then the previous list's entries. Rejects a
+# duplicate version or build (the DMG and ZIP are named by version, so reusing one would
+# overwrite a published file).
+compose_releases() { # previous-json-or-empty out version build date dmg dmg-bytes dmg-sha256 zip min-macos
+  python3 - "$@" <<'PY'
+import json, sys
+prev, out, version, build, date, dmg, size, sha, zipname, minos = sys.argv[1:11]
+releases = []
+if prev:
+    try:
+        releases = json.load(open(prev))["releases"]
+    except Exception as e:
+        sys.exit("previous releases.json is not valid: %s" % e)
+    if not isinstance(releases, list): sys.exit("previous releases.json has no releases list")
+for r in releases:
+    if r.get("version") == version: sys.exit("version %s is already in releases.json" % version)
+    if r.get("build") == int(build): sys.exit("build %s is already in releases.json" % build)
+entry = {"version": version, "build": int(build), "date": date, "dmg": dmg, "dmg_bytes": int(size),
+         "dmg_sha256": sha, "zip": zipname, "minimum_macos": minos}
+json.dump({"releases": [entry] + releases}, open(out, "w"), indent=2)
+open(out, "a").write("\n")
+PY
+}
+
+# Downloads the published releases.json into $2. 404 is an empty list only with
+# NEW_RELEASES_LIST=1; otherwise the history would silently be dropped.
+fetch_previous_releases() { # url dest
+  local code
+  code=$(curl -sS -o "$2" -w '%{http_code}' --max-time 30 "$1") || return 1
+  case "$code" in
+    200) ;;
+    404) [ "${NEW_RELEASES_LIST:-}" = 1 ] || { echo "releases.json returned 404 (NEW_RELEASES_LIST=1 if none was ever published)" >&2; return 1; }
+         : > "$2" ;;
+    *) echo "fetching releases.json returned HTTP $code" >&2; return 1 ;;
+  esac
+}
+
 # ---------------------------------------------------------------------------
 # --self-test
 # ---------------------------------------------------------------------------
@@ -280,6 +322,14 @@ TeamIdentifier=ABCDE12345"
   git -C "$sp/checkouts/WebRTC" -c user.email=t@t -c user.name=t commit -q --allow-empty -m moved
   no check_source_packages "$t/Package.resolved" "$sp"
 
+  echo "release list composition"
+  ok compose_releases "" "$t/r1.json" 0.1.1 60 2026-11-27 Farhand-0.1.1.dmg 100 abc Farhand-0.1.1.zip 14.0
+  ok compose_releases "$t/r1.json" "$t/r2.json" 0.1.2 61 2026-11-28 Farhand-0.1.2.dmg 101 def Farhand-0.1.2.zip 14.0
+  eq "$(python3 -c 'import json,sys;print(",".join(r["version"] for r in json.load(open(sys.argv[1]))["releases"]))' "$t/r2.json")" "0.1.2,0.1.1"
+  no compose_releases "$t/r2.json" "$t/r3.json" 0.1.2 62 d Farhand-0.1.2.dmg 1 x z 14.0
+  no compose_releases "$t/r2.json" "$t/r3.json" 0.1.3 61 d Farhand-0.1.3.dmg 1 x z 14.0
+  printf 'nope' > "$t/bad.json"; no compose_releases "$t/bad.json" "$t/r3.json" 0.1.3 63 d a 1 x z 14.0
+
   echo "appcast composition (F-39)"
   cat > "$t/item.xml" <<'XML'
 <item xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><title>0.3.0</title>
@@ -337,6 +387,8 @@ else
   [ "${ALLOW_NO_PREVIOUS_APPCAST:-}" = 1 ] || die "could not read the previous appcast (ALLOW_NO_PREVIOUS_APPCAST=1 to skip the check)"
   echo "warning: previous appcast unavailable; build-number check skipped"
 fi
+RELEASES_URL="https://farhand.pmnotes.ai/downloads/releases.json"
+fetch_previous_releases "$RELEASES_URL" "$OUT/previous-releases.json" || die "could not read the published releases.json"
 echo "version $VERSION, build $BUILD, commit $COMMIT"
 [ "$MODE" = --preflight ] && { echo "Preflight OK"; exit 0; }
 
@@ -411,6 +463,30 @@ ditto -x -k "$ZIP" "$OUT/zipcheck"
 verify_app "$OUT/zipcheck/Farhand.app"
 xcrun stapler validate "$OUT/zipcheck/Farhand.app"
 
+step "DMG"
+# A read-only disk image with the stapled app and an Applications shortcut, itself signed
+# with the same Developer ID, notarized and stapled, so it opens cleanly from a browser.
+DMG="$OUT/Farhand-$VERSION.dmg"
+IDENTITY=$(security find-identity -v -p codesigning | grep "Developer ID Application" | grep "($DEVELOPMENT_TEAM)" | head -1 | awk '{print $2}')
+[ -n "$IDENTITY" ] || die "no Developer ID Application identity for team $DEVELOPMENT_TEAM"
+rm -rf "$OUT/dmgroot" && mkdir "$OUT/dmgroot"
+ditto "$APP" "$OUT/dmgroot/Farhand.app"
+ln -s /Applications "$OUT/dmgroot/Applications"
+hdiutil create -volname "Farhand $VERSION" -srcfolder "$OUT/dmgroot" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
+codesign --sign "$IDENTITY" --timestamp "$DMG"
+xcrun notarytool submit "$DMG" --keychain-profile farhand-notary --wait
+xcrun stapler staple "$DMG"
+xcrun stapler validate "$DMG"
+SPCTL=$(spctl --assess --type open --context context:primary-signature -vv "$DMG" 2>&1) || die "Gatekeeper rejected the DMG: $SPCTL"
+grep -q 'source=Notarized Developer ID' <<<"$SPCTL" || die "Gatekeeper does not report a notarized DMG: $SPCTL"
+mkdir -p "$OUT/dmgmount"
+hdiutil attach -nobrowse -readonly -mountpoint "$OUT/dmgmount" "$DMG" >/dev/null
+DMG_OK=1; verify_app "$OUT/dmgmount/Farhand.app" && xcrun stapler validate "$OUT/dmgmount/Farhand.app" >/dev/null || DMG_OK=0
+hdiutil detach "$OUT/dmgmount" >/dev/null
+[ "$DMG_OK" = 1 ] || die "the app inside the DMG does not verify"
+rm -rf "$OUT/dmgroot"
+echo "DMG: $DMG"
+
 # ---------------------------------------------------------------------------
 # Sparkle signature. Tools come from this build's own, checksum-verified Sparkle artifact,
 # never from a glob over other DerivedData folders (F-38).
@@ -439,6 +515,8 @@ ZIP_SHA=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
   echo "commit=$COMMIT"
   echo "zip=$(basename "$ZIP")"
   echo "zip_sha256=$ZIP_SHA"
+  echo "dmg=$(basename "$DMG")"
+  echo "dmg_sha256=$(shasum -a 256 "$DMG" | cut -d' ' -f1)"
   echo "sign_update_sha256=$(shasum -a 256 "$SPARKLE_BIN/sign_update" | cut -d' ' -f1)"
   echo "webrtc_xcframework_sha256=$WEBRTC_XCFRAMEWORK_SHA256"
   echo "sparkle_xcframework_sha256=$SPARKLE_XCFRAMEWORK_SHA256"
@@ -468,9 +546,43 @@ grep -q 'sparkle-signatures' "$OUT/appcast.xml" || die "appcast.xml has no embed
 [ "$(max_appcast_build "$OUT/appcast.xml")" = "$BUILD" ] || die "appcast.xml does not list build $BUILD first"
 echo "appcast_sha256=$(shasum -a 256 "$OUT/appcast.xml" | cut -d' ' -f1)" >> "$OUT/release-manifest.txt"
 
-echo
-echo "Upload both to farhand.pmnotes.ai (docs/setup.md 2b). Do not edit appcast.xml after"
-echo "signing: hosts reject a feed whose signature no longer matches."
-echo "  $ZIP -> /downloads/$(basename "$ZIP")"
-echo "  $OUT/appcast.xml -> /appcast.xml"
-echo "Release ready: $ZIP"
+step "Release list"
+PREV_LIST=""; [ -s "$OUT/previous-releases.json" ] && PREV_LIST="$OUT/previous-releases.json"
+compose_releases "$PREV_LIST" "$OUT/releases.json" "$VERSION" "$BUILD" "$(date -u +%Y-%m-%d)" \
+  "$(basename "$DMG")" "$(stat -f %z "$DMG")" "$(shasum -a 256 "$DMG" | cut -d' ' -f1)" "$(basename "$ZIP")" 14.0 \
+  || die "could not build releases.json"
+cat "$OUT/releases.json"
+
+# Upload order: archives first, then the list, then the feed, so nothing ever points at a
+# file that isn't there yet. Do not edit appcast.xml after signing: hosts reject it.
+UPLOADS=(
+  "downloads/$(basename "$ZIP")|$ZIP|application/zip"
+  "downloads/$(basename "$DMG")|$DMG|application/x-apple-diskimage"
+  "downloads/releases.json|$OUT/releases.json|application/json"
+  "appcast.xml|$OUT/appcast.xml|application/xml"
+)
+if [ "${PUBLISH:-}" = 1 ]; then
+  step "Publish"
+  for u in "${UPLOADS[@]}"; do
+    IFS='|' read -r key file type <<<"$u"
+    (cd "$ROOT/worker" && npx wrangler r2 object put "farhand-updates/$key" --file "$file" --content-type "$type" --remote) \
+      || die "upload of $key failed"
+  done
+  for u in "${UPLOADS[@]}"; do
+    IFS='|' read -r key file type <<<"$u"
+    live=$(curl -sS --max-time 120 "https://farhand.pmnotes.ai/$key" | shasum -a 256 | cut -d' ' -f1)
+    [ "$live" = "$(shasum -a 256 "$file" | cut -d' ' -f1)" ] || die "https://farhand.pmnotes.ai/$key does not match the local file"
+    echo "live: https://farhand.pmnotes.ai/$key"
+  done
+  loc=$(curl -sS -o /dev/null -w '%{redirect_url}' "https://farhand.pmnotes.ai/downloads/latest.dmg")
+  [ "$loc" = "https://farhand.pmnotes.ai/downloads/$(basename "$DMG")" ] || die "latest.dmg redirects to '$loc'"
+  echo "Published $VERSION ($BUILD)."
+else
+  echo
+  echo "Publish with PUBLISH=1, or upload in this order (docs/setup.md 2b):"
+  for u in "${UPLOADS[@]}"; do
+    IFS='|' read -r key file type <<<"$u"
+    echo "  npx wrangler r2 object put farhand-updates/$key --file $file --content-type $type --remote"
+  done
+fi
+echo "Release ready: $ZIP, $DMG"

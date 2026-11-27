@@ -263,7 +263,8 @@
             <h3>Farhand for Mac</h3>
             <p>Shares this Mac and can control other Macs. Notarized, with automatic updates.</p>
             <p class="req">macOS 14 Sonoma or later · Apple silicon and Intel</p>
-            <span class="btn btn--soon" aria-disabled="true">Download coming soon</span>
+            <a class="btn" href="/downloads/latest.dmg" data-latest-dmg>Download for Mac</a>
+            <p class="dl__meta" data-latest-meta>Signed and notarized disk image.</p>
           </article>
           <article class="dl__card reveal">
             <div class="dl__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 5h3"/></svg></div>
@@ -272,6 +273,14 @@
             <p class="req">iOS 17 / iPadOS 17 or later</p>
             <span class="btn btn--soon" aria-disabled="true">Coming to the App Store</span>
           </article>
+        </div>
+        <div class="releases" id="releases" data-releases hidden>
+          <h3>All Mac versions</h3>
+          <table>
+            <thead><tr><th scope="col">Version</th><th scope="col">Released</th><th scope="col">Requires</th><th scope="col">Size</th><th scope="col"><span class="vh">Download</span></th></tr></thead>
+            <tbody data-releases-rows></tbody>
+          </table>
+          <p class="releases__note">Installed copies update themselves. SHA-256 checksums are in <a href="/downloads/releases.json">releases.json</a>.</p>
         </div>
       </div>
     </section>

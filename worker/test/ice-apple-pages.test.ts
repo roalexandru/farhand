@@ -216,6 +216,27 @@ describe("pages", () => {
     expect((await raw("https://farhand.pmnotes.ai/downloads/missing.zip")).status).toBe(404);
     expect((await raw("https://farhand.pmnotes.ai/downloads/../appcast.xml")).status).not.toBe(500);
   });
+  it("serves the release list and redirects latest.dmg to the newest DMG", async () => {
+    const bucket = (baseEnv as Env).UPDATES!;
+    expect((await raw("https://farhand.pmnotes.ai/downloads/latest.dmg")).status).toBe(404);
+    await bucket.put("downloads/releases.json", JSON.stringify({ releases: [{ version: "0.1.1", build: 60, dmg: "Farhand-0.1.1.dmg" }, { version: "0.1.0", dmg: "Farhand-0.1.0.dmg" }] }));
+    await bucket.put("downloads/Farhand-0.1.1.dmg", new Uint8Array([0x78, 0x01]));
+    const list = await raw("https://farhand.pmnotes.ai/downloads/releases.json");
+    expect(list.headers.get("content-type")).toBe("application/json");
+    expect(list.headers.get("cache-control")).toBe("max-age=300");
+    const latest = await raw("https://farhand.pmnotes.ai/downloads/latest.dmg", { redirect: "manual" });
+    expect(latest.status).toBe(302);
+    expect(latest.headers.get("location")).toBe("/downloads/Farhand-0.1.1.dmg");
+    expect(latest.headers.get("cache-control")).toBe("no-store");
+    const dmg = await raw("https://farhand.pmnotes.ai/downloads/Farhand-0.1.1.dmg");
+    expect(dmg.headers.get("content-type")).toBe("application/x-apple-diskimage");
+    for (const bad of ["https://evil.example/x.dmg", "../appcast.xml", "latest.dmg", 42]) {
+      await bucket.put("downloads/releases.json", JSON.stringify({ releases: [{ dmg: bad }] }));
+      expect((await raw("https://farhand.pmnotes.ai/downloads/latest.dmg", { redirect: "manual" })).status).toBe(404);
+    }
+    await bucket.put("downloads/releases.json", "not json");
+    expect((await raw("https://farhand.pmnotes.ai/downloads/latest.dmg", { redirect: "manual" })).status).toBe(404);
+  });
   it("404s unknown API paths", async () => {
     const d = await loggedIn();
     expect((await api("/nope", {}, d.token)).status).toBe(404);

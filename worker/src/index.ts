@@ -244,10 +244,35 @@ async function pairLandingPage(): Promise<Response> {
 /** Sparkle feed + release ZIPs from the optional UPDATES R2 bucket. */
 async function updateFile(env: Env, key: string): Promise<Response> {
   if (!env.UPDATES || key.includes("..")) throw new HttpError(404, "not_found");
+  if (key === "downloads/latest.dmg") return latestDmg(env.UPDATES);
   const obj = await env.UPDATES.get(key);
   if (!obj) throw new HttpError(404, "not_found");
-  const type = key.endsWith(".xml") ? "application/xml" : key.endsWith(".zip") ? "application/zip" : "application/octet-stream";
+  const type = UPDATE_TYPES[key.slice(key.lastIndexOf(".") + 1)] ?? "application/octet-stream";
+  // Feeds and the release list change with every release; versioned archives never do.
+  const listing = key.endsWith(".xml") || key.endsWith(".json");
   return new Response(obj.body, {
-    headers: { "content-type": type, "x-content-type-options": "nosniff", "cache-control": key.endsWith(".xml") ? "max-age=300" : "max-age=86400", etag: obj.httpEtag },
+    headers: { "content-type": type, "x-content-type-options": "nosniff", "cache-control": listing ? "max-age=300" : "max-age=86400", etag: obj.httpEtag },
   });
+}
+
+const UPDATE_TYPES: Record<string, string> = {
+  xml: "application/xml",
+  json: "application/json",
+  zip: "application/zip",
+  dmg: "application/x-apple-diskimage",
+};
+
+/** Redirects to the newest DMG named in downloads/releases.json (written by release-mac.sh). */
+async function latestDmg(bucket: R2Bucket): Promise<Response> {
+  const list = await bucket.get("downloads/releases.json");
+  if (!list) throw new HttpError(404, "not_found");
+  let dmg: unknown;
+  try {
+    dmg = ((await list.json()) as { releases?: Array<{ dmg?: unknown }> }).releases?.[0]?.dmg;
+  } catch {
+    throw new HttpError(404, "not_found");
+  }
+  // Only a plain file name, so the redirect can never leave /downloads/.
+  if (typeof dmg !== "string" || !/^[A-Za-z0-9._-]+\.dmg$/.test(dmg) || dmg === "latest.dmg") throw new HttpError(404, "not_found");
+  return new Response(null, { status: 302, headers: { location: `/downloads/${dmg}`, "cache-control": "no-store" } });
 }
