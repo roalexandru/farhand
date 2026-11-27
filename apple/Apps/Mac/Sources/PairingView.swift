@@ -40,7 +40,14 @@ struct PairingView: View {
         .frame(width: 420, height: 520)
         .background(Theme.background)
         .preferredColorScheme(.dark)
-        .onAppear { if case .closed = host.pairing { host.openPairing() } }
+        // A finished or failed attempt stays on screen until the window closes; opening
+        // it again (Pair New Device…) must start a new code, not show the old result.
+        .onAppear {
+            switch host.pairing {
+            case .showingCode, .confirming: break
+            default: host.openPairing()
+            }
+        }
         .onDisappear { if case .confirming = host.pairing { host.rejectPairing() }; host.closePairing() }
         .onReceive(tick) { now = $0 }
     }
