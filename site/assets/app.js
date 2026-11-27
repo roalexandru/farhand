@@ -63,7 +63,7 @@
         const btn = document.querySelector("[data-latest-dmg]");
         if (btn) { btn.href = "/downloads/" + latest.dmg + "?src=site"; btn.textContent = "Download for Mac · " + latest.version; }
         const meta = document.querySelector("[data-latest-meta]");
-        if (meta) meta.textContent = `Version ${latest.version} (${latest.build}) · ${day(latest.date)} · ${mb(latest.dmg_bytes)} · signed and notarized`;
+        if (meta) meta.textContent = `Version ${latest.version} · ${day(latest.date)} · ${mb(latest.dmg_bytes)}`;
         for (const [i, r] of valid.entries()) {
           const tr = document.createElement("tr");
           const cells = [String(r.version), day(r.date), "macOS " + (r.minimum_macos || "14.0").replace(/\.0$/, "") + "+", r.dmg_bytes ? mb(r.dmg_bytes) : ""];
