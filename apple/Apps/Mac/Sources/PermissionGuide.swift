@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Guided permission granting: opens the right System Settings pane and docks a
 /// small floating card beside the Settings window. The card says what to switch
-/// on, offers a draggable Farhand icon for when the app isn't listed, watches the
+/// on, explains the + button for when the app isn't listed, watches the
 /// grant live and moves on by itself. Written in-house; no third-party code.
 @MainActor
 final class PermissionGuide: ObservableObject {
@@ -172,7 +172,7 @@ final class PermissionGuide: ObservableObject {
     // MARK: panel
 
     private func makePanel() {
-        let p = GuidePanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 300),
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 300),
                         styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
                         backing: .buffered, defer: false)
         p.titleVisibility = .hidden
@@ -294,13 +294,24 @@ private struct PermissionGuideCard: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Not in the list? Drag it in:")
+                Text("Not in the list?")
                     .font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
-                AppDragTile()
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.accent)
+                        .frame(width: 24, height: 24)
+                        .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    Text("Click **+** under the list, enter your password, then choose **Farhand** in Applications.")
+                        .font(Theme.body(12)).foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.surfaceRaised.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             if guide.showStaleHint {
-                Text("Switched on but still waiting? Select Farhand, remove it with −, then drag it back in.")
+                Text("Switched on but still waiting? Select Farhand, remove it with −, then add it again with +.")
                     .font(Theme.body(11)).foregroundStyle(Theme.controlled.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
@@ -330,103 +341,5 @@ private struct PermissionGuideCard: View {
                 .buttonStyle(AccentButtonStyle())
         }
         .transition(.opacity)
-    }
-}
-
-/// The app's icon as a drag source; dropping it on the Settings list adds Farhand.
-private struct AppDragTile: View {
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-                .resizable().frame(width: 32, height: 32)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Farhand").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                Text("Drag into the list").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
-            }
-            Spacer()
-            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                .font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textTertiary)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(Theme.surfaceRaised.opacity(hovering ? 1 : 0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(hovering ? Theme.accent.opacity(0.6) : Theme.stroke, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .background(GeometryReader { g in
-            Color.clear
-                .onAppear { GuidePanel.tileRect = g.frame(in: .global) }
-                .onChange(of: g.frame(in: .global)) { _, r in GuidePanel.tileRect = r }
-        })
-    }
-}
-
-/// The guide's window. It starts the Farhand drag itself, before SwiftUI or
-/// window-moving sees the mouse, and puts the real bundle URL on the pasteboard
-/// (SwiftUI's onDrag hands over a copy in a cache folder instead).
-final class GuidePanel: NSPanel, NSDraggingSource {
-    /// The drag tile, in SwiftUI global (top-left origin) content coordinates.
-    @MainActor static var tileRect: CGRect = .zero
-    private var pressInTile: NSEvent?
-
-    override func sendEvent(_ event: NSEvent) {
-        switch event.type {
-        case .leftMouseDown where inTile(event):
-            pressInTile = event          // swallow: no window move, no SwiftUI tap
-            NSCursor.closedHand.set()
-            return
-        case .leftMouseDragged where pressInTile != nil:
-            let down = pressInTile!
-            pressInTile = nil
-            startDrag(from: down)
-            return
-        case .leftMouseUp where pressInTile != nil:
-            pressInTile = nil
-            return
-        default:
-            super.sendEvent(event)
-        }
-    }
-
-    private func inTile(_ event: NSEvent) -> Bool {
-        guard let content = contentView else { return false }
-        let p = event.locationInWindow
-        return Self.tileRect.contains(CGPoint(x: p.x, y: content.bounds.height - p.y))
-    }
-
-    private func startDrag(from down: NSEvent) {
-        guard let content = contentView else { return }
-        let item = NSDraggingItem(pasteboardWriter: AppBundlePasteboardWriter())
-        let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
-        let p = content.convert(down.locationInWindow, from: nil)
-        item.setDraggingFrame(NSRect(x: p.x - 24, y: p.y - 24, width: 48, height: 48), contents: icon)
-        content.beginDraggingSession(with: [item], event: down, source: self)
-    }
-
-    func draggingSession(_ session: NSDraggingSession,
-                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? [.copy, .link, .generic, .private] : []
-    }
-}
-
-/// Offers the bundle the way Finder does: a file URL plus the legacy filenames
-/// list, which the System Settings privacy lists look for.
-final class AppBundlePasteboardWriter: NSObject, NSPasteboardWriting {
-    static let filenames = NSPasteboard.PasteboardType("NSFilenamesPboardType")
-    private let url = Bundle.main.bundleURL
-
-    func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
-        [.fileURL, Self.filenames, .string]
-    }
-
-    func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
-        switch type {
-        case .fileURL: return url.absoluteString
-        case Self.filenames: return [url.path]
-        case .string: return url.path
-        default: return nil
-        }
     }
 }
