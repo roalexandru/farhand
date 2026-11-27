@@ -90,7 +90,79 @@ public enum Channel {
         return c
     }
 
+    // MARK: Terminal (README §6, Terminal)
+
+    public static func terminalOpen(cols: Int, rows: Int, term: String = TerminalDefaults.term) -> FHChannelMessage {
+        var m = FHTerminalOpen()
+        m.cols = UInt32(clamping: max(0, cols))
+        m.rows = UInt32(clamping: max(0, rows))
+        m.term = term
+        var c = FHChannelMessage()
+        c.terminalOpen = m
+        return c
+    }
+
+    public static func terminalInput(_ data: Data) -> FHChannelMessage {
+        var m = FHTerminalInput()
+        m.data = data
+        var c = FHChannelMessage()
+        c.terminalInput = m
+        return c
+    }
+
+    /// `data` cut into TerminalInput messages of at most `ChannelLimits.terminalChunkBytes`.
+    public static func terminalInputs(_ data: Data) -> [FHChannelMessage] {
+        chunks(data, size: ChannelLimits.terminalChunkBytes).map(terminalInput)
+    }
+
+    public static func terminalResize(cols: Int, rows: Int) -> FHChannelMessage {
+        var m = FHTerminalResize()
+        m.cols = UInt32(clamping: max(0, cols))
+        m.rows = UInt32(clamping: max(0, rows))
+        var c = FHChannelMessage()
+        c.terminalResize = m
+        return c
+    }
+
+    public static func terminalOutput(_ data: Data) -> FHChannelMessage {
+        var m = FHTerminalOutput()
+        m.data = data
+        var c = FHChannelMessage()
+        c.terminalOutput = m
+        return c
+    }
+
+    public static func terminalExit(status: Int32, reason: String = "") -> FHChannelMessage {
+        var m = FHTerminalExit()
+        m.status = status
+        m.reason = reason
+        var c = FHChannelMessage()
+        c.terminalExit = m
+        return c
+    }
+
+    public static func chunks(_ data: Data, size: Int) -> [Data] {
+        guard data.count > size else { return data.isEmpty ? [] : [data] }
+        var out: [Data] = []
+        var i = data.startIndex
+        while i < data.endIndex {
+            let j = data.index(i, offsetBy: size, limitedBy: data.endIndex) ?? data.endIndex
+            out.append(data.subdata(in: i..<j))
+            i = j
+        }
+        return out
+    }
+
     public static func clamp01(_ v: Float) -> Float { v.isFinite ? min(1, max(0, v)) : 0 }
+}
+
+/// Defaults for terminal sessions (README §6, Terminal).
+public enum TerminalDefaults {
+    public static let term = "xterm-256color"
+    public static let cols = 80
+    public static let rows = 24
+    /// Shown by the client when the host refuses because the setting is off.
+    public static let disabledReason = "Terminal access is turned off on this Mac."
 }
 
 public extension Clock {
@@ -157,6 +229,13 @@ public enum ChannelLimits {
     public static let maxMLineIndex: UInt32 = 63
     public static let maxCandidateLength = 2048
     public static let maxPendingCandidates = 128
+    /// Largest TerminalInput the host accepts (clients send at most `terminalChunkBytes`).
+    public static let maxTerminalInputBytes = 256 * 1024
+    /// TerminalInput / TerminalOutput chunk size.
+    public static let terminalChunkBytes = 16 * 1024
+    /// Terminal size limit per dimension, in cells.
+    public static let maxTerminalCells: UInt32 = 1000
+    public static let maxTermNameLength = 64
 }
 
 /// One validation step for input arriving from the controlling client
@@ -187,10 +266,36 @@ public enum ChannelValidator {
         case .clipboard(let c)?:
             // A truncated clipboard would paste something the user never copied: drop it.
             guard c.text.utf16.count <= ChannelLimits.maxClipboardUTF16 else { return nil }
+        case .terminalOpen(var t)?:
+            if t.cols == 0 || t.rows == 0 {
+                t.cols = UInt32(TerminalDefaults.cols)
+                t.rows = UInt32(TerminalDefaults.rows)
+            }
+            t.cols = min(t.cols, ChannelLimits.maxTerminalCells)
+            t.rows = min(t.rows, ChannelLimits.maxTerminalCells)
+            t.term = termName(t.term)
+            out.terminalOpen = t
+        case .terminalInput(let t)?:
+            // Truncated input could run half a command: drop it whole.
+            guard !t.data.isEmpty, t.data.count <= ChannelLimits.maxTerminalInputBytes else { return nil }
+        case .terminalResize(var t)?:
+            guard t.cols > 0, t.rows > 0 else { return nil }
+            t.cols = min(t.cols, ChannelLimits.maxTerminalCells)
+            t.rows = min(t.rows, ChannelLimits.maxTerminalCells)
+            out.terminalResize = t
         default:
             break
         }
         return out
+    }
+
+    /// The TERM value for the shell: the client's if it is a plain terminfo name, else the default.
+    /// It ends up in the shell's environment, so nothing but `[A-Za-z0-9._+-]` gets through.
+    public static func termName(_ s: String) -> String {
+        let ok = !s.isEmpty && s.utf8.count <= ChannelLimits.maxTermNameLength && s.unicodeScalars.allSatisfy {
+            ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || "._+-".unicodeScalars.contains($0)
+        }
+        return ok ? s : TerminalDefaults.term
     }
 
     public static func isKnown(_ b: FHMouseButton) -> Bool {

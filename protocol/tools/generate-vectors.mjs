@@ -73,6 +73,12 @@ const offer = peerCase(client, {
   timestampMs: BigInt(NOW - 1500), nonce: nonce16("offer"),
   kind: { case: "offer", value: { sdp: SDP_OFFER, iceRestart: false, options: { swapCtrlCmd: false, forceRelay: false, quality: { preset: 0 } } } },
 });
+// Terminal-only session (Terminal screen): no capture, no video, no screen input.
+const offerTerminal = peerCase(client, {
+  fromDeviceId: client.deviceId, toDeviceId: host.deviceId, sessionId: SESSION,
+  timestampMs: BigInt(NOW - 1400), nonce: nonce16("offer-terminal"),
+  kind: { case: "offer", value: { sdp: SDP_OFFER, iceRestart: false, options: { terminalOnly: true } } },
+});
 const answer = peerCase(host, {
   fromDeviceId: host.deviceId, toDeviceId: client.deviceId, sessionId: SESSION,
   timestampMs: BigInt(NOW - 1200), nonce: nonce16("answer"),
@@ -130,6 +136,7 @@ write("peer-messages.json", {
   max_clock_skew_ms: fh.MAX_CLOCK_SKEW_MS,
   cases: [
     caseJson("offer_valid", "Client offer, correctly signed.", host, offer, { valid: true, decoded_body: decodedJson(offer.body) }, { trusted_keys: pairedAtHost }),
+    caseJson("offer_terminal_only", "Client offer for a terminal-only session (SessionOptions.terminal_only).", host, offerTerminal, { valid: true, decoded_body: decodedJson(offerTerminal.body) }, { trusted_keys: pairedAtHost }),
     caseJson("answer_valid", "Host answer, correctly signed.", client, answer, { valid: true, decoded_body: decodedJson(answer.body) }, { trusted_keys: pairedAtClient }),
     caseJson("ice_valid", "Client ICE candidate.", host, ice, { valid: true, decoded_body: decodedJson(ice.body) }, { trusted_keys: pairedAtHost }),
     caseJson("end_valid", "Host ends the session (hotkey).", client, end, { valid: true, decoded_body: decodedJson(end.body) }, { trusted_keys: pairedAtClient }),
@@ -235,6 +242,13 @@ write("channel-messages.json", {
     ch("keyframe_request", { case: "keyframeRequest", value: {} }, ""),
     ch("end_user", { case: "end", value: { reason: EndReason.USER } }, ""),
     ch("ping", { case: "ping", value: { id: 7n, sentUs: 1234567890n } }, ""),
+    ch("terminal_open", { case: "terminalOpen", value: { cols: 80, rows: 24, term: "xterm-256color" } }, "client asks for a login shell on an 80x24 PTY"),
+    ch("terminal_input_ls", { case: "terminalInput", value: { data: new TextEncoder().encode("ls -la\r") } }, "typed bytes; Return is CR"),
+    ch("terminal_input_ctrl_c", { case: "terminalInput", value: { data: Uint8Array.of(0x03) } }, "Ctrl-C"),
+    ch("terminal_resize", { case: "terminalResize", value: { cols: 120, rows: 40 } }, ""),
+    ch("terminal_output", { case: "terminalOutput", value: { data: new TextEncoder().encode("\u001b[1;36mhi\u001b[0m\r\n") } }, "raw PTY bytes incl. escape sequences"),
+    ch("terminal_exit_status", { case: "terminalExit", value: { status: 3, reason: "" } }, "shell exited with status 3"),
+    ch("terminal_exit_refused", { case: "terminalExit", value: { status: -1, reason: "Terminal access is turned off on this Mac." } }, "host refused TerminalOpen; negative int32 is a 10-byte varint"),
   ],
   seq_newer: {
     rule: "a is newer than b iff ((a - b) mod 2^32) is in [1, 2^31)",

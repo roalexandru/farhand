@@ -264,6 +264,15 @@ export declare type SessionOptions = Message<"farhand.v1.SessionOptions"> & {
    * @generated from field: farhand.v1.VideoQuality quality = 3;
    */
   quality?: VideoQuality | undefined;
+
+  /**
+   * Terminal-only session: the host starts no screen capture and sends no video
+   * (so it needs no Screen Recording permission), ignores pointer/keyboard/
+   * clipboard input, and the client shows only the terminal (README §6, Terminal).
+   *
+   * @generated from field: bool terminal_only = 4;
+   */
+  terminalOnly: boolean;
 };
 
 /**

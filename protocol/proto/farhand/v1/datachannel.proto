@@ -38,6 +38,13 @@ message ChannelMessage {
     DisplayInfo display = 30;
     CursorPosition cursor = 31;
     HostStatus host_status = 32;
+
+    // Terminal (reliable "fh-r" channel only; README §6, Terminal)
+    TerminalOpen terminal_open = 40;       // client -> host
+    TerminalInput terminal_input = 41;     // client -> host
+    TerminalResize terminal_resize = 42;   // client -> host
+    TerminalOutput terminal_output = 43;   // host -> client
+    TerminalExit terminal_exit = 44;       // host -> client
   }
 }
 
@@ -141,4 +148,38 @@ message HostStatus {
   bool paused = 1;
   bool screen_locked = 2;
   bool accessibility_missing = 3;
+}
+
+// Opens a shell on the host on a pseudo-terminal of cols x rows cells. At most
+// one terminal per session: a second TerminalOpen replaces the first. `term` is
+// the TERM value for the shell (e.g. "xterm-256color"); empty means that default.
+// The host answers with TerminalOutput, or with TerminalExit when it refuses.
+message TerminalOpen {
+  uint32 cols = 1;
+  uint32 rows = 2;
+  string term = 3;
+}
+
+// Raw bytes typed into the terminal (UTF-8 text and control sequences).
+message TerminalInput {
+  bytes data = 1;
+}
+
+// The client's terminal changed size (cells).
+message TerminalResize {
+  uint32 cols = 1;
+  uint32 rows = 2;
+}
+
+// Raw bytes the shell wrote to the terminal, in order.
+message TerminalOutput {
+  bytes data = 1;
+}
+
+// The terminal is gone. `status` is the shell's exit status (128 + signal when
+// it was killed by a signal, -1 when it never started); `reason` is a short
+// human-readable explanation, empty for a normal exit.
+message TerminalExit {
+  int32 status = 1;
+  string reason = 2;
 }

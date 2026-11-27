@@ -17,6 +17,12 @@ public protocol ClientSessionDelegate: AnyObject {
     func client(_ session: ClientSession, didReceiveVideo track: RTCVideoTrack)
     func client(_ session: ClientSession, didReceive message: FHChannelMessage)
     func client(_ session: ClientSession, didUpdate stats: SessionStats)
+    /// Both data channels are open: messages sent from now on reach the host.
+    func clientChannelsDidOpen(_ session: ClientSession)
+}
+
+public extension ClientSessionDelegate {
+    func clientChannelsDidOpen(_ session: ClientSession) {}
 }
 
 /// Timing marks for the acceptance checks (first frame, recovery).
@@ -356,7 +362,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
                 timings.answerReceived = Date()
                 answerTimer?.cancel()
                 if a.hasDisplay { display = a.display }
-                phase = .connecting("Connecting video…")
+                phase = .connecting(options.terminalOnly ? "Opening terminal…" : "Connecting video…")
             }
             let isRestart = restarting
             if isRestart { restartAnsweredAt = Date(); timings.markRecovery("answer") }
@@ -517,6 +523,8 @@ extension ClientSession: PeerSessionDelegate {
     }
 
     public func peerChannelsDidOpen(_ session: PeerSession) {
+        guard session === peerSession else { return }
         if timings.channelsOpen == nil { timings.channelsOpen = Date() }
+        delegateQueue.async { self.delegate?.clientChannelsDidOpen(self) }
     }
 }

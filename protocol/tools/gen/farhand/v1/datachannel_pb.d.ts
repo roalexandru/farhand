@@ -125,6 +125,48 @@ export declare type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
      */
     value: HostStatus;
     case: "hostStatus";
+  } | {
+    /**
+     * Terminal (reliable "fh-r" channel only; README §6, Terminal)
+     *
+     * client -> host
+     *
+     * @generated from field: farhand.v1.TerminalOpen terminal_open = 40;
+     */
+    value: TerminalOpen;
+    case: "terminalOpen";
+  } | {
+    /**
+     * client -> host
+     *
+     * @generated from field: farhand.v1.TerminalInput terminal_input = 41;
+     */
+    value: TerminalInput;
+    case: "terminalInput";
+  } | {
+    /**
+     * client -> host
+     *
+     * @generated from field: farhand.v1.TerminalResize terminal_resize = 42;
+     */
+    value: TerminalResize;
+    case: "terminalResize";
+  } | {
+    /**
+     * host -> client
+     *
+     * @generated from field: farhand.v1.TerminalOutput terminal_output = 43;
+     */
+    value: TerminalOutput;
+    case: "terminalOutput";
+  } | {
+    /**
+     * host -> client
+     *
+     * @generated from field: farhand.v1.TerminalExit terminal_exit = 44;
+     */
+    value: TerminalExit;
+    case: "terminalExit";
   } | { case: undefined; value?: undefined };
 };
 
@@ -438,6 +480,121 @@ export declare type HostStatus = Message<"farhand.v1.HostStatus"> & {
  * Use `create(HostStatusSchema)` to create a new message.
  */
 export declare const HostStatusSchema: GenMessage<HostStatus>;
+
+/**
+ * Opens a shell on the host on a pseudo-terminal of cols x rows cells. At most
+ * one terminal per session: a second TerminalOpen replaces the first. `term` is
+ * the TERM value for the shell (e.g. "xterm-256color"); empty means that default.
+ * The host answers with TerminalOutput, or with TerminalExit when it refuses.
+ *
+ * @generated from message farhand.v1.TerminalOpen
+ */
+export declare type TerminalOpen = Message<"farhand.v1.TerminalOpen"> & {
+  /**
+   * @generated from field: uint32 cols = 1;
+   */
+  cols: number;
+
+  /**
+   * @generated from field: uint32 rows = 2;
+   */
+  rows: number;
+
+  /**
+   * @generated from field: string term = 3;
+   */
+  term: string;
+};
+
+/**
+ * Describes the message farhand.v1.TerminalOpen.
+ * Use `create(TerminalOpenSchema)` to create a new message.
+ */
+export declare const TerminalOpenSchema: GenMessage<TerminalOpen>;
+
+/**
+ * Raw bytes typed into the terminal (UTF-8 text and control sequences).
+ *
+ * @generated from message farhand.v1.TerminalInput
+ */
+export declare type TerminalInput = Message<"farhand.v1.TerminalInput"> & {
+  /**
+   * @generated from field: bytes data = 1;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message farhand.v1.TerminalInput.
+ * Use `create(TerminalInputSchema)` to create a new message.
+ */
+export declare const TerminalInputSchema: GenMessage<TerminalInput>;
+
+/**
+ * The client's terminal changed size (cells).
+ *
+ * @generated from message farhand.v1.TerminalResize
+ */
+export declare type TerminalResize = Message<"farhand.v1.TerminalResize"> & {
+  /**
+   * @generated from field: uint32 cols = 1;
+   */
+  cols: number;
+
+  /**
+   * @generated from field: uint32 rows = 2;
+   */
+  rows: number;
+};
+
+/**
+ * Describes the message farhand.v1.TerminalResize.
+ * Use `create(TerminalResizeSchema)` to create a new message.
+ */
+export declare const TerminalResizeSchema: GenMessage<TerminalResize>;
+
+/**
+ * Raw bytes the shell wrote to the terminal, in order.
+ *
+ * @generated from message farhand.v1.TerminalOutput
+ */
+export declare type TerminalOutput = Message<"farhand.v1.TerminalOutput"> & {
+  /**
+   * @generated from field: bytes data = 1;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message farhand.v1.TerminalOutput.
+ * Use `create(TerminalOutputSchema)` to create a new message.
+ */
+export declare const TerminalOutputSchema: GenMessage<TerminalOutput>;
+
+/**
+ * The terminal is gone. `status` is the shell's exit status (128 + signal when
+ * it was killed by a signal, -1 when it never started); `reason` is a short
+ * human-readable explanation, empty for a normal exit.
+ *
+ * @generated from message farhand.v1.TerminalExit
+ */
+export declare type TerminalExit = Message<"farhand.v1.TerminalExit"> & {
+  /**
+   * @generated from field: int32 status = 1;
+   */
+  status: number;
+
+  /**
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message farhand.v1.TerminalExit.
+ * Use `create(TerminalExitSchema)` to create a new message.
+ */
+export declare const TerminalExitSchema: GenMessage<TerminalExit>;
 
 /**
  * @generated from enum farhand.v1.MouseButton
