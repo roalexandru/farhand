@@ -58,6 +58,15 @@ public enum H264SDP {
 }
 
 /// Shared WebRTC factory. H.264 via VideoToolbox (hardware) is the preferred codec.
+/// This SDK only takes field trials through the deprecated global initializer (its
+/// replacement isn't exposed to Objective-C/Swift). Calling it through a protocol keeps
+/// the build warning-free; it must run before the factory is created.
+private protocol FieldTrialsApplying { static func apply(_ trials: [String: String]) }
+private enum FieldTrials: FieldTrialsApplying {
+    @available(*, deprecated)
+    static func apply(_ trials: [String: String]) { RTCInitFieldTrialDictionary(trials) }
+}
+
 public enum WebRTCEngine {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var _factory: RTCPeerConnectionFactory?
@@ -75,7 +84,7 @@ public enum WebRTCEngine {
         // delay so frames render as soon as they decode instead of sitting in a
         // smoothing buffer (measured 91–93 ms on an iPhone over Wi-Fi with a 6 ms RTT).
         // min 0 also selects libwebrtc's low-latency renderer.
-        RTCInitFieldTrialDictionary(WebRTCEngine.fieldTrials)
+        (FieldTrials.self as FieldTrialsApplying.Type).apply(WebRTCEngine.fieldTrials)
         let enc = RTCDefaultVideoEncoderFactory()
         let dec = RTCDefaultVideoDecoderFactory()
         // Put H.264 first so the encoder picks it.

@@ -74,6 +74,12 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     private var lastFrameTime: CFTimeInterval = 0
     private var repeatTimer: DispatchSourceTimer?
     private var cursorTimer: DispatchSourceTimer?
+    private var filterTimer: DispatchSourceTimer?
+    private var filterDisplay: SCDisplay?
+    private var excludedWindowIDs: Set<CGWindowID> = []
+    private var filterRefreshRunning = false
+    private var captureStartedAt: CFTimeInterval = 0
+    private var firstFrameLogged = false
     private var lastSentCursor: CGPoint?
     private var displayID: CGDirectDisplayID = CGMainDisplayID()
     private var awakeAssertion: IOPMAssertionID?
@@ -85,6 +91,17 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     /// Test hook: runs while `startVideo` is about to await `startCapture()`, the
     /// window in which a teardown can race the start.
     var willStartCapture: (() -> Void)?
+
+    /// Farhand windows kept out of the stream: the ones showing pairing codes, and the
+    /// "being controlled" pill. Everything else of ours (the menu bar menu, onboarding,
+    /// Settings) stays visible, so the person in control can use Farhand itself.
+    public static let privateWindowTitles: Set<String> = ["Pair a Device", "Connect", "Farhand session indicator"]
+
+    static func privateWindows(in content: SCShareableContent, pid: pid_t) -> [SCWindow] {
+        content.windows.filter { w in
+            w.owningApplication?.processID == pid && privateWindowTitles.contains(w.title ?? "")
+        }
+    }
 
     public init(injector: InputInjector = InputInjector(), permissions: @escaping () -> PermissionsSnapshot = { Permissions.snapshot() }) {
         self.injector = injector
@@ -126,9 +143,16 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         let capturer = RTCVideoCapturer(delegate: source)
         let track = factory.videoTrack(with: source, trackId: "screen0")
 
-        // Exclude Farhand's own windows (pairing, onboarding) from the stream.
-        let mine = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-        let filter = SCContentFilter(display: display, excludingApplications: mine, exceptingWindows: [])
+        // Keep Farhand's private windows (pairing codes, the controlled pill) out of the
+        // stream; refreshed every second while capturing (`refreshFilter`).
+        let hidden = Self.privateWindows(in: content, pid: ProcessInfo.processInfo.processIdentifier)
+        let filter = SCContentFilter(display: display, excludingWindows: hidden)
+        lock.withLock {
+            filterDisplay = display
+            excludedWindowIDs = Set(hidden.map(\.windowID))
+            captureStartedAt = CACurrentMediaTime()
+            firstFrameLogged = false
+        }
         let stream = SCStream(filter: filter, configuration: configuration(size), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
 
@@ -216,6 +240,8 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         lastBuffer = nil
         repeatTimer?.cancel(); repeatTimer = nil
         cursorTimer?.cancel(); cursorTimer = nil
+        filterTimer?.cancel(); filterTimer = nil
+        filterDisplay = nil
         let assertion = awakeAssertion
         awakeAssertion = nil
         lock.unlock()
@@ -250,7 +276,10 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         lastBuffer = pb
         lastFrameTime = CACurrentMediaTime()
         framesCaptured += 1
+        let firstAfter: CFTimeInterval? = firstFrameLogged ? nil : lastFrameTime - captureStartedAt
+        firstFrameLogged = true
         lock.unlock()
+        if let firstAfter { debugLog("capture: first frame \(Int(firstAfter * 1000)) ms after start") }
         let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pb), rotation: ._0, timeStampNs: Int64(CACurrentMediaTime() * 1_000_000_000))
         source.capturer(capturer, didCapture: frame)
     }
@@ -272,16 +301,46 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
             let c = DispatchSource.makeTimerSource(queue: .main)
             c.schedule(deadline: .now() + 0.1, repeating: 0.1)
             c.setEventHandler { [weak self] in self?.checkCursor() }
+            let f = DispatchSource.makeTimerSource(queue: captureQueue)
+            f.schedule(deadline: .now() + 1, repeating: 1)
+            f.setEventHandler { [weak self] in self?.refreshFilter() }
             repeatTimer = t
             cursorTimer = c
+            filterTimer = f
             t.resume()
             c.resume()
+            f.resume()
             return true
         }
     }
 
+    /// Re-applies the private-window exclusion when those windows open or close.
+    private func refreshFilter() {
+        let ok: Bool = lock.withLock {
+            guard stream != nil, filterDisplay != nil, !filterRefreshRunning else { return false }
+            filterRefreshRunning = true
+            return true
+        }
+        guard ok else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.lock.withLock { self.filterRefreshRunning = false } }
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return }
+            let hidden = Self.privateWindows(in: content, pid: ProcessInfo.processInfo.processIdentifier)
+            let ids = Set(hidden.map(\.windowID))
+            let target: (SCStream, SCDisplay)? = self.lock.withLock {
+                guard let s = self.stream, let d = self.filterDisplay, ids != self.excludedWindowIDs else { return nil }
+                self.excludedWindowIDs = ids
+                return (s, d)
+            }
+            guard let (stream, display) = target else { return }
+            do { try await stream.updateContentFilter(SCContentFilter(display: display, excludingWindows: hidden)) }
+            catch { self.log.error("updateContentFilter: \(error.localizedDescription)") }
+        }
+    }
+
     /// True while a stream or its timers exist (tests).
-    var isCapturing: Bool { lock.withLock { stream != nil || repeatTimer != nil || cursorTimer != nil } }
+    var isCapturing: Bool { lock.withLock { stream != nil || repeatTimer != nil || cursorTimer != nil || filterTimer != nil } }
 
     /// Re-send the last frame when the screen is static (5 fps), so a new
     /// client or a keyframe request after loss always gets a picture.

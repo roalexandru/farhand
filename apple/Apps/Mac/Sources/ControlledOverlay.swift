@@ -16,6 +16,7 @@ final class ControlledOverlay {
         view.frame.size = view.fittingSize
         let p = panel ?? NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.contentView = view
+        p.title = "Farhand session indicator"   // kept out of the stream by this title
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
