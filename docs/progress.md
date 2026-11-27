@@ -3,6 +3,12 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Released 0.1.2: Mac (Sparkle + DMG) and iPhone (TestFlight) (2026-11-27) ✅
+
+- **Mac 0.1.2 (53)** with telemetry: both notarizations Accepted; `PUBLISH=1` uploaded ZIP, DMG, `releases.json` and the appcast, and checked every live URL. `latest.dmg` → `Farhand-0.1.2.dmg`; the appcast lists builds 53, 48, 37. Installed Macs get it from Sparkle.
+- **iPhone 0.1.2 (53)** archived (Release, automatic signing) and uploaded to App Store Connect ("Upload succeeded"). The TestFlight group "Internal" (2 testers) has automatic distribution for Xcode builds, so it reaches them after processing. Export compliance comes from `ITSAppUsesNonExemptEncryption = false`.
+- **Analytics Engine** enabled on the Cloudflare account; `farhand_events` receives events (5 from the production test sessions).
+
 ## Telemetry, security log, admin dashboard, privacy page (2026-11-27) ✅ automated, ⏳ live use
 
 - **Contract:** `protocol/telemetry/events.json` is the single allowlist; the Worker imports it and a Swift test checks the app enums match it in both directions.

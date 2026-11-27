@@ -215,7 +215,7 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
 
 ### 2c. iPhone: TestFlight and the App Store
 
-1. **🔑 you:** create the app record in App Store Connect with bundle ID `ai.pmnotes.farhand.ios`.
+1. **🔑 you:** create the app record in App Store Connect with bundle ID `ai.pmnotes.farhand.ios`. (Done: "Farhand Remote", Apple ID 6840034411. TestFlight group "Internal" has automatic distribution for Xcode builds.)
 2. **🔑 you: archive and upload.**
 
    ```bash
@@ -223,10 +223,13 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
      && cp Package.resolved Farhand.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
    xcodebuild -project Farhand.xcodeproj -scheme FarhandiOS -configuration Release \
      -archivePath .build/Farhand-iOS.xcarchive -onlyUsePackageVersionsFromResolvedFile archive \
-     DEVELOPMENT_TEAM=$DEVELOPMENT_TEAM MARKETING_VERSION=0.1.0 CURRENT_PROJECT_VERSION=$(git rev-list --count HEAD)
+     DEVELOPMENT_TEAM=$DEVELOPMENT_TEAM MARKETING_VERSION=<same version as the Mac release> CURRENT_PROJECT_VERSION=$(git rev-list --count HEAD) \
+     -destination 'generic/platform=iOS' -allowProvisioningUpdates
    xcodebuild -exportArchive -archivePath .build/Farhand-iOS.xcarchive -exportPath .build/ios-export \
      -exportOptionsPlist <(printf '<?xml version="1.0"?><plist version="1.0"><dict><key>method</key><string>app-store-connect</string><key>destination</key><string>upload</string><key>teamID</key><string>%s</string></dict></plist>' $DEVELOPMENT_TEAM)
    ```
+
+   Use the same version and build number as the Mac release from the same commit. The upload goes through the Apple account signed in to Xcode (add `-allowProvisioningUpdates` to the export too). Builds reach the Internal TestFlight group automatically after Apple's processing (about 5–15 minutes). The "Upload Symbols Failed" warning for `WebRTC.framework` is expected: the prebuilt framework ships no dSYM. Status (2026-11-27): 0.1.2 (53) uploaded.
 
 3. Answer the App Review questions:
    - Export compliance: `ITSAppUsesNonExemptEncryption` is false, because the app uses only standard TLS, DTLS-SRTP and CryptoKit.
