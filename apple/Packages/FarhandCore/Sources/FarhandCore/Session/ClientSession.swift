@@ -249,6 +249,9 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         guard let ps = peerSession, !restarting, timings.answerReceived != nil else { return }
         restarting = true
         restartAnsweredAt = nil
+        // Frames decoded before the old path died must not count as recovery: the next
+        // stats sample becomes the baseline, and only frames after it end the reconnect.
+        lastFramesDecoded = nil
         log.info("ICE restart: \(reason, privacy: .public)")
         if timings.lastRecoveryStarted == nil { timings.lastRecoveryStarted = Date(); timings.recoverySteps = [:] }
         timings.markRecovery(reason == "retry" ? "retry" : "restart_\(reason.replacingOccurrences(of: " ", with: "_"))")
