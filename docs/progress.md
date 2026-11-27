@@ -3,12 +3,20 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
-## Fix: Mac crashed when the session pill was hidden or updated (2026-11-28) ✅ fix, ⏳ release
+## Hotfix 0.1.5: pill crash fix; Debug builds kept out of real data; idle install seen live (2026-11-28) ✅
+
+- **Contents:** the session-pill crash fix (below); Debug Mac builds and `swift test` use `Application Support/Farhand-Debug`; a rejected trust list never overwrites an earlier `.rejected` file (test added). `scripts/test-all.sh` passed.
+- **Incident:** running the Debug build to reproduce the crash shared the installed app's `Application Support/Farhand`. It couldn't verify the keychain-sealed `trusted-clients.json`, set it aside and wrote its own; later Debug runs overwrote the set-aside copy, and the installed app then rejected the Debug list (`badMAC`). This Mac lost its paired devices, so the iPhone's offers were refused as `unknown_sender` and the phone showed the Mac offline. The phone must be paired again; the server's pairing records are deliberately not trusted to rebuild the list.
+- **Mac 0.1.5 (64):** published with `PUBLISH=1`.
+- **Idle install verified live:** the installed 0.1.4 downloaded 0.1.5 at about 00:09, installed it at 00:11:05 after the 2-minute quiet period and relaunched itself, with no quit. Running 0.1.5 (64).
+- **iPhone 0.1.5 (64):** uploaded ("Upload succeeded").
+
+## Fix: Mac crashed when the session pill was hidden or updated (2026-11-28) ✅ released in 0.1.5
 
 - **Symptom:** the installed 0.1.4 (and 0.1.3 before it) quit about a minute after launch, as a session began. Crash reports: `EXC_BREAKPOINT` from `+[NSApplication _crashOnException:]` in `_NSViewUpdateConstraints`. The log names the session pill's `NSPanel`: "marked as needing another Update Constraints in Window pass, but it has already had more Update Constraints in Window passes than there are views in the window".
 - **Cause:** since 0.1.3 the pill's hide-on-click animation shrank the borderless panel to 24×12 pt while its `NSHostingView` (which sizes the window by default) wanted the pill's full size, and every `show()` swapped in a new hosting view. AppKit looped on constraint passes and threw.
 - **Fix (`ControlledOverlay.swift`):** one reused hosting view with `sizingOptions = []` at a fixed frame inside a plain container; the panel is only ever the pill's size, and collapse/expand slide and fade it into the menu bar item instead of resizing it.
-- **Evidence:** a debug launch flag `-FarhandOverlayDemo` cycles show / collapse / update / show. Before the fix it crashed within seconds (exit 133, same message, same `NSPanel`); after, 3/3 runs completed ("OVERLAY DEMO OK", exit 0) with no constraint warnings. `scripts/test-all.sh` passed, both apps 0 warnings. Not yet in a release.
+- **Evidence:** a debug launch flag `-FarhandOverlayDemo` cycles show / collapse / update / show. Before the fix it crashed within seconds (exit 133, same message, same `NSPanel`); after, 3/3 runs completed ("OVERLAY DEMO OK", exit 0) with no constraint warnings. `scripts/test-all.sh` passed, both apps 0 warnings.
 
 ## Released 0.1.4: idle install for Mac updates; Mac (Sparkle + DMG) and iPhone (TestFlight) (2026-11-27) ✅
 
