@@ -292,7 +292,10 @@ extension ClientDirectory: ClientPairingDelegate {
         guard p === activePairing else { return }
         pairing = phase
         switch phase {
-        case .paired, .rejected, .failed: activePairing = nil
+        case .paired, .rejected: activePairing = nil
+        case .failed:
+            activePairing = nil
+            Telemetry.error(.pairingFailed)
         default: break
         }
     }

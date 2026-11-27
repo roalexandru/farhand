@@ -178,6 +178,7 @@ public final class TerminalSessionModel: ObservableObject {
         openTimer = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(timeout * 1e9))
             guard let self, !Task.isCancelled, !self.hasOutput, !self.state.isOver else { return }
+            Telemetry.error(.terminalFailed)
             self.state = .failed("\(self.hostName) didn't open a terminal. Update Farhand on that Mac to use Terminal.")
             self.end()
         }
@@ -188,6 +189,7 @@ public final class TerminalSessionModel: ObservableObject {
         case .terminalOutput(let o)?:
             if !hasOutput {
                 hasOutput = true
+                Telemetry.feature(.terminalOpened)
                 openTimer?.cancel()
                 if !state.isOver { state = .live }
             }

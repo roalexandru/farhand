@@ -21,6 +21,7 @@ final class RemoteInputView: NSView {
     /// monitor catches those keyUps; keys still down when ⌘ is released are released too.
     private var keyUpMonitor: Any?
     private var commandChordKeys = Set<UInt16>()
+    private var clipboardReported = false
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -159,6 +160,11 @@ final class RemoteInputView: NSView {
     private func syncClipboard() {
         guard let s = NSPasteboard.general.string(forType: .string), !s.isEmpty, s.utf8.count < 256 * 1024 else { return }
         model?.send([Channel.clipboard(s)])
+        // Counted once per window (one window = one session); never the text itself.
+        if !clipboardReported {
+            clipboardReported = true
+            Telemetry.feature(.clipboardSync)
+        }
     }
 
     // MARK: event tap

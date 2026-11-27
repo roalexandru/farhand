@@ -61,7 +61,7 @@
         };
         const latest = valid[0];
         const btn = document.querySelector("[data-latest-dmg]");
-        if (btn) { btn.href = "/downloads/" + latest.dmg; btn.textContent = "Download for Mac · " + latest.version; }
+        if (btn) { btn.href = "/downloads/" + latest.dmg + "?src=site"; btn.textContent = "Download for Mac · " + latest.version; }
         const meta = document.querySelector("[data-latest-meta]");
         if (meta) meta.textContent = `Version ${latest.version} (${latest.build}) · ${day(latest.date)} · ${mb(latest.dmg_bytes)} · signed and notarized`;
         for (const [i, r] of valid.entries()) {
@@ -71,7 +71,7 @@
           if (i === 0) { const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = "Latest"; tr.firstChild.appendChild(tag); }
           const td = document.createElement("td");
           const a = document.createElement("a");
-          a.href = "/downloads/" + r.dmg; a.textContent = "Download"; a.setAttribute("aria-label", "Download Farhand " + r.version);
+          a.href = "/downloads/" + r.dmg + "?src=site"; a.textContent = "Download"; a.setAttribute("aria-label", "Download Farhand " + r.version);
           td.appendChild(a); tr.appendChild(td); rows.appendChild(tr);
         }
         rows.closest("[data-releases]").hidden = false;

@@ -194,6 +194,9 @@ p { margin: 0; }
 
 /* Security */
 .sec { display: grid; grid-template-columns: 1.1fr 1fr; gap: 64px; align-items: center; }
+.sec--flip { grid-template-columns: 1fr 1.1fr; }
+.term__shot { display: flex; justify-content: center; }
+.term__shot .phone { max-width: 260px; }
 .checks { list-style: none; padding: 0; margin: 32px 0 0; display: grid; gap: 16px; }
 .checks li { position: relative; padding-left: 34px; color: var(--text-2); font-size: 16px; }
 .checks li::before {
@@ -288,7 +291,8 @@ p { margin: 0; }
   .numbers__grid { grid-template-columns: repeat(2, 1fr); gap: 28px; }
   .steps { grid-template-columns: 1fr; max-width: 520px; }
   .features { grid-template-columns: 1fr 1fr; }
-  .sec { grid-template-columns: 1fr; gap: 44px; }
+  .sec, .sec--flip { grid-template-columns: 1fr; gap: 44px; }
+  .sec--flip .term__shot { order: 2; }
   .modes { grid-template-columns: 1fr; grid-template-areas: "tabs" "panes" "shot"; }
   .modes__shot .phone--sm { max-width: 240px; }
 }
@@ -309,3 +313,14 @@ p { margin: 0; }
   .foot__small { margin-left: 0; }
   .modes__tabs button { padding: 9px 16px; }
 }
+
+/* Legal pages */
+.legal { padding: 120px 0 80px; }
+.legal .wrap { max-width: 760px; }
+.legal h1 { font-size: 44px; margin-bottom: 8px; }
+.legal h2 { font-size: 22px; margin: 40px 0 12px; }
+.legal p, .legal li { color: var(--text-2); line-height: 1.65; }
+.legal li { margin: 8px 0; }
+.legal strong { color: var(--text); }
+.legal a { color: var(--accent); }
+.legal-nav .btn { margin-left: auto; }

@@ -47,7 +47,10 @@ export interface TokenRequest {
 }
 
 /** `ip` is the caller's rate-limit identity (see clientIp); new registrations are limited per IP. */
-export async function issueToken(env: Env, req: TokenRequest, now = Date.now(), ip = "unknown") {
+/** Filled by issueToken for telemetry: whether this was a first registration. */
+export interface TokenInfo { deviceId?: string; isNew?: boolean; platform?: string; appVersion?: string }
+
+export async function issueToken(env: Env, req: TokenRequest, now = Date.now(), ip = "unknown", info: TokenInfo = {}) {
   const challenge = str(req.challenge, "challenge", 200);
   const ch = await checkChallenge(env, challenge, now);
   let ed: Uint8Array, x: Uint8Array, sig: Uint8Array;
@@ -69,7 +72,11 @@ export async function issueToken(env: Env, req: TokenRequest, now = Date.now(), 
   // Redeem only after every check passed, so a malformed request doesn't use the challenge
   // up; replaying an accepted request (or reusing its challenge for another key) fails here.
   if (!(await consumeChallenge(env.DB, ch.id, ch.exp))) throw new HttpError(401, "challenge_used");
-  if (!(await getDevice(env.DB, deviceId))) await rateLimit(env, RULES.registerPerIp, ip, now);
+  info.deviceId = deviceId;
+  info.platform = platform;
+  info.appVersion = appVersion;
+  info.isNew = !(await getDevice(env.DB, deviceId));
+  if (info.isNew) await rateLimit(env, RULES.registerPerIp, ip, now);
   await upsertDevice(env.DB, { id: deviceId, ed25519: b64url(ed), x25519: b64url(x), name, platform, appVersion, now });
   const exp = now + TOKEN_TTL_MS;
   const payload = b64url(utf8(JSON.stringify({ d: deviceId, e: exp })));

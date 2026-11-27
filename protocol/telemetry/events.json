@@ -1,0 +1,277 @@
+{
+  "$comment": "Allowlist for client telemetry (POST /api/v1/telemetry). Single source of truth: the Worker validates against this file and the Swift tests check their event enums match it. Adding a field is a reviewed change to this file. Never add content (screen, keys, clipboard, terminal text, window titles, file names, free text).",
+  "version": 1,
+  "limits": {
+    "max_events_per_batch": 50,
+    "max_body_bytes": 65536,
+    "max_event_age_days": 7,
+    "max_string_chars": 64
+  },
+  "app_fields": {
+    "platform": {
+      "enum": [
+        "mac",
+        "ios",
+        "ipados"
+      ]
+    },
+    "version": {
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "build": {
+      "type": "integer",
+      "min": 0,
+      "max": 100000000
+    },
+    "os": {
+      "pattern": "^[0-9]+(\\.[0-9]+){0,2}$"
+    },
+    "install_age_days": {
+      "type": "integer",
+      "min": 0,
+      "max": 100000
+    }
+  },
+  "events": {
+    "app_launch": {
+      "strings": {},
+      "numbers": {
+        "first_launch": [
+          0,
+          1
+        ]
+      }
+    },
+    "onboarding": {
+      "strings": {
+        "step": [
+          "permissions_shown",
+          "screen_recording_granted",
+          "accessibility_granted",
+          "relaunch_done",
+          "pairing_code_shown",
+          "paired",
+          "skipped"
+        ]
+      },
+      "numbers": {
+        "seconds_since_first_launch": [
+          0,
+          31536000
+        ]
+      }
+    },
+    "session_quality": {
+      "strings": {
+        "role": [
+          "host",
+          "client"
+        ],
+        "peer_platform": [
+          "mac",
+          "ios",
+          "ipados",
+          "unknown"
+        ],
+        "kind": [
+          "screen",
+          "terminal"
+        ],
+        "path": [
+          "direct",
+          "relayed",
+          "unknown"
+        ],
+        "local_type": [
+          "host",
+          "srflx",
+          "prflx",
+          "relay",
+          "unknown"
+        ],
+        "remote_type": [
+          "host",
+          "srflx",
+          "prflx",
+          "relay",
+          "unknown"
+        ],
+        "network": [
+          "wifi",
+          "cellular",
+          "wired",
+          "other",
+          "unknown"
+        ],
+        "codec": [
+          "h264",
+          "hevc",
+          "vp8",
+          "vp9",
+          "av1",
+          "none",
+          "unknown"
+        ],
+        "end_reason": [
+          "user",
+          "peer",
+          "hotkey",
+          "error",
+          "network",
+          "revoked",
+          "timeout",
+          "other"
+        ]
+      },
+      "numbers": {
+        "first_frame_ms": [
+          0,
+          600000
+        ],
+        "rtt_p50_ms": [
+          0,
+          60000
+        ],
+        "rtt_p95_ms": [
+          0,
+          60000
+        ],
+        "fps_p50": [
+          0,
+          240
+        ],
+        "width": [
+          0,
+          16384
+        ],
+        "height": [
+          0,
+          16384
+        ],
+        "decode_ms_p50": [
+          0,
+          10000
+        ],
+        "bytes_in": [
+          0,
+          10000000000000.0
+        ],
+        "bytes_out": [
+          0,
+          10000000000000.0
+        ],
+        "relayed_bytes": [
+          0,
+          10000000000000.0
+        ],
+        "duration_s": [
+          0,
+          604800
+        ],
+        "local_hour": [
+          0,
+          23
+        ]
+      }
+    },
+    "network_switch": {
+      "strings": {
+        "from": [
+          "wifi",
+          "cellular",
+          "wired",
+          "other",
+          "none",
+          "unknown"
+        ],
+        "to": [
+          "wifi",
+          "cellular",
+          "wired",
+          "other",
+          "none",
+          "unknown"
+        ]
+      },
+      "numbers": {
+        "recovery_ms": [
+          0,
+          600000
+        ],
+        "black_frames": [
+          0,
+          1000000
+        ]
+      }
+    },
+    "feature": {
+      "strings": {
+        "name": [
+          "input_trackpad",
+          "input_touch",
+          "input_pan",
+          "keyboard_opened",
+          "zoom_used",
+          "terminal_opened",
+          "always_relay_on",
+          "ctrl_cmd_swap_on",
+          "check_updates",
+          "fullscreen",
+          "clipboard_sync"
+        ]
+      },
+      "numbers": {
+        "count": [
+          1,
+          100000
+        ]
+      }
+    },
+    "error": {
+      "strings": {
+        "code": [
+          "ice_failed",
+          "signaling_timeout",
+          "signaling_closed",
+          "auth_failed",
+          "pairing_failed",
+          "capture_failed",
+          "permission_missing",
+          "decode_failed",
+          "terminal_failed",
+          "update_failed",
+          "other"
+        ]
+      },
+      "numbers": {}
+    },
+    "telemetry_opt_out": {
+      "strings": {},
+      "numbers": {}
+    }
+  },
+  "diagnostics": {
+    "$comment": "POST /api/v1/telemetry/diagnostics: one MetricKit diagnostic per request. Stored in D1 crash_reports for 90 days.",
+    "kind": [
+      "crash",
+      "hang",
+      "cpu_exception",
+      "disk_write_exception",
+      "app_launch"
+    ],
+    "max_frames_chars": 8192,
+    "fields": {
+      "exception_type": "string<=64",
+      "exception_code": "string<=64",
+      "signal": "string<=32",
+      "termination_reason": "string<=256",
+      "frames": "string<=8192 (symbol or image+offset lines, no paths under /Users)"
+    }
+  },
+  "endpoints": {
+    "$comment": "All require the device bearer token used by the rest of /api/v1. JSON bodies.",
+    "batch": "POST /api/v1/telemetry  {app:{platform,version,build,os,install_age_days}, events:[{name, ts (ms since epoch), s:{string props}, n:{number props}}]} -> 202 {accepted, rejected}. Invalid events are dropped individually; unknown names or fields count as rejected. 413 over max_body_bytes, 429 rate limited. A device that opted out gets 202 {accepted:0} for everything except telemetry_opt_out.",
+    "preference": "PUT /api/v1/telemetry/preference {enabled: bool} -> 204. Stored per device; when false the server also stops product analytics for that device (security log continues).",
+    "diagnostics": "POST /api/v1/telemetry/diagnostics {app:{...}, kind, exception_type?, exception_code?, signal?, termination_reason?, frames?} -> 202. Ignored (202) when the device opted out."
+  }
+}

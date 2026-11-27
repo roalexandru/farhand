@@ -2,7 +2,7 @@
 # Deploys the Worker to Cloudflare from scratch or as an update. Needs `npx wrangler login`.
 # - Creates the D1 database once and writes its id into wrangler.jsonc.
 # - farhand.pmnotes.ai is a Workers custom domain: deploy creates its DNS record + cert.
-# - Generates TOKEN_SECRET if it isn't set. TURN secrets are optional (STUN-only without them).
+# - Generates TOKEN_SECRET and TELEMETRY_SALT if they aren't set. TURN secrets are optional (STUN-only without them).
 # Safe to re-run.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -47,6 +47,11 @@ have=$($WR secret list --format json 2>/dev/null || echo "[]")
 if ! echo "$have" | grep -q '"TOKEN_SECRET"'; then
   openssl rand -base64 48 | tr -d '\n' | $WR secret put TOKEN_SECRET
   echo "    TOKEN_SECRET generated"
+fi
+# Pseudonymous analytics ids (docs/telemetry.md). Rotating it unlinks all past product data.
+if ! echo "$have" | grep -q '"TELEMETRY_SALT"'; then
+  openssl rand -base64 48 | tr -d '\n' | $WR secret put TELEMETRY_SALT
+  echo "    TELEMETRY_SALT generated"
 fi
 for s in TURN_KEY_ID TURN_KEY_API_TOKEN; do
   if ! echo "$have" | grep -q "\"$s\""; then

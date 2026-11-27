@@ -184,6 +184,49 @@ public actor APIClient {
         return req
     }
 
+    // MARK: - telemetry (protocol/telemetry/events.json `endpoints`)
+
+    /// POST /telemetry. A 429 is thrown at once with `retryAfter` (the caller backs off),
+    /// never waited out inline.
+    public func sendTelemetryBatch(_ body: Data) async throws -> TelemetryBatchResult {
+        let data = try await rawRequest("POST", "/telemetry", json: body)
+        return (try? JSONDecoder().decode(TelemetryBatchResult.self, from: data)) ?? TelemetryBatchResult(accepted: 0, rejected: 0)
+    }
+
+    /// PUT /telemetry/preference {enabled} -> 204.
+    public func putTelemetryPreference(enabled: Bool) async throws {
+        _ = try await rawRequest("PUT", "/telemetry/preference", json: try JSONEncoder().encode(["enabled": enabled]))
+    }
+
+    /// POST /telemetry/diagnostics -> 202.
+    public func sendTelemetryDiagnostic(_ body: Data) async throws {
+        _ = try await rawRequest("POST", "/telemetry/diagnostics", json: body)
+    }
+
+    /// Authenticated JSON request that may answer with an empty body (202/204).
+    private func rawRequest(_ method: String, _ path: String, json: Data, retried: Bool = false) async throws -> Data {
+        let url = URL(string: baseURL.absoluteString + path)!
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 15
+        req.httpBody = json
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(try await validToken())", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await session.data(for: req)
+        let http = resp as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        if status == 401 && !retried {
+            token = nil
+            return try await rawRequest(method, path, json: json, retried: true)
+        }
+        guard (200..<300).contains(status) else {
+            let e = try? JSONDecoder().decode(APIErrorBody.self, from: data)
+            let wait = status == 429 ? Self.retryAfter(http?.value(forHTTPHeaderField: "Retry-After")) : nil
+            throw APIError(status: status, code: e?.error ?? "http_\(status)", message: e?.message ?? "", retryAfter: wait)
+        }
+        return data
+    }
+
     // MARK: - plumbing
 
     private func request<T: Decodable>(_ method: String, _ path: String, auth: Bool = true) async throws -> T {
@@ -234,3 +277,5 @@ public actor APIClient {
         return min(v, 3600)
     }
 }
+
+extension APIClient: TelemetryTransport {}

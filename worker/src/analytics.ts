@@ -1,0 +1,259 @@
+// Product analytics plumbing (docs/telemetry.md): the pseudonymous id, request metadata,
+// Analytics Engine data points, daily counters and device_days. Everything here is
+// best-effort: a failure is logged and never breaks the request that triggered it.
+//
+// Devices that opted out (devices.telemetry_opt_out = 1) get no Analytics Engine points and
+// no device_days rows. Anonymous daily_counters (no ids) are still bumped for them.
+import type { Env } from "./env";
+import { hex, utf8 } from "./crypto";
+import { Platform } from "./gen/farhand/v1/common_pb";
+
+// ---------------------------------------------------------------------------
+// Analytics Engine layout (dataset farhand_events). KEEP STABLE: dashboards and saved
+// SQL depend on positions. Only append new event-specific fields at the end.
+//
+//   index1   = aid (hex, 32 chars), "" when the device is unknown (e.g. a failed auth)
+//   blob1    = event name
+//   blob2    = platform        (mac | ios | ipados | windows | web | unknown)
+//   blob3    = app version
+//   blob4    = OS version
+//   blob5    = country         (request.cf.country)
+//   blob6    = region          (request.cf.region)
+//   blob7    = ASN             (decimal string)
+//   blob8    = AS organization (truncated to 64 chars)
+//   blob9    = colo
+//   blob10.. = event-specific strings
+//   doubles  = event-specific numbers
+//
+// Server-side events (blob10.. / double1..):
+//   auth                 blob10 outcome ("ok" or the error code), blob11 kind ("token" | "bearer" | "apple")
+//   device_registered    (none)
+//   pair_window_opened   double1 ttl_s
+//   pair_completed       double1 seconds since the window opened (-1 unknown)
+//   pair_failed          blob10 reason (rejected | bad_window | rate_limited | expired), double1 seconds since window opened (-1 unknown)
+//   session_start        blob10 role of the sender, blob11 peer platform, blob12 kind (screen | terminal), blob13 force_relay ("1" | "0")
+//   session_end          blob10 reason (EndReason name, lowercase), blob11 sender role, double1 duration_s (-1 unknown)
+//   ice_request          blob10 "turn" | "stun", blob11 force_relay ("1" | "0")
+//   revoke               blob10 "revoked" (host revoked a client; index = client) | "retry" (revoked device tried to connect)
+//
+// Client events (POST /api/v1/telemetry), event name = blob1:
+//   blob10.. = the event's string props in the order listed in protocol/telemetry/events.json ("" when absent)
+//   double1  = app build, double2 = install_age_days (-1 when absent),
+//   double3.. = the event's number props in events.json order (-1 when absent)
+// In AE SQL, blobN / doubleN are 1-based as above. clientColumns() computes the names.
+// ---------------------------------------------------------------------------
+
+export const BASE_BLOBS = 9;
+
+/** Request metadata from Cloudflare. City is deliberately not kept (docs/telemetry.md). */
+export interface ReqMeta {
+  /** Full client IP: only ever stored in the security log. */
+  ip: string;
+  country: string;
+  region: string;
+  asn: number | null;
+  asOrg: string;
+  colo: string;
+  timezone: string;
+}
+
+export function requestMeta(req: Request): ReqMeta {
+  const cf = (req as Request & { cf?: Partial<IncomingRequestCfProperties> }).cf ?? {};
+  const s = (v: unknown, max = 64) => (typeof v === "string" ? v.slice(0, max) : "");
+  return {
+    ip: (req.headers.get("CF-Connecting-IP") ?? "").trim().slice(0, 64),
+    country: s(cf.country, 8),
+    region: s(cf.region),
+    asn: typeof cf.asn === "number" ? cf.asn : null,
+    asOrg: s(cf.asOrganization),
+    colo: s(cf.colo, 8),
+    timezone: s(cf.timezone),
+  };
+}
+
+/** Request metadata without the IP, as handed to the room (product analytics only). */
+export type GeoMeta = Omit<ReqMeta, "ip" | "timezone">;
+export function geoOf(m: ReqMeta): GeoMeta {
+  return { country: m.country, region: m.region, asn: m.asn, asOrg: m.asOrg, colo: m.colo };
+}
+
+/** Server-known per-device context for product events. */
+export interface ProductCtx {
+  aid: string;
+  optOut: boolean;
+  platform: string;
+  version: string;
+  os: string;
+}
+
+export function platformName(p: string | Platform | number | undefined): string {
+  switch (p) {
+    case "PLATFORM_MACOS": case Platform.MACOS: return "mac";
+    case "PLATFORM_IOS": case Platform.IOS: return "ios";
+    case "PLATFORM_WINDOWS": case Platform.WINDOWS: return "windows";
+    case "PLATFORM_WEB": case Platform.WEB: return "web";
+    default: return "unknown";
+  }
+}
+
+export function utcDay(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+// ---- aid ----
+const aidCache = new Map<string, string>();
+let aidKey: { salt: string; key: Promise<CryptoKey> } | null = null;
+
+/** hex(HMAC-SHA256(TELEMETRY_SALT, device_id)[0..16]), or null when no salt is configured. */
+export async function aidFor(env: Env, deviceId: string): Promise<string | null> {
+  const salt = env.TELEMETRY_SALT;
+  if (!salt) return null;
+  const cacheKey = `${salt.length}:${deviceId}`;
+  const hit = aidCache.get(cacheKey);
+  if (hit) return hit;
+  if (!aidKey || aidKey.salt !== salt) {
+    aidKey = { salt, key: crypto.subtle.importKey("raw", utf8(salt), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]) };
+  }
+  const mac = await crypto.subtle.sign("HMAC", await aidKey.key, utf8(deviceId));
+  const aid = hex(new Uint8Array(mac).subarray(0, 16));
+  if (aidCache.size > 20_000) aidCache.clear();
+  aidCache.set(cacheKey, aid);
+  return aid;
+}
+
+// ---- product context (cached per isolate) ----
+const CTX_TTL_MS = 60_000;
+const ctxCache = new Map<string, { at: number; ctx: ProductCtx | null }>();
+
+interface CtxRow { platform: string; app_version: string; os: string; telemetry_opt_out: number }
+
+/** The device's analytics context, or null if unknown device / no salt. Cached ~60 s per isolate. */
+export async function productCtx(env: Env, deviceId: string, now = Date.now()): Promise<ProductCtx | null> {
+  const hit = ctxCache.get(deviceId);
+  if (hit && now - hit.at < CTX_TTL_MS) return hit.ctx;
+  const aid = await aidFor(env, deviceId);
+  let ctx: ProductCtx | null = null;
+  if (aid) {
+    const row = await env.DB.prepare(`SELECT platform, app_version, os, telemetry_opt_out FROM devices WHERE id = ?1`)
+      .bind(deviceId).first<CtxRow>();
+    if (row) ctx = { aid, optOut: !!row.telemetry_opt_out, platform: platformName(row.platform), version: row.app_version, os: row.os };
+  }
+  if (ctxCache.size > 20_000) ctxCache.clear();
+  ctxCache.set(deviceId, { at: now, ctx });
+  return ctx;
+}
+
+/** Forget a device's cached context (after a preference change). */
+export function invalidateCtx(deviceId: string) {
+  ctxCache.delete(deviceId);
+}
+
+// ---- Analytics Engine ----
+type Tap = (p: AnalyticsEngineDataPoint) => void;
+let tap: Tap | null = null;
+/** Test hook: observe every data point written in this isolate. */
+export function setEventTap(t: Tap | null) {
+  tap = t;
+}
+
+export function writePoint(env: Env, point: AnalyticsEngineDataPoint) {
+  try {
+    tap?.(point);
+    env.EVENTS?.writeDataPoint(point);
+  } catch (e) {
+    console.error("analytics write failed", e);
+  }
+}
+
+/**
+ * Writes one server-side product event. No-op when the device opted out or has no
+ * context. `ctx` null + `anonymous` writes with an empty index (e.g. failed auth).
+ */
+export function serverEvent(
+  env: Env,
+  event: string,
+  ctx: Pick<ProductCtx, "aid" | "optOut" | "platform" | "version" | "os"> | null,
+  geo: GeoMeta | null,
+  strings: string[] = [],
+  doubles: number[] = [],
+  opts: { anonymous?: boolean } = {},
+) {
+  if (ctx?.optOut) return;
+  if (!ctx && !opts.anonymous) return;
+  writePoint(env, {
+    indexes: [ctx?.aid ?? ""],
+    blobs: [event, ...baseBlobs(ctx, geo), ...strings.map((x) => x.slice(0, 64))],
+    doubles,
+  });
+}
+
+export function baseBlobs(ctx: Pick<ProductCtx, "platform" | "version" | "os"> | null, geo: GeoMeta | null): string[] {
+  return [
+    ctx?.platform ?? "", ctx?.version ?? "", ctx?.os ?? "",
+    geo?.country ?? "", geo?.region ?? "", geo?.asn == null ? "" : String(geo.asn), geo?.asOrg ?? "", geo?.colo ?? "",
+  ];
+}
+
+// ---- daily counters ----
+export interface CounterInc { day: string; metric: string; key: string; value: number }
+
+/** Adds each increment (merged by day/metric/key) with one D1 batch. Never throws. */
+export async function bumpCounters(db: D1Database, incs: ReadonlyArray<CounterInc>): Promise<void> {
+  if (incs.length === 0) return;
+  const merged = new Map<string, CounterInc>();
+  for (const i of incs) {
+    if (!Number.isFinite(i.value) || i.value === 0) continue;
+    const k = `${i.day}\u0000${i.metric}\u0000${i.key}`;
+    const m = merged.get(k);
+    if (m) m.value += i.value;
+    else merged.set(k, { ...i, key: i.key.slice(0, 200) });
+  }
+  if (merged.size === 0) return;
+  const stmt = db.prepare(
+    `INSERT INTO daily_counters (day, metric, key, value) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT(day, metric, key) DO UPDATE SET value = value + ?4`,
+  );
+  try {
+    await db.batch([...merged.values()].map((i) => stmt.bind(i.day, i.metric, i.key, i.value)));
+  } catch (e) {
+    console.error("counter write failed", e);
+  }
+}
+
+export function counter(metric: string, key: string, value = 1, now = Date.now()): CounterInc {
+  return { day: utcDay(now), metric, key, value };
+}
+
+// ---- device_days ----
+const activeSeen = new Set<string>();
+
+/**
+ * Records that `deviceId` was active today: one device_days row per device per day,
+ * written at most once per isolate per day. Also keeps devices.country current.
+ * Skipped for devices that opted out.
+ */
+export async function noteActive(env: Env, deviceId: string, meta: ReqMeta, now = Date.now()): Promise<void> {
+  const day = utcDay(now);
+  const seenKey = `${deviceId}|${day}`;
+  if (activeSeen.has(seenKey)) return;
+  try {
+    const ctx = await productCtx(env, deviceId, now);
+    if (activeSeen.size > 50_000) activeSeen.clear();
+    activeSeen.add(seenKey);
+    if (!ctx || ctx.optOut) return;
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO device_days (aid, day, platform, country, version) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(aid, day) DO NOTHING`)
+        .bind(ctx.aid, day, ctx.platform, meta.country, ctx.version),
+      env.DB.prepare(`UPDATE devices SET country = ?2 WHERE id = ?1 AND country != ?2`).bind(deviceId, meta.country),
+    ]);
+  } catch (e) {
+    console.error("device_days write failed", e);
+  }
+}
+
+/** Test hook: forget isolate caches. */
+export function resetAnalyticsCaches() {
+  activeSeen.clear();
+  ctxCache.clear();
+  aidCache.clear();
+}

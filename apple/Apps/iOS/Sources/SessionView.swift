@@ -68,6 +68,16 @@ struct SessionView: View {
             model.interpreter.mode = mode
             if mode == .pan, old != m { lastPointerMode = old }
             showModeToast(SessionToolbar.title(for: mode))
+            if old != m {
+                switch mode {
+                case .trackpad: Telemetry.feature(.inputTrackpad)
+                case .touch: Telemetry.feature(.inputTouch)
+                case .pan: Telemetry.feature(.inputPan)
+                }
+            }
+        }
+        .onChange(of: keyboardUp) { _, up in
+            if up { Telemetry.feature(.keyboardOpened) }
         }
         .onChange(of: scenePhase) { _, p in
             if p == .background { model.saveSnapshot() }

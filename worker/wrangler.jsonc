@@ -12,7 +12,7 @@
   "assets": {
     "directory": "../site",
     // These always reach the Worker, even if a file of the same name were added to the site.
-    "run_worker_first": ["/api/*", "/pair", "/pair/*", "/.well-known/*", "/appcast.xml", "/downloads/*"]
+    "run_worker_first": ["/api/*", "/pair", "/pair/*", "/.well-known/*", "/appcast.xml", "/downloads/*", "/admin", "/admin/*"]
   },
   "durable_objects": {
     "bindings": [{ "name": "ROOMS", "class_name": "HostRoom" }]
@@ -26,7 +26,14 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Hourly purge of expired auth-challenge ids and stale rate-limit rows (src/index.ts scheduled).
+  // Product analytics events (docs/telemetry.md; layout in src/analytics.ts). Created on first write.
+  "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "farhand_events" }],
+  // Alert emails from the cron (src/alerts.ts). Needs Email Routing on the zone with a verified
+  // destination address (a one-time dashboard step, docs/setup.md). Then uncomment and set the
+  // ALERT_FROM / ALERT_TO vars below. Without the binding alerts are a no-op.
+  // "send_email": [{ "name": "ALERT_EMAIL", "destination_address": "you@example.com" }],
+  // Hourly: purge auth/rate-limit state, the 30-day security log and 90-day crash reports,
+  // auto-block abusive IPs, send alerts (src/index.ts scheduled).
   "triggers": { "crons": ["17 * * * *"] },
   // Sparkle updates: /appcast.xml and /downloads/* are served from an R2 bucket bound as
   // UPDATES. The routes need nothing extra (the custom domain sends every path here).
@@ -36,8 +43,15 @@
   "vars": {
     "FORCE_RELAY": "false",
     "APPLE_AUDIENCES": "ai.pmnotes.farhand.ios,ai.pmnotes.farhand.mac",
-    "APPLE_TEAM_ID": "WM5L4JJN9A"
+    "APPLE_TEAM_ID": "WM5L4JJN9A",
+    // /admin is protected by Cloudflare Access. Fill both from the Access application
+    // (team domain, e.g. "<team>.cloudflareaccess.com", and its Application Audience tag).
+    // While either is empty every /admin path is a 404.
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+    // "ALERT_FROM": "alerts@farhand.pmnotes.ai", "ALERT_TO": "you@example.com"
   }
   // Optional var: TURN_TTL_SECONDS (TURN credential lifetime, default 600, clamped 60..3600).
-  // Secrets (wrangler secret put): TOKEN_SECRET, TURN_KEY_ID, TURN_KEY_API_TOKEN
+  // Secrets (wrangler secret put): TOKEN_SECRET, TELEMETRY_SALT, TURN_KEY_ID, TURN_KEY_API_TOKEN,
+  // optional CF_ACCOUNT_ID + CF_ANALYTICS_TOKEN (exact percentiles in /admin via AE SQL).
 }

@@ -11,10 +11,13 @@ final class Services {
 
     private init() {
         signal(SIGPIPE, SIG_IGN)
-        do { identity = try DeviceIdentity.loadOrCreate() } catch { fatalError("Couldn't create the device key: \(error)") }
+        let created: Bool
+        do { (identity, created) = try DeviceIdentity.loadOrCreateReporting() } catch { fatalError("Couldn't create the device key: \(error)") }
         directory = ClientDirectory(identity: identity, deviceName: UIDevice.current.name)
         // Trust a Mac only after the user confirms the matching code here too (F-06).
         directory.requireCodeConfirmation = true
+        // A device key from before telemetry means an upgrade, not a first launch.
+        AppTelemetry.start(api: directory.api(), existingInstall: !created)
     }
 }
 
@@ -47,7 +50,10 @@ struct FarhandApp: App {
                     if let url = activity.webpageURL { openInvite(url) }
                 }
                 // A paired-Macs list that couldn't be unlocked at launch recovers here.
-                .onChange(of: scenePhase) { _, p in if p == .active { directory.retryTrustStoreIfNeeded() } }
+                .onChange(of: scenePhase) { _, p in
+                    if p == .active { directory.retryTrustStoreIfNeeded() }
+                    if p == .background { AppTelemetry.flushInBackground() }
+                }
                 .alert("Pairing", isPresented: Binding(get: { pairingError != nil }, set: { if !$0 { pairingError = nil } })) {
                     Button("OK", role: .cancel) {}
                 } message: { Text(pairingError ?? "") }

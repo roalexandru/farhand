@@ -98,6 +98,7 @@ struct ConnectView: View {
             if case .failed(let m) = directory.pairing { Text(m).font(Theme.body(12)).foregroundStyle(Theme.danger) }
             if case .rejected = directory.pairing { Text("The Mac rejected the pairing.").font(Theme.body(12)).foregroundStyle(Theme.danger) }
             Toggle("Use Ctrl as ⌘ (for PC keyboards)", isOn: $swapCtrlCmd).font(Theme.body(12))
+                .onChange(of: swapCtrlCmd) { _, on in if on { Telemetry.feature(.ctrlCmdSwapOn) } }
         case .connecting, .waitingForHost:
             HStack { ProgressView().controlSize(.small); Text("Contacting the Mac…") }
             Button("Cancel") { directory.cancelPairing() }

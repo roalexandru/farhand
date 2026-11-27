@@ -36,6 +36,8 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     public var onEnded: (() -> Void)?
 
     public private(set) var session: ClientSession?
+    /// zoom_used goes out once per session.
+    private var zoomReported = false
     private let makeSession: () -> ClientSession
     private var track: RTCVideoTrack?
 
@@ -67,6 +69,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         let s = makeSession()
         s.delegate = self
         session = s
+        zoomReported = false
         quality = s.options.quality.preset
         display = .connecting("Finding your Mac…")
         SessionMetricsLog.record("connect", ["host": host.name, "force_relay": s.options.forceRelay])
@@ -110,6 +113,10 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
 
     func applyViewport() {
         viewport = interpreter.viewport
+        if viewport.zoom > 1.01, !zoomReported {
+            zoomReported = true
+            Telemetry.feature(.zoomUsed)
+        }
         videoView.setTransform(viewport.ndcTransform)
     }
 

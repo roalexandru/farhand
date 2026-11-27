@@ -33,6 +33,8 @@ final class AppServices {
         #endif
         api = APIClient(baseURL: APIClient.base(from: override), identity: identity, deviceName: { name })
         host = HostController(identity: identity, api: api)
+        // An install from before telemetry (onboarding done or devices paired) isn't a first launch.
+        AppTelemetry.start(api: api, existingInstall: !created || UserDefaults.standard.bool(forKey: "onboarding.done"))
         host.service.apiBaseForInvites = override
         directory = ClientDirectory(identity: identity, deviceName: name)
         // Trust a paired Mac only after the user also confirms here, not on approval alone (F-06).
@@ -87,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { AppServices.shared.host.endSession(.user, now: true) }
+        AppTelemetry.flushBeforeExit()
     }
 }
 

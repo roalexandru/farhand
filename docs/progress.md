@@ -3,6 +3,15 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Telemetry, security log, admin dashboard, privacy page (2026-11-27) ✅ automated, ⏳ live use
+
+- **Contract:** `protocol/telemetry/events.json` is the single allowlist; the Worker imports it and a Swift test checks the app enums match it in both directions.
+- **Worker:** `POST /api/v1/telemetry`, `PUT /api/v1/telemetry/preference`, `POST /api/v1/telemetry/diagnostics`; server-side events (auth, registration, pairing, session start/end, ICE, revoke) into Analytics Engine `farhand_events`; D1 `device_days` (DAU/WAU/MAU, cohorts), `daily_counters` (funnel, features, errors, downloads, update checks, quality histograms), `crash_reports` (90 days), `security_events` with IPs (30 days, always on), `blocked_networks` (IP/CIDR/ASN, manual + automatic after >30 failures/hour). `/admin` dashboard behind Cloudflare Access (404 until configured); email alerts and daily summary via Email Routing (skipped until bound). Opt-out per device stops product analytics on the server too.
+- **Apps:** `TelemetryClient` (disk queue, 50-event batches, 60 s flush, backoff, 7-day drop), session quality on both sides, network switch recovery, Mac onboarding funnel, feature and error events, MetricKit diagnostics on Mac and iOS. "Share usage data" is on by default; turning it off asks for confirmation (Mac Settings, iOS gear menu); a one-line notice with the privacy link on Mac onboarding and the iOS first-run screen.
+- **Site:** `/privacy/` page; download links tagged `?src=site` so DMG downloads from the website are counted.
+- **Tests:** Worker 117 (50 new), FarhandCore 145 (19 new), FarhandClient 80, FarhandHost 42, protocol 240; both apps 0 warnings (`test-all.sh` "All checks passed").
+- **Still to do:** the 🔑 Cloudflare steps in setup.md §1c (Access, Email Routing, optional AE token, Web Analytics off); confirm events arrive from real devices after 0.1.2.
+
 ## Mac downloads and auto-update live (2026-11-27) ✅
 
 - **Sparkle feed live.** R2 bucket `farhand-updates` (location EEUR) bound as `UPDATES`. Update tested end to end: build 32 run from a scratch folder fetched the feed (signature OK), downloaded and verified the ZIP, and was replaced by build 37 on quit, still "Notarized Developer ID".

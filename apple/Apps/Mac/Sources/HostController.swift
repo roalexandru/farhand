@@ -116,6 +116,7 @@ final class HostController: NSObject, ObservableObject {
         media.isPaused = { [weak self] in self?.service.paused ?? false }
         media.sendToClient = { [weak service] m in service?.sendToClient(m) }
         media.onError = { [weak self] msg in
+            Telemetry.error(.captureFailed)
             DispatchQueue.main.async { self?.lastError = msg; self?.endSession(.error) }
         }
         clients = trust.all
@@ -268,7 +269,15 @@ extension HostController: HostServiceDelegate {
     }
 
     nonisolated func hostService(_ service: HostService, pairingDidChange phase: HostPairingPhase) {
-        MainActor.assumeIsolated { pairing = phase }
+        MainActor.assumeIsolated {
+            pairing = phase
+            switch phase {
+            case .showingCode: Telemetry.onboarding(.pairingCodeShown)
+            case .finished: Telemetry.onboarding(.paired)
+            case .failed: Telemetry.error(.pairingFailed)
+            default: break
+            }
+        }
     }
 
     nonisolated func hostService(_ service: HostService, signalingDidChange state: SignalingState) {

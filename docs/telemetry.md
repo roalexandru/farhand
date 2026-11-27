@@ -1,6 +1,6 @@
 # Telemetry plan
 
-Status: **planned, not built.** It runs on what we already have: the Worker, D1, the hourly cron, Analytics Engine, Cloudflare Access and Apple MetricKit. No third-party analytics SDK. At the expected scale it should cost nothing (see Costs).
+Status: **built (2026-11-27)**: Worker endpoints, D1 tables, security log, blocking, `/admin` dashboard and alerts; both apps send events and MetricKit diagnostics (Mac and iOS). Dashboard and alerts need the 🔑 steps in `docs/setup.md` §1c. Defaults chosen by the user: usage data on, turning it off asks for confirmation; security log always on. It runs on what we already have: the Worker, D1, the hourly cron, Analytics Engine, Cloudflare Access and Apple MetricKit. No third-party analytics SDK. At the expected scale it should cost nothing (see Costs).
 
 ## What it should answer
 
@@ -70,7 +70,7 @@ Status: **planned, not built.** It runs on what we already have: the Worker, D1,
 | `network_switch` | from/to network type, recovery ms, black frames (should be 0) |
 | `feature` | input mode changed, keyboard opened, zoom used, terminal opened, Always Relay on, Ctrl↔⌘ swap. Counts only |
 | `error` | a fixed error code enum, never free text |
-| `metrickit` | crash or hang diagnostic: exception type, signal, symbolicated top frames. Mac only, because iOS crashes already reach Xcode Organizer |
+| `metrickit` | crash, hang, CPU and disk-write diagnostics: exception type, signal, top frames. Both apps (iOS crashes also reach Xcode Organizer) |
 
 The apps queue events on disk, send at most once a minute plus on going to the background, and drop them after 7 days offline. The endpoint is `POST /api/v1/telemetry` (JSON, signed in with the device token, at most 50 events per batch and 64 KB per request, rate-limited per device). Events with an unknown name or field are rejected.
 
@@ -80,7 +80,8 @@ The apps queue events on disk, send at most once a minute plus on going to the b
 |---|---|---|
 | **Analytics Engine** dataset `farhand_events` | every event above, as `blobs` (event, platform, version, OS, country, region, ASN, path, reason…), `doubles` (ms, bytes, counts) and an `index` (`aid`). Queried with SQL | about 3 months (the platform's limit) |
 | **D1** `devices` (new columns) | `first_seen`, `last_seen`, `first_version`, `last_version`, `platform`, `os`, `country`, `src`. This keeps cohorts beyond 3 months | while the device exists; deleted when the device is deleted |
-| **D1** `daily_stats` (new table) | the hourly cron rolls up the previous day's events: active devices and households, new devices, retention counts per cohort, sessions, relayed share, p50/p95 quality, TURN GB, crashes per version, downloads by country | permanent (aggregates only) |
+| **D1** `device_days` | one row per active device per day (pseudonymous aid, platform, country, version): DAU/WAU/MAU, new devices, cohort retention | until the device is deleted |
+| **D1** `daily_counters` | anonymous daily totals: sessions by kind/path/network, onboarding steps, features, errors, downloads, update checks, and log-bucket histograms for first frame, RTT, fps and recovery (approximate p50/p95 without Analytics Engine queries) | permanent (no IDs) |
 | **D1** `security_events` (new table) | `ts`, IP, `asn`, country, event, device ID (if known), outcome | **30 days**, deleted by the cron |
 | **D1** `blocked_networks` (new table) | IP or range or ASN, reason, until | manual |
 

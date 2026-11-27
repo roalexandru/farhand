@@ -111,6 +111,20 @@ The landing page at `https://farhand.pmnotes.ai/` is plain static HTML/CSS/JS in
   3. Use a fresh simulator with no pairings. Set a 9:41 status bar (`xcrun simctl status_bar <udid> override --time 9:41 --batteryState discharging --batteryLevel 100`). Launch the Debug app with the invite: `SIMCTL_CHILD_FARHAND_DEBUG_INVITE="$(cat /tmp/fh/invite.txt)" xcrun simctl launch <udid> ai.pmnotes.farhand.ios`. This hook exists only in Debug builds, which have no universal links.
   4. Tap **Pair**. Write the code the phone shows to `/tmp/fh/code.txt`, then confirm on the phone. Connect and capture with `xcrun simctl io <udid> screenshot`. `touch /tmp/fh/stop` ends the host.
 
+### 1c. Telemetry, security log and admin dashboard
+
+What's collected and why: `docs/telemetry.md` and the public page `https://farhand.pmnotes.ai/privacy/`. The event allowlist is `protocol/telemetry/events.json`.
+
+Works with no extra setup (deploy as usual):
+- `scripts/deploy-worker.sh` applies migration `0003_telemetry.sql`, generates the `TELEMETRY_SALT` secret if it's missing, and binds Analytics Engine dataset `farhand_events` (created on first write).
+- The Worker records server-side events, client telemetry (`POST /api/v1/telemetry`), MetricKit diagnostics, the 30-day security log with IPs, and blocks abusive IPs/ranges/ASNs (manual or automatic). The hourly cron purges old rows and computes alerts.
+
+🔑 you, in the Cloudflare dashboard (each is optional until you want that feature):
+1. **Admin dashboard (`/admin`)**: Zero Trust → Access → Applications → Add → Self-hosted. Domain `farhand.pmnotes.ai`, path `admin` (it covers `/admin/*` too), policy "Allow" with your email. Copy the **team domain** (e.g. `yourteam.cloudflareaccess.com`) and the **Application Audience (AUD) tag** into `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in `worker/wrangler.jsonc`, then deploy. Until both are set, every `/admin` path returns 404.
+2. **Email alerts and daily summary**: Email → Email Routing → enable for the zone and verify your destination address. Uncomment the `send_email` binding `ALERT_EMAIL` in `wrangler.jsonc` with that address, set the vars `ALERT_FROM` (an address on the zone, e.g. `alerts@pmnotes.ai`) and `ALERT_TO`, then deploy. Without the binding, alerts are skipped.
+3. **Exact percentiles from Analytics Engine (optional)**: create an API token with *Account Analytics: Read*, then `npx wrangler secret put CF_ACCOUNT_ID` and `npx wrangler secret put CF_ANALYTICS_TOKEN`. Without them the dashboard shows approximate percentiles from D1 histograms.
+4. **Turn off Cloudflare Web Analytics** for the zone (Analytics & Logs → Web Analytics). It injects a beacon script that the site's CSP blocks anyway, and the privacy page says the site loads nothing from third parties.
+
 ## 2. Apple
 
 The apps use bundle IDs `ai.pmnotes.farhand.mac` and `ai.pmnotes.farhand.ios`. The Mac app is Developer ID signed and notarized, and ships outside the Mac App Store. The iPhone app goes through the App Store.

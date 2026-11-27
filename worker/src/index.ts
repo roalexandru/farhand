@@ -1,10 +1,10 @@
 // Farhand signaling + account Worker. See protocol/README.md §2 for the API.
 import type { Env } from "./env";
 import { HttpError, errorResponse, json, methodNotAllowed, preflight, readJson, str, withSecurityHeaders } from "./http";
-import { bearerFrom, issueChallenge, issueToken, verifyToken, type TokenRequest } from "./auth";
+import { bearerFrom, issueChallenge, issueToken, verifyToken, type TokenInfo, type TokenRequest } from "./auth";
 import { DEVICE_ID_RE, deviceIdFor, hex, randomBytes, unb64url } from "./crypto";
 import {
-  addPairing, clientsForHost, devicesForUser, getDevice, hasActivePairing, hostsForClient, isPaired, linkAppleUser,
+  addPairing, clientsForHost, devicesForUser, getDevice, hasActivePairing, hostsForClient, linkAppleUser, pairingState,
   purgeAbuseState, revokePairing,
 } from "./db";
 import { MAX_WINDOW_MS, RULES, clientIp, rateLimit, rateLimitAll, underLimit } from "./ratelimit";
@@ -12,6 +12,13 @@ import { iceServers } from "./turn";
 import { fetchAppleJwks, verifyAppleIdentityToken } from "./apple";
 import { KickReason } from "./gen/farhand/v1/signaling_pb";
 import { Platform } from "./gen/farhand/v1/common_pb";
+import {
+  bumpCounters, counter, geoOf, noteActive, platformName, productCtx, requestMeta, serverEvent, type ReqMeta,
+} from "./analytics";
+import { autoBlock, findBlock, purgeTelemetry, securityLog } from "./security";
+import { handleBatch, handleDiagnostics, handlePreference } from "./telemetry";
+import { handleAdmin } from "./admin";
+import { runAlerts } from "./alerts";
 
 export { HostRoom } from "./room";
 
@@ -24,18 +31,31 @@ const PLATFORM_NUM: Record<string, Platform> = {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
+    const meta = requestMeta(req);
     let res: Response;
     try {
-      res = await route(req, env);
+      res = await route(req, env, meta);
     } catch (e) {
+      const path = new URL(req.url).pathname;
+      if (e instanceof HttpError && e.status === 429 && path.startsWith("/api/v1/")) {
+        await securityLog(env, meta, { event: "rate_limited", detail: path.replace(/[0-9a-f]{32}/g, ":id").slice(0, 128) });
+      }
       res = errorResponse(e);
     }
     return withSecurityHeaders(res);
   },
-  /** Cron trigger: drop expired challenge ids and stale rate-limit windows. */
-  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
-    const now = Date.now();
+  /**
+   * Hourly cron: drop expired challenge ids and stale rate-limit windows, purge the
+   * security log (30 days) and crash reports (90 days), auto-block abusive IPs, alerts.
+   * Each step is independent, so one failing doesn't skip the others.
+   */
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    const now = controller.scheduledTime || Date.now();
     await purgeAbuseState(env.DB, now, now - MAX_WINDOW_MS);
+    try { await purgeTelemetry(env.DB, now); } catch (e) { console.error("telemetry purge failed", e); }
+    let blocks: Array<{ ip: string; failures: number }> = [];
+    try { blocks = await autoBlock(env, now); } catch (e) { console.error("auto-block failed", e); }
+    try { await runAlerts(env, now, blocks); } catch (e) { console.error("alerts failed", e); }
   },
 } satisfies ExportedHandler<Env>;
 
@@ -47,24 +67,34 @@ const API_ROUTES: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
   [/^\/(me|hosts|ice)$/, ["GET"]],
   [/^\/pairings$/, ["GET", "POST"]],
   [/^\/pairings\/[0-9a-f]{32}$/, ["DELETE"]],
+  [/^\/telemetry$/, ["POST"]],
+  [/^\/telemetry\/preference$/, ["PUT"]],
+  [/^\/telemetry\/diagnostics$/, ["POST"]],
 ];
 const PAGE_METHODS = ["GET", "HEAD"] as const;
 
-async function route(req: Request, env: Env): Promise<Response> {
+async function route(req: Request, env: Env, meta: ReqMeta): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   const m = req.method;
+  // The dashboard, behind Cloudflare Access (404 unless configured). No CORS preflight.
+  if (path === "/admin" || path.startsWith("/admin/")) return handleAdmin(req, env, meta);
   if (m === "OPTIONS") return preflight();
 
   // Public pages: GET/HEAD only (F-36).
   const page = publicPage(path);
   if (page) {
     if (m !== "GET" && m !== "HEAD") throw methodNotAllowed(PAGE_METHODS);
-    const res = await page(env);
+    const res = await page(env, req, meta);
     return m === "HEAD" ? new Response(null, res) : res;
   }
 
   if (!path.startsWith("/api/v1/")) throw new HttpError(404, "not_found");
+  const block = await findBlock(env, meta);
+  if (block) {
+    await securityLog(env, meta, { event: "blocked", outcome: block.kind, detail: `${block.kind}:${block.value} ${path.replace(/[0-9a-f]{32}/g, ":id")}` });
+    throw new HttpError(403, "blocked");
+  }
   const p = path.slice("/api/v1".length);
   const allowed = API_ROUTES.find(([re]) => re.test(p))?.[1];
   if (!allowed) throw new HttpError(404, "not_found");
@@ -78,17 +108,38 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   if (p === "/auth/token") {
     await rateLimit(env, RULES.authPerIp, ip);
-    return json(await issueToken(env, await readJson<TokenRequest>(req), Date.now(), ip));
+    return json(await tokenWithTelemetry(env, req, meta, ip));
   }
 
   // Everything below requires a device token. The token is checked first: it is an
-  // HMAC, no I/O, so a flood of bad tokens costs no D1 writes. Valid callers are then
-  // counted per IP and per device in a single D1 round trip.
-  const me = await verifyToken(env, bearerFrom(req));
+  // HMAC, no I/O, so a flood of bad tokens costs no rate-limit writes (failures go to
+  // the security log, which throttles itself per IP). Valid callers are then counted
+  // per IP and per device in a single D1 round trip.
+  let me: string;
+  try {
+    me = await verifyToken(env, bearerFrom(req));
+  } catch (e) {
+    if (e instanceof HttpError) {
+      await securityLog(env, meta, { event: "auth_failed", outcome: e.code, detail: "bearer" });
+      await bumpCounters(env.DB, [counter("auth", `fail:${e.code}`)]);
+    }
+    throw e;
+  }
   await rateLimitAll(env, [[RULES.apiPerIp, ip], [RULES.apiPerDevice, me]]);
+  await noteActive(env, me, meta);
+
+  if (m === "POST" && p === "/telemetry") {
+    await rateLimit(env, RULES.telemetryPerDevice, me);
+    return handleBatch(env, req, me, meta);
+  }
+  if (m === "PUT" && p === "/telemetry/preference") return handlePreference(env, req, me);
+  if (m === "POST" && p === "/telemetry/diagnostics") {
+    await rateLimit(env, RULES.diagnosticsPerDevice, me);
+    return handleDiagnostics(env, req, me);
+  }
 
   const room = p.match(/^\/rooms\/([0-9a-f]{32})\/ws$/);
-  if (m === "GET" && room) return joinRoom(req, env, me, room[1]!);
+  if (m === "GET" && room) return joinRoom(req, env, me, room[1]!, meta);
 
   if (m === "GET" && p === "/me") {
     const d = await getDevice(env.DB, me);
@@ -132,6 +183,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     try { raw = unb64url(claimed); } catch { throw new HttpError(400, "bad_request", "client_ed25519_public"); }
     if ((await deviceIdFor(raw)) !== clientId || claimed !== client.ed25519_public) throw new HttpError(409, "key_mismatch");
     await addPairing(env.DB, me, clientId, Date.now());
+    await pairingCompleted(env, meta, me, clientId);
     return json({ ok: true });
   }
 
@@ -141,7 +193,13 @@ async function route(req: Request, env: Env): Promise<Response> {
     const changed = await revokePairing(env.DB, me, clientId, Date.now());
     // Drop any live socket of the revoked client right away.
     const stub = env.ROOMS.get(env.ROOMS.idFromName(me));
-    await stub.fetch("https://room/kick", { method: "POST", body: JSON.stringify({ deviceId: clientId, reason: KickReason.REVOKED }) });
+    const kick = await stub.fetch("https://room/kick", { method: "POST", body: JSON.stringify({ deviceId: clientId, reason: KickReason.REVOKED }) });
+    const kicked = ((await kick.json().catch(() => ({}))) as { kicked?: number }).kicked ?? 0;
+    await securityLog(env, meta, { event: "revoke", deviceId: clientId, outcome: changed ? "revoked" : "noop", detail: `host=${me} kicked=${kicked}` });
+    if (changed) {
+      await bumpCounters(env.DB, [counter("revoke", "revoked")]);
+      serverEvent(env, "revoke", await productCtx(env, clientId), geoOf(meta), ["revoked"]);
+    }
     return json({ ok: true, revoked: changed });
   }
 
@@ -155,30 +213,89 @@ async function route(req: Request, env: Env): Promise<Response> {
     const paired = (await hasActivePairing(env.DB, me)) && (await underLimit(env, RULES.turnPerIp, ip));
     const { servers, ttl } = await iceServers(env, paired);
     const forceRelay = env.FORCE_RELAY === "true" || !!d?.force_relay || url.searchParams.get("force_relay") === "1";
+    const turn = servers.some((s) => !!s.username);
+    await bumpCounters(env.DB, [counter("ice", turn ? "turn" : "stun")]);
+    serverEvent(env, "ice_request", await productCtx(env, me), geoOf(meta), [turn ? "turn" : "stun", forceRelay ? "1" : "0"]);
     return json({ ice_servers: servers, force_relay: forceRelay, ttl_seconds: ttl });
   }
 
   if (m === "POST" && p === "/auth/apple") {
-    const body = await readJson<Record<string, unknown>>(req, 8 * 1024);
-    const token = str(body.identity_token, "identity_token", 4096);
-    const audiences = (env.APPLE_AUDIENCES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    const keys = await fetchAppleJwks(env.APPLE_JWKS_URL ?? "https://appleid.apple.com/auth/keys");
-    const claims = await verifyAppleIdentityToken(token, { keys, audiences });
-    const userId = await linkAppleUser(env.DB, me, claims.sub, claims.email ?? null, hex(randomBytes(16)), Date.now());
+    let userId: string;
+    try {
+      const body = await readJson<Record<string, unknown>>(req, 8 * 1024);
+      const token = str(body.identity_token, "identity_token", 4096);
+      const audiences = (env.APPLE_AUDIENCES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      const keys = await fetchAppleJwks(env.APPLE_JWKS_URL ?? "https://appleid.apple.com/auth/keys");
+      const claims = await verifyAppleIdentityToken(token, { keys, audiences });
+      userId = await linkAppleUser(env.DB, me, claims.sub, claims.email ?? null, hex(randomBytes(16)), Date.now());
+    } catch (e) {
+      await securityLog(env, meta, { event: "apple_link", deviceId: me, outcome: e instanceof HttpError ? e.code : "error" });
+      throw e;
+    }
+    await securityLog(env, meta, { event: "apple_link", deviceId: me, outcome: "ok" });
+    serverEvent(env, "auth", await productCtx(env, me), geoOf(meta), ["ok", "apple"]);
     return json({ user_id: userId });
   }
 
   throw new HttpError(404, "not_found");
 }
 
-async function joinRoom(req: Request, env: Env, me: string, hostId: string): Promise<Response> {
+/** /auth/token plus its telemetry: auth outcome, first registration, security log. */
+async function tokenWithTelemetry(env: Env, req: Request, meta: ReqMeta, ip: string) {
+  const info: TokenInfo = {};
+  let out: Awaited<ReturnType<typeof issueToken>>;
+  try {
+    out = await issueToken(env, await readJson<TokenRequest>(req), Date.now(), ip, info);
+  } catch (e) {
+    // 429s are logged as rate_limited by the fetch wrapper.
+    if (e instanceof HttpError && e.status !== 429) {
+      await securityLog(env, meta, { event: "auth_failed", deviceId: info.deviceId, outcome: e.code, detail: "token" });
+      await bumpCounters(env.DB, [counter("auth", `fail:${e.code}`)]);
+      serverEvent(env, "auth", null, geoOf(meta), [e.code, "token"], [], { anonymous: true });
+    }
+    throw e;
+  }
+  const incs = [counter("auth", "ok")];
+  const tele = await productCtx(env, out.device_id);
+  if (info.isNew) {
+    incs.push(counter("device_registered", platformName(info.platform)));
+    await securityLog(env, meta, { event: "device_registered", deviceId: out.device_id, outcome: platformName(info.platform), detail: (info.appVersion ?? "").slice(0, 32) });
+    serverEvent(env, "device_registered", tele, geoOf(meta));
+  }
+  await bumpCounters(env.DB, incs);
+  serverEvent(env, "auth", tele, geoOf(meta), ["ok", "token"]);
+  return out;
+}
+
+/** POST /pairings succeeded: the host vouched for the client's key. */
+async function pairingCompleted(env: Env, meta: ReqMeta, hostId: string, clientId: string) {
+  let since = -1;
+  try {
+    const r = await env.ROOMS.get(env.ROOMS.idFromName(hostId)).fetch("https://room/window");
+    const { openedAt } = (await r.json()) as { openedAt?: number };
+    if (openedAt) since = Math.max(0, Math.round((Date.now() - openedAt) / 1000));
+  } catch { /* the room is optional here */ }
+  await securityLog(env, meta, { event: "pair_completed", deviceId: clientId, outcome: "ok", detail: `host=${hostId}` });
+  await bumpCounters(env.DB, [counter("pair", "completed")]);
+  serverEvent(env, "pair_completed", await productCtx(env, hostId), geoOf(meta), ["host"], [since]);
+}
+
+async function joinRoom(req: Request, env: Env, me: string, hostId: string, meta: ReqMeta): Promise<Response> {
   if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") throw new HttpError(426, "expected_websocket");
   const device = await getDevice(env.DB, me);
   if (!device) throw new HttpError(401, "unknown_device");
   let role: "host" | "client" | "guest";
   if (me === hostId) role = "host";
-  else if (await isPaired(env.DB, hostId, me)) role = "client";
-  else role = "guest"; // the room accepts guests only while the host has a pairing window open
+  else {
+    const state = await pairingState(env.DB, hostId, me);
+    role = state === "active" ? "client" : "guest"; // the room accepts guests only while the host has a pairing window open
+    if (state === "revoked") {
+      await securityLog(env, meta, { event: "revoked_retry", deviceId: me, outcome: "connect", detail: `host=${hostId}` });
+      await bumpCounters(env.DB, [counter("revoke", "retry")]);
+      serverEvent(env, "revoke", await productCtx(env, me), geoOf(meta), ["retry"]);
+    }
+  }
+  const tele = await productCtx(env, me);
 
   const headers = new Headers(req.headers);
   headers.set("X-Farhand-Device", me);
@@ -186,15 +303,21 @@ async function joinRoom(req: Request, env: Env, me: string, hostId: string): Pro
   headers.set("X-Farhand-Role", role);
   headers.set("X-Farhand-Name", device.name);
   headers.set("X-Farhand-Platform", String(PLATFORM_NUM[device.platform] ?? Platform.UNSPECIFIED));
+  // Telemetry context for the room (always overwritten, so a client can't supply its own).
+  headers.set("X-Farhand-Ip", meta.ip);
+  headers.set("X-Farhand-Geo", encodeURIComponent(JSON.stringify(geoOf(meta))));
+  headers.set("X-Farhand-Tele", tele ? encodeURIComponent(JSON.stringify(tele)) : "");
   const stub = env.ROOMS.get(env.ROOMS.idFromName(hostId));
   return stub.fetch(new Request("https://room/ws", { headers }));
 }
 
+type PageHandler = (env: Env, req: Request, meta: ReqMeta) => Promise<Response> | Response;
+
 /** The handler for a public (non-API) path, if `path` is one. */
-function publicPage(path: string): ((env: Env) => Promise<Response> | Response) | null {
+function publicPage(path: string): PageHandler | null {
   if (path === "/.well-known/apple-app-site-association") return aasa;
   if (path === "/pair" || path === "/pair/") return pairLandingPage;
-  if (path === "/appcast.xml" || path.startsWith("/downloads/")) return (env) => updateFile(env, path.slice(1));
+  if (path === "/appcast.xml" || path.startsWith("/downloads/")) return (env, req, meta) => updateFile(env, path.slice(1), req, meta);
   return null;
 }
 
@@ -242,11 +365,13 @@ async function pairLandingPage(): Promise<Response> {
 }
 
 /** Sparkle feed + release ZIPs from the optional UPDATES R2 bucket. */
-async function updateFile(env: Env, key: string): Promise<Response> {
+async function updateFile(env: Env, key: string, req: Request, meta: ReqMeta): Promise<Response> {
   if (!env.UPDATES || key.includes("..")) throw new HttpError(404, "not_found");
-  if (key === "downloads/latest.dmg") return latestDmg(env.UPDATES);
+  const src = new URL(req.url).searchParams.get("src");
+  if (key === "downloads/latest.dmg") return latestDmg(env.UPDATES, src);
   const obj = await env.UPDATES.get(key);
   if (!obj) throw new HttpError(404, "not_found");
+  if (req.method === "GET") await countUpdateFetch(env, key, src, req, meta);
   const type = UPDATE_TYPES[key.slice(key.lastIndexOf(".") + 1)] ?? "application/octet-stream";
   // Feeds and the release list change with every release; versioned archives never do.
   const listing = key.endsWith(".xml") || key.endsWith(".json");
@@ -262,8 +387,25 @@ const UPDATE_TYPES: Record<string, string> = {
   dmg: "application/x-apple-diskimage",
 };
 
-/** Redirects to the newest DMG named in downloads/releases.json (written by release-mac.sh). */
-async function latestDmg(bucket: R2Bucket): Promise<Response> {
+/**
+ * Anonymous counters for the funnel and version adoption (daily_counters):
+ *   download      file|src|country   GET of a DMG or ZIP (src = "site" from the website button, else "other")
+ *   update_check  version|country    GET of appcast.xml; version from Sparkle's User-Agent ("Farhand/0.1.1 Sparkle/2.10.1")
+ * HEAD requests and the release list are not counted.
+ */
+async function countUpdateFetch(env: Env, key: string, src: string | null, req: Request, meta: ReqMeta) {
+  const country = meta.country || "XX";
+  if (key === "appcast.xml") {
+    const version = /(?:^|\s)Farhand\/([0-9]+(?:\.[0-9]+){0,3})(?:\s|$)/.exec(req.headers.get("User-Agent") ?? "")?.[1] ?? "unknown";
+    await bumpCounters(env.DB, [counter("update_check", `${version}|${country}`)]);
+  } else if (/^downloads\/[A-Za-z0-9._-]+\.(dmg|zip)$/.test(key)) {
+    const file = key.slice("downloads/".length);
+    await bumpCounters(env.DB, [counter("download", `${file}|${src === "site" ? "site" : "other"}|${country}`)]);
+  }
+}
+
+/** Redirects to the newest DMG named in downloads/releases.json (written by release-mac.sh). Keeps ?src= for counting. */
+async function latestDmg(bucket: R2Bucket, src: string | null = null): Promise<Response> {
   const list = await bucket.get("downloads/releases.json");
   if (!list) throw new HttpError(404, "not_found");
   let dmg: unknown;
@@ -274,5 +416,6 @@ async function latestDmg(bucket: R2Bucket): Promise<Response> {
   }
   // Only a plain file name, so the redirect can never leave /downloads/.
   if (typeof dmg !== "string" || !/^[A-Za-z0-9._-]+\.dmg$/.test(dmg) || dmg === "latest.dmg") throw new HttpError(404, "not_found");
-  return new Response(null, { status: 302, headers: { location: `/downloads/${dmg}`, "cache-control": "no-store" } });
+  const query = src && /^[A-Za-z0-9_-]{1,32}$/.test(src) ? `?src=${src}` : "";
+  return new Response(null, { status: 302, headers: { location: `/downloads/${dmg}${query}`, "cache-control": "no-store" } });
 }

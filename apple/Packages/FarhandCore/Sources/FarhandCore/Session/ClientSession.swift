@@ -85,6 +85,11 @@ public final class ClientSession: NSObject, @unchecked Sendable {
     /// Tests turn this off to simulate a client that dies without saying goodbye.
     var heartbeatEnabled = true
     private let log = Logger(subsystem: "ai.pmnotes.farhand", category: "client")
+    /// session_quality for the current session (queue); nil once reported.
+    private var quality: SessionQualityCollector?
+    /// Network before the latest interface change, and a switch waiting for its recovery time (queue).
+    private var lastSatisfiedNet: TelemetrySwitchNetwork?
+    private var pendingSwitch: (from: TelemetrySwitchNetwork, to: TelemetrySwitchNetwork)?
 
     public private(set) var timings = ClientTimings()
     public private(set) var display: FHDisplayInfo?
@@ -114,6 +119,10 @@ public final class ClientSession: NSObject, @unchecked Sendable {
             guard !self.started else { return }
             self.started = true
             self.timings = ClientTimings(connectStarted: Date())
+            self.quality = SessionQualityCollector(role: .client, peerPlatform: TelemetryPeerPlatform(fhPlatform: self.host.platform),
+                                                   kind: self.options.terminalOnly ? .terminal : .screen,
+                                                   network: NetworkTypeMonitor.shared.current.sessionNetwork)
+            self.pendingSwitch = nil
             self.phase = .connecting("Reaching \(self.host.name)…")
             self.transport.start()
             Task {
@@ -121,7 +130,8 @@ public final class ClientSession: NSObject, @unchecked Sendable {
                     let ice = try await self.iceProvider()
                     self.queue.async { self.iceConfig = ice; self.tryOffer() }
                 } catch {
-                    self.queue.async { self.fail("Couldn't get network config: \(error.localizedDescription)") }
+                    let code: TelemetryErrorCode = (error as? APIError).map { $0.status == 401 || $0.status == 403 } == true ? .authFailed : .other
+                    self.queue.async { self.fail("Couldn't get network config: \(error.localizedDescription)", code: code) }
                 }
             }
             self.startPathMonitor()
@@ -130,10 +140,11 @@ public final class ClientSession: NSObject, @unchecked Sendable {
 
     /// End from the client side (End button). Fast path over the data channel, then signed via the room.
     public func end() {
-        queue.async { self.teardown(sendEnd: true, phase: .ended(.user)) }
+        queue.async { self.teardown(sendEnd: true, phase: .ended(.user), end: .user) }
     }
 
-    private func teardown(sendEnd: Bool, phase newPhase: ClientPhase) {
+    private func teardown(sendEnd: Bool, phase newPhase: ClientPhase, end: TelemetryEndReason) {
+        reportQuality(end)
         answerTimer?.cancel()
         restartTimer?.cancel()
         statsTimer?.cancel()
@@ -156,9 +167,27 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         phase = newPhase
     }
 
-    private func fail(_ message: String) {
+    private func fail(_ message: String, code: TelemetryErrorCode, end: TelemetryEndReason = .error) {
         log.error("session failed: \(message, privacy: .public)")
-        teardown(sendEnd: false, phase: .failed(message))
+        Telemetry.error(code)
+        teardown(sendEnd: false, phase: .failed(message), end: end)
+    }
+
+    /// Sends session_quality once per session (queue).
+    private func reportQuality(_ end: TelemetryEndReason) {
+        guard let q = quality else { return }
+        quality = nil
+        pendingSwitch = nil
+        Telemetry.record(q.event(endReason: end, firstFrameMs: options.terminalOnly ? nil : timings.firstFrameMs))
+        Telemetry.flushSoon()
+    }
+
+    /// network_switch for an interface change, once its recovery has a time (queue).
+    private func reportSwitch(recoveryMs: Double) {
+        guard let sw = pendingSwitch else { return }
+        pendingSwitch = nil
+        // The renderer keeps the last frame on screen through a recovery, so nothing goes black.
+        Telemetry.record(.networkSwitch(from: sw.from, to: sw.to, recoveryMs: recoveryMs, blackFrames: 0))
     }
 
     // MARK: - input
@@ -198,6 +227,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
             if self.timings.firstFrame == nil { self.timings.firstFrame = Date() }
             if let r = self.timings.lastRecoveryStarted {
                 self.timings.lastRecoveryMs = Date().timeIntervalSince(r) * 1000
+                self.reportSwitch(recoveryMs: Date().timeIntervalSince(r) * 1000)
                 self.timings.markRecovery("frame")
                 self.timings.lastRecoverySteps = self.timings.recoverySteps
                 self.timings.recoverySteps = [:]
@@ -211,7 +241,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
     private func tryOffer() {
         guard started, peerSession == nil, hostOnline, let ice = iceConfig else { return }
         if case .connected(let role) = transport.state, role != .client {
-            return fail(role == .pairingGuest ? "This device isn't paired with \(host.name)." : "Unexpected role")
+            return fail(role == .pairingGuest ? "This device isn't paired with \(host.name)." : "Unexpected role", code: .authFailed)
         }
         var ice2 = ice
         if options.forceRelay { ice2.forceRelay = true }
@@ -236,7 +266,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
                     self.armAnswerTimer()
                 }
             } catch {
-                self.queue.async { self.fail("Couldn't start WebRTC: \(error.localizedDescription)") }
+                self.queue.async { self.fail("Couldn't start WebRTC: \(error.localizedDescription)", code: .other) }
             }
         }
     }
@@ -245,7 +275,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         answerTimer?.cancel()
         let t = DispatchWorkItem { [weak self] in
             guard let self, self.timings.answerReceived == nil else { return }
-            self.fail("\(self.host.name) didn't answer. Is Farhand running there?")
+            self.fail("\(self.host.name) didn't answer. Is Farhand running there?", code: .signalingTimeout, end: .timeout)
         }
         answerTimer = t
         queue.asyncAfter(deadline: .now() + 10, execute: t)
@@ -281,7 +311,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         restartTimer?.cancel()
         let t = DispatchWorkItem { [weak self] in
             guard let self, case .reconnecting = self.phase else { return }
-            self.fail("Lost connection to \(self.host.name).")
+            self.fail("Lost connection to \(self.host.name).", code: .iceFailed, end: .network)
         }
         restartTimer = t
         queue.asyncAfter(deadline: .now() + 30, execute: t)
@@ -317,6 +347,12 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         restartTimer?.cancel()
         phase = .live
         startStats()
+        // A terminal session draws no frames, so its recovery ends here.
+        if options.terminalOnly, let r = timings.lastRecoveryStarted {
+            timings.lastRecoveryMs = Date().timeIntervalSince(r) * 1000
+            reportSwitch(recoveryMs: Date().timeIntervalSince(r) * 1000)
+            timings.lastRecoveryStarted = nil
+        }
         if timings.lastRecoveryStarted != nil {
             // Recovery completes when frames flow again; ask for a keyframe to speed it up.
             session.send(Channel.keyframeRequest)
@@ -373,17 +409,25 @@ public final class ClientSession: NSObject, @unchecked Sendable {
                     // "connected" event, so finish recovery here.
                     if isRestart, ps.isConnected { self.queue.async { self.recovered(ps) } }
                 } catch {
-                    self.queue.async { self.fail("Bad answer from host: \(error.localizedDescription)") }
+                    self.queue.async { self.fail("Bad answer from host: \(error.localizedDescription)", code: .other) }
                 }
             }
         case .ice(let c)?:
             peerSession?.addRemoteCandidate(c)
         case .reject(let r)?:
-            fail(Self.describe(r))
+            fail(Self.describe(r), code: Self.errorCode(r), end: r.reason == .notPaired ? .revoked : .error)
         case .end(let e)?:
-            teardown(sendEnd: false, phase: .ended(e.reason))
+            teardown(sendEnd: false, phase: .ended(e.reason), end: TelemetryEndReason(remote: e.reason))
         default:
             break
+        }
+    }
+
+    static func errorCode(_ r: FHSessionReject) -> TelemetryErrorCode {
+        switch r.reason {
+        case .notPaired: .authFailed
+        case .permissionsMissing: .permissionMissing
+        default: .other
         }
     }
 
@@ -404,12 +448,20 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         m.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             let sig = path.availableInterfaces.map { "\($0.type)-\($0.name)" }.joined(separator: ",") + "|\(path.status)"
+            let net = TelemetrySwitchNetwork(path: path)
             self.queue.async {
-                defer { self.lastPathSignature = sig }
+                defer {
+                    self.lastPathSignature = sig
+                    if net != .none { self.lastSatisfiedNet = net }
+                }
+                if self.lastPathSignature.isEmpty, net != .none { self.quality?.network = net.sessionNetwork }
                 guard !self.lastPathSignature.isEmpty, sig != self.lastPathSignature, path.status == .satisfied else { return }
                 // Interface set changed (Wi-Fi <-> cellular): refresh signaling + ICE right away.
                 self.transport.reconnectNow()
-                if self.peerSession != nil, self.timings.answerReceived != nil { self.iceRestart(reason: "path change") }
+                if self.peerSession != nil, self.timings.answerReceived != nil {
+                    if self.pendingSwitch == nil { self.pendingSwitch = (self.lastSatisfiedNet ?? .unknown, net) } else { self.pendingSwitch?.to = net }
+                    self.iceRestart(reason: "path change")
+                }
             }
         }
         m.start(queue: queue)
@@ -429,7 +481,10 @@ public final class ClientSession: NSObject, @unchecked Sendable {
             }
             Task {
                 let s = await ps.stats()
-                self.queue.async { self.checkMediaRecovery(ps, framesDecoded: s.framesDecoded) }
+                self.queue.async {
+                    self.checkMediaRecovery(ps, framesDecoded: s.framesDecoded)
+                    if self.peerSession === ps { self.quality?.add(s) }
+                }
                 self.delegateQueue.async { self.delegate?.client(self, didUpdate: s) }
             }
         }
@@ -443,7 +498,8 @@ extension ClientSession: SignalingTransportDelegate {
         queue.async {
             switch state {
             case .rejected(let why):
-                self.fail(why == "revoked" ? "This device was removed by \(self.host.name)." : "This device isn't paired with \(self.host.name).")
+                self.fail(why == "revoked" ? "This device was removed by \(self.host.name)." : "This device isn't paired with \(self.host.name).",
+                          code: .authFailed, end: .revoked)
             case .reconnecting:
                 if case .connecting = self.phase { self.phase = .connecting("Reaching \(self.host.name)…") }
             default:
@@ -498,7 +554,7 @@ extension ClientSession: PeerSessionDelegate {
             linkFailed = true
             iceRestart(reason: "failed")
         case .closed:
-            if case .live = phase { teardown(sendEnd: false, phase: .ended(.unspecified)) }
+            if case .live = phase { teardown(sendEnd: false, phase: .ended(.unspecified), end: .peer) }
         default:
             break
         }
@@ -508,7 +564,7 @@ extension ClientSession: PeerSessionDelegate {
         guard session === peerSession else { return }
         switch message.kind {
         case .end(let e)?:
-            teardown(sendEnd: false, phase: .ended(e.reason))
+            teardown(sendEnd: false, phase: .ended(e.reason), end: TelemetryEndReason(remote: e.reason))
             return
         case .display(let d)?:
             display = d

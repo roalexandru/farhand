@@ -9,6 +9,8 @@ struct HomeView: View {
     @State private var terminal: TrustedPeer?
     @AppStorage("forceRelay") private var forceRelay = false
     @AppStorage("swapCtrlCmd") private var swapCtrlCmd = false
+    @State private var usageData = Telemetry.isEnabled
+    @State private var confirmUsageOff = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -56,10 +58,31 @@ struct HomeView: View {
                     Menu {
                         Toggle("Use Ctrl as ⌘", isOn: $swapCtrlCmd)
                         Toggle("Always relay (testing)", isOn: $forceRelay)
+                        Toggle("Share usage data", isOn: Binding(get: { usageData }, set: { on in
+                            if on {
+                                usageData = true
+                                Telemetry.setEnabled(true)
+                            } else {
+                                confirmUsageOff = true
+                            }
+                        }))
+                        Link("Privacy", destination: AppTelemetry.privacyURL)
                     } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Settings")
                 }
             }
             .refreshable { await directory.refresh() }
+            .onChange(of: swapCtrlCmd) { _, on in if on { Telemetry.feature(.ctrlCmdSwapOn) } }
+            .onChange(of: forceRelay) { _, on in if on { Telemetry.feature(.alwaysRelayOn) } }
+            .alert("Turn off usage data?", isPresented: $confirmUsageOff) {
+                Button("Keep Sharing", role: .cancel) {}
+                Button("Turn Off", role: .destructive) {
+                    usageData = false
+                    Telemetry.setEnabled(false)
+                }
+            } message: {
+                Text("Farhand uses anonymous usage, quality and crash data to fix problems and improve connections. Security logging continues either way.")
+            }
             // Keyed on scenePhase: a plain .task captures the launch-time value (often
             // .inactive) and would never poll, leaving hosts on "Checking…".
             .task(id: scenePhase) {
@@ -110,6 +133,7 @@ struct HomeView: View {
             Text("Install Farhand on your Mac, choose Pair New Device… in its menu bar, then scan the code.")
                 .font(Theme.body(14)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
             Button("Scan pairing code") { scanning = true }.buttonStyle(AccentButtonStyle())
+            UsageDataNotice().padding(.top, 8)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 60)

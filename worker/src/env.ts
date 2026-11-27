@@ -19,4 +19,24 @@ export interface Env {
   /** Overridable for tests. */
   TURN_API_BASE?: string;
   APPLE_JWKS_URL?: string;
+
+  // ---- Telemetry (docs/telemetry.md). All optional: without them the Worker still works. ----
+  /** Analytics Engine dataset farhand_events (product analytics). Layout: src/analytics.ts. */
+  EVENTS?: AnalyticsEngineDataset;
+  /** HMAC key for the pseudonymous analytics id (wrangler secret). Without it no per-device product data is written. */
+  TELEMETRY_SALT?: string;
+  /** Cloudflare Access team domain (e.g. "farhand.cloudflareaccess.com") and the /admin application's AUD tag. Both empty = /admin is a 404. */
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
+  /** Overridable for tests; default https://<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs. */
+  ACCESS_CERTS_URL?: string;
+  /** Optional: account id + API token with "Account Analytics: Read", for exact percentiles via AE SQL in /admin. */
+  CF_ACCOUNT_ID?: string;
+  CF_ANALYTICS_TOKEN?: string;
+  /** Optional send_email binding (needs Email Routing) plus the verified sender and destination addresses. */
+  ALERT_EMAIL?: SendEmail;
+  ALERT_FROM?: string;
+  ALERT_TO?: string;
+  /** Overridable for tests. */
+  CF_API_BASE?: string;
 }

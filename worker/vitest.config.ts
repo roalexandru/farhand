@@ -1,6 +1,9 @@
 import { defineConfig } from "vitest/config";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 
+/** JWKS documents served at https://access.mock/certs/<name> (admin JWT tests). */
+const accessCerts = new Map<string, string>();
+
 export default defineConfig(async () => {
   const migrations = await readD1Migrations("./migrations");
   return {
@@ -15,11 +18,22 @@ export default defineConfig(async () => {
             // TURN is "configured" so the /ice pairing gate is exercised end to end.
             TURN_KEY_ID: "kid",
             TURN_KEY_API_TOKEN: "turn-token",
+            TELEMETRY_SALT: "test-telemetry-salt-0123456789",
           },
           r2Buckets: ["UPDATES"],
-          // Mock outbound calls (Cloudflare TURN API).
+          // Mock outbound calls (Cloudflare TURN API; Access certs stored by tests).
           outboundService: async (req: Request) => {
             const url = new URL(req.url);
+            if (url.host === "access.mock") {
+              // Tests POST a JWKS to /set/<name> and the Worker GETs /certs/<name>.
+              const name = url.pathname.split("/").pop() ?? "";
+              if (req.method === "POST" && url.pathname.startsWith("/set/")) {
+                accessCerts.set(name, await req.text());
+                return new Response("ok");
+              }
+              const certs = accessCerts.get(name);
+              return certs ? new Response(certs, { headers: { "content-type": "application/json" } }) : new Response("no certs", { status: 404 });
+            }
             if (url.host === "turn.mock" && url.pathname.endsWith("/credentials/generate-ice-servers")) {
               if (req.headers.get("Authorization") !== "Bearer turn-token") return new Response("nope", { status: 401 });
               return Response.json({

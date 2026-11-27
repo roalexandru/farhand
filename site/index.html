@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Farhand: remote control for your Mac</title>
-  <meta name="description" content="Control a Mac from an iPhone, iPad or another Mac, on the same network or over the internet.">
+  <meta name="description" content="Control a Mac from an iPhone, iPad or another Mac, on the same network or over the internet, or open a shell on it from your phone.">
   <meta name="theme-color" content="#0B0D10">
   <meta name="color-scheme" content="dark">
   <link rel="canonical" href="https://farhand.pmnotes.ai/">
@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Farhand: remote control for your Mac">
-  <meta property="og:description" content="Control a Mac from an iPhone, iPad or another Mac, on the same network or over the internet.">
+  <meta property="og:description" content="Control a Mac from an iPhone, iPad or another Mac, on the same network or over the internet, or open a shell on it from your phone.">
   <meta property="og:url" content="https://farhand.pmnotes.ai/">
   <meta property="og:image" content="https://farhand.pmnotes.ai/assets/og.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -32,6 +32,7 @@
         <ul class="nav__links">
           <li><a href="#how">How it works</a></li>
           <li><a href="#features">Features</a></li>
+          <li><a href="#terminal">Terminal</a></li>
           <li><a href="#security">Security</a></li>
           <li><a href="#faq">FAQ</a></li>
         </ul>
@@ -201,6 +202,23 @@
       </div>
     </section>
 
+    <!-- TERMINAL -->
+    <section class="section" id="terminal">
+      <div class="wrap sec sec--flip">
+        <div class="term__shot reveal"><div class="phone phone--sm"><img src="/assets/shot-terminal.png" alt="Terminal on iPhone: a shell on the Mac named Studio, with ls and git status output and a key row for esc, ctrl, tab and the arrows" width="1206" height="2622" loading="lazy"></div></div>
+        <div class="sec__copy">
+          <h2>A shell on your Mac, from your iPhone</h2>
+          <p class="sub">Tap Terminal on a Mac's card to open your login shell on that Mac. It runs over the same encrypted connection as screen sharing.</p>
+          <ul class="checks">
+            <li><b>No SSH setup.</b> No Remote Login, open ports or keys to copy. It uses the pairing you already have.</li>
+            <li><b>No Screen Recording needed.</b> A terminal session doesn't capture the screen.</li>
+            <li><b>The keys you need</b> above the keyboard: esc, ctrl, tab, arrows and paste. Pinch to change the text size.</li>
+            <li><b>Off with one switch.</b> Turn off "Allow terminal access" on the Mac. While a terminal is open, the Mac shows which device opened it.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
     <!-- SECURITY -->
     <section class="section" id="security">
       <div class="wrap sec">
@@ -263,7 +281,7 @@
             <h3>Farhand for Mac</h3>
             <p>Shares this Mac and can control other Macs. Notarized, with automatic updates.</p>
             <p class="req">macOS 14 Sonoma or later · Apple silicon and Intel</p>
-            <a class="btn" href="/downloads/latest.dmg" data-latest-dmg>Download for Mac</a>
+            <a class="btn" href="/downloads/latest.dmg?src=site" data-latest-dmg>Download for Mac</a>
             <p class="dl__meta" data-latest-meta>Signed and notarized disk image.</p>
           </article>
           <article class="dl__card reveal">
@@ -280,7 +298,7 @@
             <thead><tr><th scope="col">Version</th><th scope="col">Released</th><th scope="col">Requires</th><th scope="col">Size</th><th scope="col"><span class="vh">Download</span></th></tr></thead>
             <tbody data-releases-rows></tbody>
           </table>
-          <p class="releases__note">Installed copies update themselves. SHA-256 checksums are in <a href="/downloads/releases.json">releases.json</a>.</p>
+          <p class="releases__note">Installed copies update themselves. <a href="/privacy/">Privacy</a>. SHA-256 checksums are in <a href="/downloads/releases.json">releases.json</a>.</p>
         </div>
       </div>
     </section>
@@ -323,7 +341,7 @@
   <footer class="foot">
     <div class="wrap foot__inner">
       <a class="brand" href="/"><img src="/assets/icon.png" alt="" width="22" height="22"><span>Farhand</span></a>
-      <p>A <a href="https://pmnotes.ai">pmnotes.ai</a> project.</p>
+      <p>A <a href="https://pmnotes.ai">pmnotes.ai</a> project. <a href="/privacy/">Privacy</a></p>
       <p class="foot__small">Mac, iPhone, iPad and macOS are trademarks of Apple Inc.</p>
     </div>
   </footer>

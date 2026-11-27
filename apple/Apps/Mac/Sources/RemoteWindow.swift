@@ -137,6 +137,7 @@ struct RemoteWindow: View {
             .help("Session options")
 
             Button {
+                Telemetry.feature(.fullscreen)
                 NSApp.keyWindow?.toggleFullScreen(nil)
             } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                 .help("Full screen")

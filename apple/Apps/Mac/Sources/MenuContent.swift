@@ -268,13 +268,26 @@ struct SettingsView: View {
                 Toggle("Send ⌘Tab and system shortcuts", isOn: $passSystemShortcuts)
                 Toggle("Always relay through TURN (testing)", isOn: $forceRelay)
             }
+            Section("Privacy") {
+                UsageDataToggle()
+                HStack(spacing: 4) {
+                    Text("Anonymous usage, quality and crash data.")
+                    Link("Privacy", destination: AppTelemetry.privacyURL)
+                }
+                .font(Theme.body(11)).foregroundStyle(Theme.textSecondary)
+            }
             Section {
-                Button("Check for Updates…") { AppServices.shared.updater.checkForUpdates() }
-                    .disabled(!AppServices.shared.updater.isConfigured)
+                Button("Check for Updates…") {
+                    Telemetry.feature(.checkUpdates)
+                    AppServices.shared.updater.checkForUpdates()
+                }
+                .disabled(!AppServices.shared.updater.isConfigured)
             }
         }
         .formStyle(.grouped)
         .frame(width: 440)
         .padding(.vertical, 8)
+        .onChange(of: swapCtrlCmd) { _, on in if on { Telemetry.feature(.ctrlCmdSwapOn) } }
+        .onChange(of: forceRelay) { _, on in if on { Telemetry.feature(.alwaysRelayOn) } }
     }
 }

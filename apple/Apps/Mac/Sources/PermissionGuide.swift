@@ -125,6 +125,7 @@ final class PermissionGuide: ObservableObject {
         guard phase == .waiting else { return }
         let granted = kind == .screenRecording ? Self.screenRecordingGrantedLive() : AXIsProcessTrusted()
         if granted {
+            AppTelemetry.permissionsSeen(screenRecording: kind == .screenRecording, accessibility: kind == .accessibility)
             // A live-detected Screen Recording grant still needs a fresh process.
             phase = (kind == .screenRecording && !CGPreflightScreenCaptureAccess()) ? .needsRelaunch : .granted
             AppServices.shared.host.refreshPermissions()
@@ -159,6 +160,7 @@ final class PermissionGuide: ObservableObject {
     func relaunch() {
         let rest = queue.dropFirst()
         UserDefaults.standard.set(rest.contains(.accessibility), forKey: "guide.resumeAccessibility")
+        UserDefaults.standard.set(true, forKey: AppTelemetry.relaunchPendingKey)
         OnboardingView.relaunch()
     }
 

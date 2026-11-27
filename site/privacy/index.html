@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy · Farhand</title>
+  <meta name="description" content="What Farhand collects, why, how long it is kept, and how to turn usage data off.">
+  <meta name="theme-color" content="#0B0D10">
+  <meta name="color-scheme" content="dark">
+  <link rel="canonical" href="https://farhand.pmnotes.ai/privacy/">
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="nav is-scrolled legal-nav" id="top">
+    <div class="wrap nav__inner">
+      <a class="brand" href="/" aria-label="Farhand home">
+        <img src="/assets/icon.png" alt="" width="28" height="28">
+        <span>Farhand</span>
+      </a>
+      <a class="btn btn--sm" href="/#download">Get Farhand</a>
+    </div>
+  </header>
+
+  <main id="main" class="legal">
+    <div class="wrap">
+      <h1>Privacy</h1>
+      <p class="sub">Last updated 27 November 2026.</p>
+
+      <h2>The short version</h2>
+      <ul>
+        <li><strong>Your screen, keystrokes, clipboard and terminal never reach our servers.</strong> They travel directly between your devices, end-to-end encrypted. When a direct path isn't possible they pass through a Cloudflare TURN relay, still encrypted, so the relay can't read them.</li>
+        <li>There are no accounts. Each device has its own key. Sign in with Apple is optional.</li>
+        <li>The apps send <strong>anonymous usage, quality and crash data</strong> to help us fix problems and make connections faster. It's on by default and you can turn it off in Settings.</li>
+        <li>Our servers keep a <strong>security log</strong>, including IP addresses, for 30 days to stop abuse such as attempts to guess pairing codes. This is always on.</li>
+        <li>We don't sell data, show ads, or share data with advertisers or data brokers.</li>
+      </ul>
+
+      <h2>Who is responsible</h2>
+      <p>Farhand is a <a href="https://pmnotes.ai">pmnotes.ai</a> project. Our service runs on Cloudflare (Workers, D1, Analytics Engine, R2 and Realtime TURN), which processes data on our behalf.</p>
+
+      <h2>What the service needs to work</h2>
+      <p>To pair and connect devices, the service stores each device's public keys, its name (for example "Studio Mac"), platform and app version, which devices are paired, and when a device was last online. If you use Sign in with Apple, we store Apple's identifier for you and, if you share it, your email. This is needed to provide the service. It's deleted when you remove a device.</p>
+
+      <h2>Usage and diagnostics data (you can turn it off)</h2>
+      <p>Each device is identified by a pseudonymous ID derived from its key with a secret, so the data isn't linked to your name. We collect:</p>
+      <ul>
+        <li><strong>App and device:</strong> app version and build, OS version, platform (Mac, iPhone, iPad), days since install.</li>
+        <li><strong>Approximate location:</strong> country, region and network operator, derived by Cloudflare from the connection. Not your city, and not your precise location.</li>
+        <li><strong>Setup steps:</strong> whether permissions were granted, pairing completed, and how long it took.</li>
+        <li><strong>Connection quality:</strong> time to first frame, direct or relayed connection, connection type (Wi-Fi, cellular, wired), round-trip time, frame rate, resolution, data volume, session length, hour of day, and how a session ended.</li>
+        <li><strong>Feature use:</strong> counts such as input mode, keyboard, zoom, terminal opened, settings toggled.</li>
+        <li><strong>Errors and crashes:</strong> fixed error codes, and Apple MetricKit crash and hang reports (technical stack traces with personal folder names removed).</li>
+        <li><strong>Downloads and updates:</strong> how often each version is downloaded or checked for updates, by country.</li>
+      </ul>
+      <p><strong>Why:</strong> to find and fix bugs, improve connection quality, and understand how Farhand is used. Legal basis: our legitimate interest in running and improving the product (GDPR Art. 6(1)(f)). You have the right to object: turn off <em>Share usage data</em> in Farhand's Settings on each device, and that device stops sending this data and the server stops recording it.</p>
+      <p><strong>Retention:</strong> raw events up to 3 months, crash reports 90 days. Daily totals that contain no device IDs are kept long term.</p>
+
+      <h2>Security log (always on)</h2>
+      <p>To protect your Mac and the service, we log security events with the full IP address, network operator, country, device ID and outcome: sign-in failures, rate limits, device registration, pairing attempts and results, revoked devices trying to connect, blocked requests and administrative actions. We use it to detect and block abuse, for example automatically blocking an address that keeps guessing pairing codes.</p>
+      <p>Legal basis: legitimate interest in security and fraud prevention (GDPR Art. 6(1)(f)). Retention: <strong>30 days</strong>, then deleted automatically.</p>
+
+      <h2>What we never collect</h2>
+      <p>Screen contents, keystrokes, text you type, clipboard contents, terminal input or output, window titles, file names, contacts, photos or advertising identifiers. Farhand doesn't track you across other apps or websites. The website sets no cookies and loads nothing from third parties.</p>
+
+      <h2>Your rights</h2>
+      <p>You can access, correct or delete your data, object to processing, and complain to your data protection authority. Removing a device (revoking it on the Mac, or deleting the app) deletes its record and security events; anonymous totals are kept. To exercise a right, contact us through <a href="https://pmnotes.ai">pmnotes.ai</a>.</p>
+
+      <h2>Changes</h2>
+      <p>If this policy changes in a meaningful way, we'll update the date above and note it in the app's release notes.</p>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot__inner">
+      <a class="brand" href="/"><img src="/assets/icon.png" alt="" width="22" height="22"><span>Farhand</span></a>
+      <p>A <a href="https://pmnotes.ai">pmnotes.ai</a> project. <a href="/privacy/">Privacy</a></p>
+      <p class="foot__small">Mac, iPhone, iPad and macOS are trademarks of Apple Inc.</p>
+    </div>
+  </footer>
+</body>
+</html>

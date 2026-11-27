@@ -12,6 +12,11 @@ export interface DeviceRow {
   online: number;
   created_at: number;
   last_seen_at: number;
+  telemetry_opt_out: number;
+  os: string;
+  country: string;
+  first_version: string;
+  first_session_at: number | null;
 }
 
 export async function upsertDevice(
@@ -20,9 +25,10 @@ export async function upsertDevice(
 ) {
   await db
     .prepare(
-      `INSERT INTO devices (id, ed25519_public, x25519_public, name, platform, app_version, created_at, last_seen_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
-       ON CONFLICT(id) DO UPDATE SET x25519_public = ?3, name = ?4, platform = ?5, app_version = ?6, last_seen_at = ?7`,
+      `INSERT INTO devices (id, ed25519_public, x25519_public, name, platform, app_version, first_version, created_at, last_seen_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7)
+       ON CONFLICT(id) DO UPDATE SET x25519_public = ?3, name = ?4, platform = ?5, app_version = ?6, last_seen_at = ?7,
+         first_version = CASE WHEN first_version = '' THEN ?6 ELSE first_version END`,
     )
     .bind(d.id, d.ed25519, d.x25519, d.name, d.platform, d.appVersion, d.now)
     .run();
@@ -46,6 +52,16 @@ export async function isPaired(db: D1Database, hostId: string, clientId: string)
     .bind(hostId, clientId)
     .first<{ ok: number }>();
   return !!row;
+}
+
+/** "active", "revoked" (a pairing existed and was revoked) or null (never paired). */
+export async function pairingState(db: D1Database, hostId: string, clientId: string): Promise<"active" | "revoked" | null> {
+  const row = await db
+    .prepare(`SELECT revoked_at FROM pairings WHERE host_id = ?1 AND client_id = ?2`)
+    .bind(hostId, clientId)
+    .first<{ revoked_at: number | null }>();
+  if (!row) return null;
+  return row.revoked_at === null ? "active" : "revoked";
 }
 
 export async function addPairing(db: D1Database, hostId: string, clientId: string, now: number) {

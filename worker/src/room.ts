@@ -9,7 +9,11 @@ import {
   KickReason, Role, SignalingFrameSchema, type SignalingFrame,
 } from "./gen/farhand/v1/signaling_pb";
 import { Platform } from "./gen/farhand/v1/common_pb";
+import { EndReason, PeerMessageBodySchema, SignedPeerMessageSchema } from "./gen/farhand/v1/peer_pb";
+import { PairResultBodySchema } from "./gen/farhand/v1/pairing_pb";
 import { setOnline, touchDevice } from "./db";
+import { bumpCounters, counter, platformName, serverEvent, type GeoMeta, type ProductCtx } from "./analytics";
+import { securityLog } from "./security";
 
 export const HEARTBEAT_TIMEOUT_MS = 60_000;
 export const SWEEP_INTERVAL_MS = 30_000;
@@ -59,7 +63,20 @@ interface Attachment {
   violations?: number;
   /** When `violations` last decayed (ms). */
   violationsAt?: number;
+  /** Telemetry context from the Worker (absent on older attachments or without TELEMETRY_SALT). */
+  tele?: ProductCtx | null;
+  geo?: GeoMeta;
+  /** Client IP, kept only for the security log (pairing failures). */
+  ip?: string;
 }
+
+/** Who a telemetry record is about. */
+interface Subject { deviceId: string; tele?: ProductCtx | null; geo?: GeoMeta; ip?: string }
+
+/** An in-progress session, stored under `sess:<session_id>` from the first offer until its end. */
+interface SessionMark { start: number; kind: string }
+const SESSION_PREFIX = "sess:";
+const SESSION_MAX_AGE_MS = 24 * 3600 * 1000;
 
 /**
  * Rate state that outlives a socket. Kept in DO storage under `rate:<deviceId>` so a
@@ -99,6 +116,8 @@ export class HostRoom extends DurableObject<Env> {
       }
       case "/state":
         return Response.json(await this.state());
+      case "/window":
+        return Response.json({ openedAt: (await this.ctx.storage.get<number>("windowOpenedAt")) ?? 0 });
       default:
         return new Response("not found", { status: 404 });
     }
@@ -125,18 +144,26 @@ export class HostRoom extends DurableObject<Env> {
     const name = req.headers.get("X-Farhand-Name") ?? "";
     const platform = Number(req.headers.get("X-Farhand-Platform") ?? "0") as Platform;
     if (!deviceId || role === Role.UNSPECIFIED) return new Response("forbidden", { status: 403 });
+    const subject: Subject = { deviceId, tele: parseHeaderJson<ProductCtx>(req, "X-Farhand-Tele"), geo: parseHeaderJson<GeoMeta>(req, "X-Farhand-Geo") ?? undefined, ip: req.headers.get("X-Farhand-Ip") ?? "" };
 
     const now = Date.now();
     if (role === Role.PAIRING_GUEST) {
       // A closed window and a wrong or missing window token get the same answer, so a
       // device without the invite can neither join nor tell whether a window is open (F-24).
       const denied = () => new Response(JSON.stringify({ error: "not_paired" }), { status: 403 });
-      if ((await this.pairingUntil()) <= now) return denied();
+      const open = (await this.pairingUntil()) > now;
+      if (!open) return denied();
       const expected = (await this.ctx.storage.get<string>("windowToken")) ?? "";
-      if (expected && !timingSafeEqualHex(req.headers.get(WINDOW_HEADER) ?? "", expected)) return denied();
+      if (expected && !timingSafeEqualHex(req.headers.get(WINDOW_HEADER) ?? "", expected)) {
+        await this.pairFailed(subject, "bad_window");
+        return denied();
+      }
       // Per device and window, so reconnecting doesn't reset the allowance (F-09).
       const joins = ((await this.ctx.storage.get<number>(`${WINDOW_PREFIX}j:${deviceId}`)) ?? 0) + 1;
-      if (joins > MAX_GUEST_JOINS) return new Response(JSON.stringify({ error: "rate_limited" }), { status: 429 });
+      if (joins > MAX_GUEST_JOINS) {
+        await this.pairFailed(subject, "rate_limited");
+        return new Response(JSON.stringify({ error: "rate_limited" }), { status: 429 });
+      }
       await this.ctx.storage.put(`${WINDOW_PREFIX}j:${deviceId}`, joins);
     }
     // Caps count live sockets of other devices: a reconnect replaces its own socket below.
@@ -164,6 +191,7 @@ export class HostRoom extends DurableObject<Env> {
       deviceId, role, name, platform, connectedAt: now, lastActivity: now,
       tokens: rate?.tokens ?? FRAME_BURST, refilledAt: rate?.refilledAt ?? now,
       violations: rate?.violations ?? 0, violationsAt: rate?.violationsAt ?? now,
+      tele: subject.tele, geo: subject.geo, ip: subject.ip,
     };
     this.ctx.acceptWebSocket(serverEnd, [deviceId, `role:${role}`]);
     serverEnd.serializeAttachment(att);
@@ -238,6 +266,7 @@ export class HostRoom extends DurableObject<Env> {
           (att.role === Role.HOST && targetAtt.role === Role.CLIENT);
         if (!allowed) return this.error(ws, 403, "relay target not allowed");
         this.sendFrame(target, { case: "relay", value: { toDeviceId: to, fromDeviceId: att.deviceId, payload: frame.kind.value.payload } });
+        await this.observeRelay(att, targetAtt, frame.kind.value.payload);
         return;
       }
       case "pairing": {
@@ -252,7 +281,10 @@ export class HostRoom extends DurableObject<Env> {
             const key = `${WINDOW_PREFIX}f:${att.deviceId}`;
             const sent = ((await this.ctx.storage.get<number>(key)) ?? 0) + 1;
             await this.ctx.storage.put(key, sent);
-            if (sent > MAX_GUEST_PAIRING_FRAMES) return this.closeRateLimited(ws);
+            if (sent > MAX_GUEST_PAIRING_FRAMES) {
+              await this.pairFailed(att, "rate_limited");
+              return this.closeRateLimited(ws);
+            }
           }
           const host = this.socketsFor(Role.HOST)[0];
           if (!host) return this.error(ws, 404, "host offline");
@@ -263,6 +295,12 @@ export class HostRoom extends DurableObject<Env> {
           const r = this.att(target).role;
           if (r !== Role.PAIRING_GUEST && r !== Role.CLIENT) return this.error(ws, 403, "not a guest");
           this.sendFrame(target, { case: "pairing", value: { toDeviceId: v.toDeviceId, fromDeviceId: att.deviceId, message: v.message } });
+          // A rejected pairing (wrong 6-digit code, or the user declined) is a pairing failure.
+          if (v.message?.kind.case === "result") {
+            let approved = true;
+            try { approved = fromBinary(PairResultBodySchema, v.message.kind.value.body).approved; } catch { /* unreadable: not ours to judge */ }
+            if (!approved) await this.pairFailed(this.att(target), "rejected");
+          }
         } else {
           return this.error(ws, 403, "pairing not allowed");
         }
@@ -277,8 +315,14 @@ export class HostRoom extends DurableObject<Env> {
           const wasOpen = (await this.pairingUntil()) > now;
           // A new invite (new token) starts fresh guest allowances; a refresh of the same
           // window (host reconnect) keeps them.
-          if (!wasOpen || previous !== token) await this.clearWindowCounters();
+          const fresh = !wasOpen || previous !== token;
+          if (fresh) await this.clearWindowCounters();
           await this.ctx.storage.put({ pairingUntil: Date.now() + ttl * 1000, windowToken: token });
+          if (fresh) {
+            await this.ctx.storage.put("windowOpenedAt", now);
+            await bumpCounters(this.env.DB, [counter("pair", "window_opened", 1, now)]);
+            serverEvent(this.env, "pair_window_opened", att.tele ?? null, att.geo ?? null, [], [ttl]);
+          }
           // Guests admitted under another invite don't hold slots in this one.
           if (previous !== token) for (const g of this.socketsFor(Role.PAIRING_GUEST)) this.closeWith(g, KickReason.PAIRING_CLOSED);
           await this.ensureAlarm();
@@ -330,12 +374,81 @@ export class HostRoom extends DurableObject<Env> {
       }
     }
     const until = await this.pairingUntil();
-    if (until && until <= now) await this.closeWindow();
+    if (until && until <= now) {
+      // Guests still waiting when the window times out never finished pairing.
+      for (const g of this.socketsFor(Role.PAIRING_GUEST)) await this.pairFailed(this.att(g), "expired");
+      await this.closeWindow();
+    }
+    await this.dropStaleSessions(now);
     if (this.ctx.getWebSockets().some((ws) => !this.att(ws).gone)) await this.ctx.storage.setAlarm(now + SWEEP_INTERVAL_MS);
   }
 
   private async ensureAlarm() {
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + SWEEP_INTERVAL_MS);
+  }
+
+  // ---------------- telemetry ----------------
+  /**
+   * Session analytics from relayed peer messages. The payload is signed end to end, so
+   * the room can read but not change it; parsing failures are ignored. A client's first
+   * offer of a session id (not an ICE restart) is a session start; the first end message
+   * for it is the end.
+   */
+  private async observeRelay(from: Attachment, to: Attachment, payload: Uint8Array) {
+    let body;
+    try {
+      body = fromBinary(PeerMessageBodySchema, fromBinary(SignedPeerMessageSchema, payload).body);
+    } catch {
+      return; // not a peer message we can read; relayed as-is
+    }
+    try {
+      const sid = body.sessionId.slice(0, 64);
+      if (!sid) return;
+      const key = SESSION_PREFIX + sid;
+      const now = Date.now();
+      const k = body.kind;
+      if (k.case === "offer" && !k.value.iceRestart && from.role === Role.CLIENT) {
+        if (await this.ctx.storage.get(key)) return;
+        const kind = k.value.options?.terminalOnly ? "terminal" : "screen";
+        await this.ctx.storage.put(key, { start: now, kind } satisfies SessionMark);
+        const platform = from.tele?.platform ?? platformName(from.platform);
+        const incs = [counter("srv_session", `${kind}|${platform}`, 1, now)];
+        const first = await this.env.DB.prepare(`UPDATE devices SET first_session_at = ?2 WHERE id = ?1 AND first_session_at IS NULL`)
+          .bind(from.deviceId, now).run();
+        if ((first.meta.changes ?? 0) > 0) incs.push(counter("first_session", platform, 1, now));
+        await bumpCounters(this.env.DB, incs);
+        serverEvent(this.env, "session_start", from.tele ?? null, from.geo ?? null,
+          ["client", platformName(to.platform), kind, k.value.options?.forceRelay ? "1" : "0"]);
+      } else if (k.case === "end") {
+        const mark = await this.ctx.storage.get<SessionMark>(key);
+        if (!mark) return;
+        await this.ctx.storage.delete(key);
+        const duration = Math.max(0, Math.round((now - mark.start) / 1000));
+        const reason = (EndReason[k.value.reason] ?? "UNSPECIFIED").toLowerCase();
+        await bumpCounters(this.env.DB, [counter("srv_session_end", reason, 1, now), counter("srv_session_s", mark.kind, duration, now)]);
+        serverEvent(this.env, "session_end", from.tele ?? null, from.geo ?? null, [reason, from.role === Role.HOST ? "host" : "client"], [duration]);
+      }
+    } catch (e) {
+      console.error("session telemetry failed", e);
+    }
+  }
+
+  private async dropStaleSessions(now: number) {
+    const marks = await this.ctx.storage.list<SessionMark>({ prefix: SESSION_PREFIX });
+    const stale = [...marks].filter(([, m]) => now - (m?.start ?? 0) > SESSION_MAX_AGE_MS).map(([k]) => k);
+    if (stale.length) await this.ctx.storage.delete(stale);
+  }
+
+  /** Records a failed pairing: security log (with IP), anonymous counter, product event. */
+  private async pairFailed(who: Subject, reason: string) {
+    const now = Date.now();
+    const opened = (await this.ctx.storage.get<number>("windowOpenedAt")) ?? 0;
+    const since = opened ? Math.max(0, Math.round((now - opened) / 1000)) : -1;
+    const hostId = (await this.ctx.storage.get<string>("hostId")) ?? "";
+    await securityLog(this.env, { ip: who.ip ?? "", asn: who.geo?.asn ?? null, country: who.geo?.country ?? "" },
+      { event: "pair_failed", deviceId: who.deviceId, outcome: reason, detail: `host=${hostId}` }, now);
+    await bumpCounters(this.env.DB, [counter("pair", `failed:${reason}`, 1, now)]);
+    serverEvent(this.env, "pair_failed", who.tele ?? null, who.geo ?? null, [reason], [since]);
   }
 
   // ---------------- helpers ----------------
@@ -481,6 +594,17 @@ export function decayViolations(att: { violations?: number; violationsAt?: numbe
     att.violationsAt = now;
   }
   if ((att.violations ?? 0) === 0) att.violationsAt = now;
+}
+
+/** A URI-encoded JSON header set by the Worker, or null. */
+function parseHeaderJson<T>(req: Request, name: string): T | null {
+  const v = req.headers.get(name);
+  if (!v) return null;
+  try {
+    return JSON.parse(decodeURIComponent(v)) as T;
+  } catch {
+    return null;
+  }
 }
 
 function hexOf(b: Uint8Array): string {

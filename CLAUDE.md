@@ -119,7 +119,7 @@ To install the official build on this Mac, mount the published DMG and copy the 
 - In zsh, `log` is a builtin. Use `/usr/bin/log show …`.
 - XcodeGen globs the source folders, so untracked files get built. Keep the tree clean, which `release-mac.sh` also enforces.
 - The Mac app's accessibility tree has a cycle, so limit depth in any AX tooling and target the bundle ID, not the app name (the iOS Simulator app is also called Farhand).
-- Workers static assets: `run_worker_first` in `worker/wrangler.jsonc` keeps `/api/*`, `/pair*`, `/.well-known/*`, `/appcast.xml` and `/downloads/*` on the Worker code. The site CSP lives in `site/_headers`.
+- Workers static assets: `run_worker_first` in `worker/wrangler.jsonc` keeps `/api/*`, `/pair*`, `/.well-known/*`, `/appcast.xml`, `/downloads/*` and `/admin*` on the Worker code. The site CSP lives in `site/_headers`.
 - `scripts/deploy-worker.sh` refuses to deploy a config without the `r2_buckets` binding once the feed is live, because that would break updates.
 - ScreenCaptureKit only sends changed frames, so an idle screen shows a low fps. That's expected, not a regression.
 - The iOS Simulator can't open universal links. Debug builds accept the env var `FARHAND_DEBUG_INVITE` instead (`SIMCTL_CHILD_FARHAND_DEBUG_INVITE=… xcrun simctl launch`).
@@ -127,4 +127,4 @@ To install the official build on this Mac, mount the published DMG and copy the 
 
 ## Status
 
-The MVP acceptance checks and their evidence are in the table at the bottom of `docs/progress.md`. The Terminal feature (iPhone → Mac shell) has shipped. The Mac client has no terminal screen yet. Telemetry is planned (`docs/telemetry.md`), not built. Out of scope for the MVP: Windows, audio, file transfer, multiple monitors, the login screen, a virtual display, single-app mode.
+The MVP acceptance checks and their evidence are in the table at the bottom of `docs/progress.md`. The Terminal feature (iPhone → Mac shell) has shipped. The Mac client has no terminal screen yet. Telemetry is built (`docs/telemetry.md`, allowlist `protocol/telemetry/events.json`; `/admin` dashboard behind Cloudflare Access). Add telemetry fields only by appending to events.json — the Analytics Engine columns are positional. Out of scope for the MVP: Windows, audio, file transfer, multiple monitors, the login screen, a virtual display, single-app mode.

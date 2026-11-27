@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import FarhandClient
+import FarhandCore
 import FarhandHost
 import SwiftUI
 
@@ -51,10 +52,20 @@ struct OnboardingView: View {
             }
             .farhandSurface()
 
-            Spacer(minLength: 20)
+            Spacer(minLength: 12)
+
+            HStack(spacing: 4) {
+                Text("Farhand shares anonymous usage and diagnostics data to improve quality. Change this in Settings.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Link("Privacy", destination: AppTelemetry.privacyURL)
+            }
+            .font(Theme.body(11))
+            .foregroundStyle(Theme.textTertiary)
+            .padding(.bottom, 12)
 
             HStack(alignment: .center) {
                 Button(permissionsGranted ? "" : "Later") {
+                    Telemetry.onboarding(.skipped)
                     UserDefaults.standard.set(true, forKey: "onboarding.done")
                     dismiss()
                 }
@@ -71,7 +82,10 @@ struct OnboardingView: View {
         .frame(width: 520, height: 480)
         .background(Theme.background)
         .preferredColorScheme(.dark)
-        .onAppear(perform: refresh)
+        .onAppear {
+            Telemetry.onboarding(.permissionsShown)
+            refresh()
+        }
         .onReceive(tick) { _ in refresh() }
     }
 
@@ -101,6 +115,8 @@ struct OnboardingView: View {
     private func refresh() {
         host.refreshPermissions()
         screenRecordingPending = !host.permissions.screenRecording && PermissionGuide.screenRecordingGrantedLive()
+        AppTelemetry.permissionsSeen(screenRecording: host.permissions.screenRecording || screenRecordingPending,
+                                     accessibility: host.permissions.accessibility)
     }
 
     private func state(_ granted: Bool, pending: Bool = false) -> StepState {

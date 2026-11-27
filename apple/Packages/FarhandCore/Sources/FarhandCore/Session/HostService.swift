@@ -222,6 +222,8 @@ public final class HostService: NSObject, @unchecked Sendable {
     /// Silence after which a heartbeat-capable client is treated as gone.
     public static var livenessTimeout: TimeInterval = 12
     private var statsTimer: DispatchSourceTimer?
+    /// session_quality for the current session; nil once reported (queue).
+    private var quality: SessionQualityCollector?
     /// The session's terminal, if one is open (queue).
     private var terminal: HostTerminal?
     /// Polls the send buffer while terminal reads are paused for backpressure.
@@ -581,9 +583,14 @@ public final class HostService: NSObject, @unchecked Sendable {
     /// (End, hotkey, Pause, Revoke, stop(), timeouts) comes through here, so it
     /// must work before a PeerSession exists too (security review F-05).
     /// `notify: false` when the peer was already sent a reject for this session.
-    private func endSessionLocked(reason: FHEndReason, notify: Bool = true) {
+    private func endSessionLocked(reason: FHEndReason, notify: Bool = true, telemetry: TelemetryEndReason? = nil) {
         // Invalidate any setup task still in flight, even if nothing else is set yet.
         generation &+= 1
+        if let q = quality {
+            quality = nil
+            Telemetry.record(q.event(endReason: telemetry ?? TelemetryEndReason(local: reason)))
+            Telemetry.flushSoon()
+        }
         failTimer?.cancel()
         failTimer = nil
         recoveryStartedAt = nil
@@ -658,7 +665,8 @@ public final class HostService: NSObject, @unchecked Sendable {
             guard let self, self.generation == gen else { return }
             if case .live = self.sessionPhase { return }
             self.log.error("session not live in time (\(seconds, privacy: .public) s); ending")
-            self.endSessionLocked(reason: .error)
+            Telemetry.error(.iceFailed)
+            self.endSessionLocked(reason: .error, telemetry: .timeout)
         }
         connectTimer = t
         queue.asyncAfter(deadline: .now() + seconds, execute: t)
@@ -682,7 +690,7 @@ public final class HostService: NSObject, @unchecked Sendable {
                 return
             }
             self.log.info("link not recovered within \(Self.recoveryTimeout, privacy: .public) s; ending session")
-            self.endSessionLocked(reason: .error)
+            self.endSessionLocked(reason: .error, telemetry: .network)
         }
         failTimer = t
         let remaining = max(0, started.addingTimeInterval(Self.recoveryTimeout).timeIntervalSince(now))
@@ -732,7 +740,7 @@ public final class HostService: NSObject, @unchecked Sendable {
             if let ps = peerSession { ps.addRemoteCandidate(c) }
             else if pendingRemoteCandidates.count < ChannelLimits.maxPendingCandidates { pendingRemoteCandidates.append(c) }
         case .end?:
-            if body.sessionID == sessionID { endSessionLocked(reason: .user) }
+            if body.sessionID == sessionID { endSessionLocked(reason: .user, telemetry: .peer) }
         default:
             break
         }
@@ -768,6 +776,7 @@ public final class HostService: NSObject, @unchecked Sendable {
             return
         }
         if let block = admissionBlockLocked(peer.deviceID, terminalOnly: offer.options.terminalOnly) {
+            if block == .permissionsMissing { Telemetry.error(.permissionMissing) }
             return reject(peer.deviceID, session: body.sessionID, block)
         }
         // Each new-session offer costs an /ice call and a capture start: rate-limited per peer (F-29).
@@ -785,11 +794,15 @@ public final class HostService: NSObject, @unchecked Sendable {
         sessionOptions = offer.options
         clientIsPhone = peer.platform == FHPlatform.ios.rawValue
         sessionPhase = .connecting(peer: peer)
+        quality = SessionQualityCollector(role: .host, peerPlatform: TelemetryPeerPlatform(fhPlatform: peer.platform),
+                                          kind: offer.options.terminalOnly ? .terminal : .screen,
+                                          network: NetworkTypeMonitor.shared.current.sessionNetwork)
         armConnectDeadline(gen, seconds: Self.setupTimeout)
         let sid = sessionID
         let isPhone = clientIsPhone
         debugLog("host offer accepted gen=\(gen) from \(peer.deviceID.prefix(8))")
         Task {
+            var captureStarting = false
             do {
                 var ice = try await self.iceProvider()
                 debugLog("host gen=\(gen) ice ok (\(ice.servers.count) servers)")
@@ -812,7 +825,9 @@ public final class HostService: NSObject, @unchecked Sendable {
                         return start
                     }
                     guard let start else { return }
+                    captureStarting = true
                     video = try await start.value
+                    captureStarting = false
                     debugLog("host gen=\(gen) capture started")
                 }
                 // Step 2: re-check before building the peer connection.
@@ -844,12 +859,14 @@ public final class HostService: NSObject, @unchecked Sendable {
                     self.armConnectDeadline(gen, seconds: Self.connectTimeout)
                 }
             } catch {
+                let inCapture = captureStarting
                 self.queue.async {
                     self.log.error("offer failed: \(error.localizedDescription, privacy: .public)")
                     guard self.generation == gen else {
                         if self.videoGeneration == gen { self.media?.stopVideo(); self.videoGeneration = nil }
                         return
                     }
+                    Telemetry.error(inCapture ? .captureFailed : .other)
                     self.reject(peer.deviceID, session: sid, .unspecified, error.localizedDescription)
                     self.endSessionLocked(reason: .error, notify: false)
                 }
@@ -897,7 +914,7 @@ public final class HostService: NSObject, @unchecked Sendable {
                 peerSession?.applyEncoding(maxBitrateBps: profile.maxBitrateBps, maxFps: profile.fps)
             }
         case .end?:
-            endSessionLocked(reason: .user)
+            endSessionLocked(reason: .user, telemetry: .peer)
         default:
             break
         }
@@ -935,6 +952,7 @@ public final class HostService: NSObject, @unchecked Sendable {
             delegateQueue.async { self.delegate?.hostService(self, terminalDidChange: true) }
         } catch {
             log.error("terminal failed to start: \(error.localizedDescription, privacy: .public)")
+            Telemetry.error(.terminalFailed)
             ps.send(Channel.terminalExit(status: -1, reason: "Couldn't start the shell: \(error.localizedDescription)"))
         }
     }
@@ -1011,10 +1029,16 @@ public final class HostService: NSObject, @unchecked Sendable {
             // While the link is recovering the recovery deadline decides, not liveness.
             if self.heartbeatSeen, self.recoveryStartedAt == nil, Date().timeIntervalSince(self.lastInbound) > Self.livenessTimeout {
                 self.log.info("client silent for \(Self.livenessTimeout, privacy: .public) s; ending session")
-                self.endSessionLocked(reason: .error)
+                self.endSessionLocked(reason: .error, telemetry: .timeout)
                 return
             }
-            Task { let s = await ps.stats(); self.queue.async { self.lastStats = s } }
+            Task {
+                let s = await ps.stats()
+                self.queue.async {
+                    self.lastStats = s
+                    if self.peerSession === ps { self.quality?.add(s) }
+                }
+            }
         }
         t.resume()
         statsTimer = t
@@ -1072,7 +1096,7 @@ extension HostService: PeerSessionDelegate {
             guard recoveryStartedAt == nil else { break }
             armRecoveryDeadline(session)
         case .closed:
-            endSessionLocked(reason: .user)
+            endSessionLocked(reason: .user, telemetry: .peer)
         default:
             break
         }

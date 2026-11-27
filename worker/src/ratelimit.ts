@@ -30,6 +30,10 @@ export const RULES = {
   turnPerIp: { name: "turn_ip", limit: 60, windowMs: 60 * MIN },
   /** POST /pairings per host device; a real Mac pairs a handful of devices, ever. */
   pairPerDevice: { name: "pair_dev", limit: 60, windowMs: 60 * MIN },
+  /** POST /telemetry per device. Apps send at most once a minute plus on going to the background. */
+  telemetryPerDevice: { name: "tel_dev", limit: 30, windowMs: 10 * MIN },
+  /** POST /telemetry/diagnostics per device; MetricKit delivers a day's diagnostics at once. */
+  diagnosticsPerDevice: { name: "diag_dev", limit: 20, windowMs: 60 * MIN },
 } satisfies Record<string, RateRule>;
 
 /** Longest window above; rows older than this are garbage. */
