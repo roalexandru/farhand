@@ -115,6 +115,37 @@ final class TrackpadTests: XCTestCase {
         XCTAssertEqual(anchorAfter.x, 0.25, accuracy: 0.05)
     }
 
+    /// The bug: zoomed in, pinching closed from a wide spread with one finger moving
+    /// more than the other moved the centroid past the scroll threshold before the
+    /// spread changed 12%, so zoom-out became a scroll. Both modes.
+    func testWidePinchCloseZoomsOutNotScrolls() {
+        for mode in [TrackpadInterpreter.Mode.trackpad, .touch] {
+            var t = make(mode)
+            t.viewport.zoom(by: 3, anchor: CGPoint(x: 200, y: 400))
+            let before = t.viewport.zoom
+            var a = t.touches([CGPoint(x: 50, y: 400), CGPoint(x: 350, y: 400)], time: 0)
+            for i in 1...20 {
+                // Left finger nearly still, right finger sweeps in: centroid moves with it.
+                a += t.touches([CGPoint(x: 50 + CGFloat(i), y: 400), CGPoint(x: 350 - CGFloat(i) * 8, y: 400 - CGFloat(i))], time: Double(i) / 60)
+            }
+            a += t.end(time: 0.5)
+            XCTAssertFalse(a.contains { if case .scroll = $0 { true } else { false } }, "\(mode) scrolled")
+            XCTAssertLessThan(t.viewport.zoom, before * 0.7, "\(mode) didn't zoom out")
+        }
+    }
+
+    /// Two fingers moving together with a little drift in spacing is still a scroll.
+    func testParallelDragWithDriftStillScrolls() {
+        var t = make()
+        var a = t.touches([CGPoint(x: 150, y: 400), CGPoint(x: 250, y: 400)], time: 0)
+        for i in 1...10 {
+            a += t.touches([CGPoint(x: 150, y: 400 - CGFloat(i) * 6), CGPoint(x: 250 + CGFloat(i) * 0.4, y: 400 - CGFloat(i) * 6)], time: Double(i) / 60)
+        }
+        a += t.end(time: 0.3)
+        XCTAssertTrue(a.contains { if case .scroll(_, _, .changed) = $0 { true } else { false } })
+        XCTAssertEqual(t.viewport.zoom, 1, accuracy: 0.001)
+    }
+
     func testDoubleTapHoldDrags() {
         var t = make()
         _ = t.touches([CGPoint(x: 100, y: 100)], time: 0)

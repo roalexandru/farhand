@@ -40,6 +40,7 @@ public struct TrackpadInterpreter {
         public var doubleTapWindow: TimeInterval = 0.3
         public var longPress: TimeInterval = 0.55
         public var pinchThreshold: CGFloat = 0.12  // spread ratio change
+        public var pinchMinPoints: CGFloat = 8     // spread change (pt) that can mean pinch
         public var scrollThreshold: CGFloat = 6
         public var pointsPerPixel: CGFloat = 0.5   // base: 1 pt of finger ≈ 2 remote px
         public var scrollGain: CGFloat = 1.6
@@ -115,8 +116,16 @@ public struct TrackpadInterpreter {
         if fingers >= 2 {
             let ratio = startSpread > 0 ? spread / startSpread : 1
             if gesture == .pending || gesture == .moving {
-                if abs(ratio - 1) > tuning.pinchThreshold { gesture = .pinching }
-                else if travelled > tuning.scrollThreshold { gesture = .scrolling; out.append(.scroll(dx: 0, dy: 0, phase: .began)) }
+                // Pinch vs scroll by what dominates: the fingers' spacing changing, or
+                // the pair moving together. A pinch that closes from a wide spread moves
+                // the centroid too (one finger travels more), so travel alone isn't a scroll.
+                let spreadChange = abs(spread - startSpread)
+                if abs(ratio - 1) > tuning.pinchThreshold
+                    || (spreadChange > tuning.pinchMinPoints && spreadChange > travelled * 0.5) {
+                    gesture = .pinching
+                } else if travelled > tuning.scrollThreshold && spreadChange < travelled * 0.5 {
+                    gesture = .scrolling; out.append(.scroll(dx: 0, dy: 0, phase: .began))
+                }
             }
             switch gesture {
             case .pinching:
