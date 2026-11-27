@@ -68,13 +68,13 @@ The Worker serves `farhand.pmnotes.ai/api/*`, `/pair*` (the QR landing page) and
 
    It prints `METRIC worker relay path=relayed local=relay remote=relay`. Done on 2026-11-27.
 4. `APPLE_TEAM_ID` in `worker/wrangler.jsonc` under `vars` goes into the universal-link file (`/.well-known/apple-app-site-association`, covering `/pair*`). If it is empty, the Worker serves no association file at all (404) rather than one naming a placeholder team.
-5. Optional: **🔑 you: the Sparkle update bucket.** `/appcast.xml` and `/downloads/*` are served from an R2 bucket bound as `UPDATES`. The binding is committed but commented out in `wrangler.jsonc`, because `wrangler deploy` fails when the bucket doesn't exist. No extra routes are needed; the custom domain already sends every path to the Worker. Create the bucket once, uncomment the `"r2_buckets"` line, and deploy again:
+5. **🔑 you: the Sparkle update bucket.** `/appcast.xml` and `/downloads/*` are served from the R2 bucket `farhand-updates`, bound as `UPDATES` in `wrangler.jsonc`. No extra routes are needed; the custom domain already sends every path to the Worker. From scratch, create the bucket **before** the first deploy (deploy fails if the bound bucket doesn't exist). The location hint `eeur` (Eastern Europe) matches the live bucket:
 
    ```bash
-   cd worker && npx wrangler r2 bucket create farhand-updates
+   cd worker && npx wrangler r2 bucket create farhand-updates --location eeur
    ```
 
-   Until then, both paths return 404 and Sparkle finds no update.
+   Status (2026-11-27): created (location EEUR, Standard storage) and bound; Worker version 220910bc serves it.
 
 **Abuse controls.** These need no setup; migration `0002_abuse_controls.sql` adds their tables.
 - Rate limits are fixed windows counted in D1. Per client IP (IPv6 by /64): 30 auth calls a minute, 10 new device registrations an hour, and 600 authenticated calls a minute. Per device: 120 authenticated calls a minute and 10 `/ice` calls a minute. Over the limit, the Worker answers `429 rate_limited` with `Retry-After`. The limits are in `worker/src/ratelimit.ts`.
@@ -165,11 +165,18 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
 5. **🔑 you: publish.** Upload `Farhand-<version>.zip` and the generated, already-signed `apple/.build/release/<version>-<build>/appcast.xml` as-is. **Do not edit `appcast.xml` after signing.** Hosts reject a feed whose signature doesn't match, so any change means running `sign_update appcast.xml` again. The Worker serves `/appcast.xml` and `/downloads/*` from the optional R2 bucket bound as `UPDATES`:
 
    ```bash
-   npx wrangler r2 bucket create farhand-updates   # once; harmless if §1 step 5 already did it
-   # Uncomment the "r2_buckets" line in worker/wrangler.jsonc (see §1 step 5) and deploy again; no extra routes are needed.
-   npx wrangler r2 object put farhand-updates/appcast.xml --file apple/.build/release/0.1.0-<build>/appcast.xml --remote
-   npx wrangler r2 object put farhand-updates/downloads/Farhand-0.1.0.zip --file apple/.build/release/0.1.0-<build>/Farhand-0.1.0.zip --remote
+   cd worker
+   R=../apple/.build/release/<version>-<build>
+   npx wrangler r2 object put farhand-updates/downloads/Farhand-<version>.zip --file $R/Farhand-<version>.zip --content-type application/zip --remote
+   npx wrangler r2 object put farhand-updates/appcast.xml --file $R/appcast.xml --content-type application/xml --remote   # last, so the feed never points at a missing ZIP
+   curl -sI https://farhand.pmnotes.ai/appcast.xml | head -1   # 200
    ```
+
+   **Use a new `VERSION` for every release.** The ZIP is named `Farhand-<version>.zip`, so a second build with the same version overwrites the file that the previous appcast entry (and its signature) points at, and clients cache ZIPs for a day.
+
+   How hosts update: Sparkle checks the feed about once a day (and from **Check for Updates…** in the menu). It requires the feed's EdDSA signature, offers any item with a higher `CFBundleVersion`, downloads the ZIP, checks its EdDSA signature and Developer ID signature, and replaces the app. No GitHub release or CI pipeline is involved; releases are built on the Mac that holds the signing keys.
+
+   Status (2026-11-27 21:30): **live.** Published 0.1.0 build 37 (notarized, ZIP SHA-256 `8f0ad06e…71a3e`). End-to-end test: build 32 run from a scratch folder fetched the feed ("EdDSA signature is correct for appcast"), downloaded and verified the ZIP, and on quit was replaced by build 37, still "Notarized Developer ID".
 
 ### 2c. iPhone: TestFlight and the App Store
 

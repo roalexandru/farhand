@@ -26,7 +26,7 @@
   // UPDATES. The routes need nothing extra (the custom domain sends every path here).
   // Left commented because `wrangler deploy` fails if the bucket doesn't exist yet.
   // Create it first (docs/setup.md §2b step 5), then uncomment:
-  // "r2_buckets": [{ "binding": "UPDATES", "bucket_name": "farhand-updates" }],
+  "r2_buckets": [{ "binding": "UPDATES", "bucket_name": "farhand-updates" }],
   "vars": {
     "FORCE_RELAY": "false",
     "APPLE_AUDIENCES": "ai.pmnotes.farhand.ios,ai.pmnotes.farhand.mac",
