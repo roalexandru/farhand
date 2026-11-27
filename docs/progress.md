@@ -3,6 +3,13 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Fix: Mac crashed when the session pill was hidden or updated (2026-11-28) ✅ fix, ⏳ release
+
+- **Symptom:** the installed 0.1.4 (and 0.1.3 before it) quit about a minute after launch, as a session began. Crash reports: `EXC_BREAKPOINT` from `+[NSApplication _crashOnException:]` in `_NSViewUpdateConstraints`. The log names the session pill's `NSPanel`: "marked as needing another Update Constraints in Window pass, but it has already had more Update Constraints in Window passes than there are views in the window".
+- **Cause:** since 0.1.3 the pill's hide-on-click animation shrank the borderless panel to 24×12 pt while its `NSHostingView` (which sizes the window by default) wanted the pill's full size, and every `show()` swapped in a new hosting view. AppKit looped on constraint passes and threw.
+- **Fix (`ControlledOverlay.swift`):** one reused hosting view with `sizingOptions = []` at a fixed frame inside a plain container; the panel is only ever the pill's size, and collapse/expand slide and fade it into the menu bar item instead of resizing it.
+- **Evidence:** a debug launch flag `-FarhandOverlayDemo` cycles show / collapse / update / show. Before the fix it crashed within seconds (exit 133, same message, same `NSPanel`); after, 3/3 runs completed ("OVERLAY DEMO OK", exit 0) with no constraint warnings. `scripts/test-all.sh` passed, both apps 0 warnings. Not yet in a release.
+
 ## Released 0.1.4: idle install for Mac updates; Mac (Sparkle + DMG) and iPhone (TestFlight) (2026-11-27) ✅
 
 - **Contents:** the Mac installs a downloaded update once it has been idle for 2 minutes (no hosted or terminal session, pairing, Farhand window or setup guide) and relaunches, instead of waiting for a quit (`IdleInstallGate`, unit-tested). `scripts/test-all.sh` passed before release (FarhandCore 149, both apps 0 warnings).

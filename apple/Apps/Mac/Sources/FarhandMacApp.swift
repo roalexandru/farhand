@@ -74,6 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
             NSApp.setActivationPolicy(.accessory)
+            #if DEBUG
+            if ControlledOverlayDemo.requested { ControlledOverlayDemo.run(); return }
+            #endif
             let s = AppServices.shared
             s.host.start()
             s.updater.activity = {
