@@ -35,6 +35,14 @@ struct FarhandApp: App {
                 // before any network activity (security review F-06). Both callbacks may fire
                 // for one link; staging the same invite twice is a no-op.
                 .onOpenURL { openInvite($0) }
+                #if DEBUG
+                // Debug builds have no associated domains, so the Simulator can't open the
+                // universal link. `SIMCTL_CHILD_FARHAND_DEBUG_INVITE=<link> xcrun simctl launch …`
+                // stages it the same way, still behind the Pair confirmation.
+                .task {
+                    if let s = ProcessInfo.processInfo.environment["FARHAND_DEBUG_INVITE"], let u = URL(string: s) { openInvite(u) }
+                }
+                #endif
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                     if let url = activity.webpageURL { openInvite(url) }
                 }

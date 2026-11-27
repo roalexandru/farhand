@@ -1,4 +1,7 @@
 import CoreGraphics
+import CoreVideo
+import ImageIO
+import QuartzCore
 import FarhandCore
 import Foundation
 import XCTest
@@ -14,6 +17,9 @@ import XCTest
 /// <dir>/host.log, and `touch <dir>/stop` ends it.
 ///   FARHAND_MANUAL_HOST=/tmp/fh FARHAND_WORKER_URL=https://farhand.pmnotes.ai/api/v1 \
 ///     swift test --filter ManualHostTests
+/// Optional: FARHAND_DEMO_FRAME=<png> streams that image (with a cursor that follows the
+/// client's pointer) instead of the real screen, for staged screenshots without exposing
+/// what's on this Mac. FARHAND_HOST_NAME sets the name clients see.
 final class ManualHostTests: XCTestCase {
     final class Rec: HostServiceDelegate, @unchecked Sendable {
         let log: (String) -> Void
@@ -62,7 +68,12 @@ final class ManualHostTests: XCTestCase {
         guard let dirPath = env["FARHAND_MANUAL_HOST"], let base = env["FARHAND_WORKER_URL"], let baseURL = URL(string: base) else {
             throw XCTSkip("set FARHAND_MANUAL_HOST and FARHAND_WORKER_URL to run a headless host")
         }
-        try XCTSkipUnless(CGPreflightScreenCaptureAccess(), "Screen Recording not granted to the test runner")
+        let demoFrame = env["FARHAND_DEMO_FRAME"].flatMap { DemoFrameMedia(pngPath: $0) }
+        if env["FARHAND_DEMO_FRAME"] != nil, demoFrame == nil { XCTFail("FARHAND_DEMO_FRAME isn't a readable image"); return }
+        if demoFrame == nil {
+            try XCTSkipUnless(CGPreflightScreenCaptureAccess(), "Screen Recording not granted to the test runner")
+        }
+        let hostName = env["FARHAND_HOST_NAME"] ?? "Headless Mac"
         signal(SIGPIPE, SIG_IGN)
         let dir = URL(fileURLWithPath: dirPath)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -76,15 +87,15 @@ final class ManualHostTests: XCTestCase {
         }
 
         let identity = DeviceIdentity.generate()
-        let api = APIClient(baseURL: baseURL, identity: identity, deviceName: { "Headless Mac" })
+        let api = APIClient(baseURL: baseURL, identity: identity, deviceName: { hostName })
         let trust = TrustStore(url: dir.appendingPathComponent("trusted-clients-\(UUID()).json"))
         let media = ScreenCaptureMedia(injector: InputInjector(sink: LoggingSink(log: log))) {
             PermissionsSnapshot(screenRecording: true, accessibility: true, launchAtLogin: false)
         }
         let host = HostService(identity: identity, trust: trust, transport: SignalingClient(hostID: identity.deviceID, api: api),
-                               api: api, hostName: "Headless Mac") { try await api.iceConfig() }
+                               api: api, hostName: hostName) { try await api.iceConfig() }
         let rec = Rec(log: log)
-        host.media = media
+        host.media = demoFrame ?? media
         host.delegate = rec
         host.delegateQueue = DispatchQueue(label: "manual.host")
         host.apiBaseForInvites = base
@@ -116,4 +127,83 @@ final class ManualHostTests: XCTestCase {
         host.stop()
         try handle.close()
     }
+}
+
+/// A still image as the host's "screen", with a cursor drawn where the client points.
+final class DemoFrameMedia: HostMediaProvider, @unchecked Sendable {
+    private let image: CGImage
+    private let lock = NSLock()
+    private var cursor = CGPoint(x: 0.55, y: 0.45)
+    private var source: RTCVideoSource?
+    private var capturer: RTCVideoCapturer?
+    private var timer: DispatchSourceTimer?
+
+    init?(pngPath: String) {
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: pngPath) as CFURL, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        image = img
+    }
+
+    func hostingBlockedReason() -> FHRejectReason? { nil }
+
+    func startVideo(quality: FHVideoQuality, clientIsPhone: Bool) async throws -> HostVideo {
+        stopVideo()
+        let factory = WebRTCEngine.factory
+        let source = factory.videoSource(forScreenCast: true)
+        let capturer = RTCVideoCapturer(delegate: source)
+        let track = factory.videoTrack(with: source, trackId: "screen")
+        lock.withLock { self.source = source; self.capturer = capturer }
+        let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "demo.capture"))
+        t.schedule(deadline: .now(), repeating: 1.0 / 30)
+        t.setEventHandler { [weak self] in self?.push() }
+        t.resume()
+        lock.withLock { timer = t }
+        var d = FHDisplayInfo()
+        d.widthPx = UInt32(image.width); d.heightPx = UInt32(image.height)
+        d.widthPt = UInt32(image.width / 2); d.heightPt = UInt32(image.height / 2)
+        return HostVideo(track: track, display: d, profile: QualityProfile(maxWidth: image.width, fps: 30, maxBitrateBps: 12_000_000))
+    }
+
+    private func push() {
+        let (source, capturer, c) = lock.withLock { (self.source, self.capturer, cursor) }
+        guard let source, let capturer else { return }
+        let w = image.width, h = image.height
+        var pb: CVPixelBuffer?
+        let attrs = [kCVPixelBufferIOSurfacePropertiesKey as String: [:] as CFDictionary] as CFDictionary
+        CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, attrs, &pb)
+        guard let pb else { return }
+        CVPixelBufferLockBaseAddress(pb, [])
+        if let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: w, height: h, bitsPerComponent: 8,
+                               bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            // Arrow cursor; CG's origin is bottom-left, the protocol's is top-left.
+            let s = CGFloat(h) / 1080 * 1.6
+            let tip = CGPoint(x: c.x * CGFloat(w), y: (1 - c.y) * CGFloat(h))
+            let pts: [CGPoint] = [(0, 0), (0, -17), (4, -13), (7, -20), (10, -19), (7, -12), (12, -12)].map {
+                CGPoint(x: tip.x + $0.0 * s, y: tip.y + $0.1 * s)
+            }
+            ctx.addLines(between: pts); ctx.closePath()
+            ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
+            ctx.setLineWidth(1.4 * s); ctx.setLineJoin(.round)
+            ctx.drawPath(using: .fillStroke)
+        }
+        CVPixelBufferUnlockBaseAddress(pb, [])
+        let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pb), rotation: ._0, timeStampNs: Int64(CACurrentMediaTime() * 1e9))
+        source.capturer(capturer, didCapture: frame)
+    }
+
+    func updateVideo(quality: FHVideoQuality, clientIsPhone: Bool) -> QualityProfile? { nil }
+
+    func stopVideo() {
+        lock.withLock { timer?.cancel(); timer = nil; source = nil; capturer = nil }
+    }
+
+    func handle(input: FHChannelMessage, options: FHSessionOptions) {
+        if case .pointerMove(let m)? = input.kind {
+            lock.withLock { cursor = CGPoint(x: CGFloat(min(max(m.x, 0), 1)), y: CGFloat(min(max(m.y, 0), 1))) }
+        }
+    }
+
+    func releaseAllInput() {}
 }

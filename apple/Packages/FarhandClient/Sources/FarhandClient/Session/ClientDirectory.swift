@@ -10,7 +10,17 @@ public final class ClientDirectory: NSObject, ObservableObject {
         public var peer: TrustedPeer
         public var online: Bool?
         public var lastSeen: Date?
+        /// When the card's snapshot was last written, so a card redraws once a session
+        /// ends and saves a new one (the row would otherwise compare equal and be skipped).
+        public var snapshotDate: Date?
         public var id: String { peer.deviceID }
+
+        public init(peer: TrustedPeer, online: Bool? = nil, lastSeen: Date? = nil, snapshotDate: Date? = nil) {
+            self.peer = peer
+            self.online = online
+            self.lastSeen = lastSeen
+            self.snapshotDate = snapshotDate
+        }
     }
 
     /// An invite that arrived by link and waits for the user to tap Pair. Nothing has
@@ -91,10 +101,33 @@ public final class ClientDirectory: NSObject, ObservableObject {
         trustProblem = trust.problem?.message ?? saveProblem
         // Any host that left the trust store (forgotten, revoked elsewhere) loses its snapshot.
         SnapshotStore.prune(keeping: Set(trust.all.map(\.deviceID)))
-        hosts = trust.all.map { p in
+        hosts = Self.dedupedByName(trust.all.map { p in
             let o = online[p.deviceID]
-            return HostRow(peer: p, online: o?.0, lastSeen: o?.1)
+            return HostRow(peer: p, online: o?.0, lastSeen: o?.1, snapshotDate: SnapshotStore.modificationDate(hostID: p.deviceID))
+        })
+    }
+
+    /// Re-reads snapshot dates, e.g. right after a session ends and saved a new one.
+    public func reloadSnapshots() { rebuild() }
+
+    /// Re-pairing a Mac (reinstall, new identity) leaves the old entry behind under the
+    /// same name. Show one card per name and platform: the online one, else the one seen
+    /// most recently, else the newest pairing. The others stay trusted, just not listed.
+    nonisolated static func dedupedByName(_ rows: [HostRow]) -> [HostRow] {
+        func key(_ r: HostRow) -> String { "\(r.peer.platform)|\(r.peer.name.lowercased())" }
+        func better(_ a: HostRow, than b: HostRow) -> Bool {
+            if (a.online == true) != (b.online == true) { return a.online == true }
+            let la = a.lastSeen ?? .distantPast, lb = b.lastSeen ?? .distantPast
+            if la != lb { return la > lb }
+            return a.peer.pairedAt > b.peer.pairedAt
         }
+        var best: [String: HostRow] = [:]
+        for r in rows {
+            if let cur = best[key(r)], !better(r, than: cur) { continue }
+            best[key(r)] = r
+        }
+        let keep = Set(best.values.map(\.id))
+        return rows.filter { keep.contains($0.id) }
     }
 
     /// Refresh online status from the Worker (and drop hosts that revoked us).

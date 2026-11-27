@@ -64,7 +64,7 @@ struct HomeView: View {
         }
         .sheet(isPresented: $scanning) { PairSheet(isPresented: $scanning) }
         .sheet(isPresented: pairingSheetVisible) { PairSheet(isPresented: pairingSheetVisible, startScanning: false) }
-        .fullScreenCover(item: $active) { peer in
+        .fullScreenCover(item: $active, onDismiss: { directory.reloadSnapshots() }) { peer in
             SessionView(model: makeModel(peer)) { active = nil }
         }
     }
@@ -105,39 +105,87 @@ struct HostCard: View {
     let row: ClientDirectory.HostRow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                Theme.surfaceRaised
-                // Stored already downscaled and blurred (SnapshotStore); blur again here so a
-                // snapshot from an older build is never shown sharp (F-12).
-                if let img = SnapshotStore.load(hostID: row.peer.deviceID) {
-                    Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fill)
-                        .blur(radius: 8, opaque: true)
-                } else {
-                    Image(systemName: "desktopcomputer").font(.system(size: 40)).foregroundStyle(Theme.textTertiary)
+        ZStack(alignment: .bottomLeading) {
+            preview
+            // Keeps the name legible over any snapshot.
+            LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .center, endPoint: .bottom)
+            HStack(alignment: .bottom, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.peer.name).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                        .lineLimit(1)
+                    if let detail {
+                        Text(detail).font(Theme.body(13)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                    }
                 }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 30, height: 30)
+                    .background(.white.opacity(0.14), in: Circle())
             }
-            .frame(height: 150)
-            .clipped()
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.peer.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                    Text(status).font(Theme.body(12)).foregroundStyle(row.online == true ? Theme.accent : Theme.textTertiary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(Theme.textTertiary)
-            }
-            .padding(14)
+            .padding(16)
         }
-        .farhandSurface()
-        .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+        .frame(height: 190)
+        .overlay(alignment: .topLeading) { statusPill.padding(12) }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.stroke))
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 
-    private var status: String {
+    /// The last frame of the previous session (row.snapshotDate makes the card redraw when
+    /// a new one is saved), or a placeholder for a Mac never viewed on this device.
+    @ViewBuilder private var preview: some View {
+        // Stored already downscaled and blurred (SnapshotStore); blur again here so a
+        // snapshot from an older build is never shown sharp (F-12).
+        if let img = SnapshotStore.load(hostID: row.peer.deviceID) {
+            Color.clear.overlay {
+                Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                    .blur(radius: 3, opaque: true)
+                    .saturation(row.online == true ? 1 : 0.4)
+                    // Remote desktops are often bright; dim so the pill and name stay readable.
+                    .overlay(Color.black.opacity(0.22))
+            }
+            .clipped()
+        } else {
+            ZStack {
+                LinearGradient(colors: [Theme.surfaceRaised, Theme.surface], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: "desktopcomputer")
+                    .font(.system(size: 44, weight: .light))
+                    .foregroundStyle(row.online == true ? Theme.accent.opacity(0.8) : Theme.textTertiary)
+                    .offset(y: -14)
+            }
+        }
+    }
+
+    private var statusPill: some View {
+        HStack(spacing: 6) {
+            if row.online == nil {
+                ProgressView().controlSize(.mini).tint(.white)
+            } else {
+                Circle().fill(row.online == true ? Theme.accent : Color.white.opacity(0.45)).frame(width: 7, height: 7)
+            }
+            Text(statusLabel).font(.system(size: 12, weight: .semibold))
+        }
+        .foregroundStyle(.white.opacity(row.online == true ? 0.95 : 0.75))
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(.black.opacity(0.6), in: Capsule())
+    }
+
+    private var statusLabel: String {
         switch row.online {
         case true?: "Online"
-        case false?: row.lastSeen.map { "Offline · seen \($0.formatted(.relative(presentation: .named)))" } ?? "Offline"
-        case nil: "Checking…"
+        case false?: "Offline"
+        case nil: "Checking"
+        }
+    }
+
+    private var detail: String? {
+        switch row.online {
+        case true?: "Tap to connect"
+        case false?: row.lastSeen.map { "Last seen \($0.formatted(.relative(presentation: .named)))" }
+        case nil: nil
         }
     }
 }

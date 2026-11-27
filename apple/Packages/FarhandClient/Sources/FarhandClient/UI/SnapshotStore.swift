@@ -63,6 +63,12 @@ public enum SnapshotStore {
         return CGImageSourceCreateImageAtIndex(src, 0, nil)
     }
 
+    /// When the stored snapshot was written, or nil if there is none.
+    public static func modificationDate(hostID: String) -> Date? {
+        guard let u = url(for: hostID) else { return nil }
+        return (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+
     public static func remove(hostID: String) {
         guard let u = url(for: hostID) else { return }
         try? FileManager.default.removeItem(at: u)
