@@ -161,7 +161,7 @@ struct FarhandMacApp: App {
         .defaultSize(width: 1280, height: 800)
 
         Settings {
-            SettingsView().environmentObject(host)
+            SettingsView().environmentObject(host).environmentObject(directory)
         }
     }
 }
