@@ -124,6 +124,8 @@ struct PairSheet: View {
                 do { try directory.stageInvite(link: code); error = nil } catch { self.error = "That isn't a Farhand pairing code." }
             } onDenied: { cameraDenied = true }
                 .aspectRatio(1, contentMode: .fit)
+                // Stays a comfortable size on the open iPhone Duo and iPad.
+                .frame(maxWidth: 420, maxHeight: 420)
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.accent.opacity(0.6), lineWidth: 2))
         }
@@ -155,6 +157,9 @@ final class ScannerUIView: UIView, AVCaptureMetadataOutputObjectsDelegate {
     private let session = AVCaptureSession()
     private var lastCode: String?
     private let sessionQueue = DispatchQueue(label: "farhand.scanner")
+    /// Keeps the preview upright as the device rotates or the iPhone Duo unfolds.
+    private var rotation: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
 
     override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
     private var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
@@ -176,6 +181,12 @@ final class ScannerUIView: UIView, AVCaptureMetadataOutputObjectsDelegate {
         guard let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else { return }
         session.addInput(input)
+        let rc = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
+        rotation = rc
+        applyRotation()
+        rotationObservation = rc.observe(\.videoRotationAngleForHorizonLevelPreview) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.applyRotation() }
+        }
         let out = AVCaptureMetadataOutput()
         guard session.canAddOutput(out) else { return }
         session.addOutput(out)
@@ -185,7 +196,14 @@ final class ScannerUIView: UIView, AVCaptureMetadataOutputObjectsDelegate {
         sessionQueue.async { s.startRunning() }
     }
 
+    private func applyRotation() {
+        guard let rotation, let connection = preview.connection else { return }
+        let angle = rotation.videoRotationAngleForHorizonLevelPreview
+        if connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
+    }
+
     func stop() {
+        rotationObservation = nil
         let s = session
         sessionQueue.async { s.stopRunning() }
     }

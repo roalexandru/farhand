@@ -15,12 +15,16 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if directory.hosts.isEmpty { empty }
-                    ForEach(directory.hosts) { row in
-                        Button { active = row.peer } label: { HostCard(row: row) }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button("Forget", role: .destructive) { directory.forget(row.peer) }
-                            }
+                    // One column on a phone in portrait; more as the window widens
+                    // (landscape, the open iPhone Duo, iPad).
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 14)], spacing: 14) {
+                        ForEach(directory.hosts) { row in
+                            Button { active = row.peer } label: { HostCard(row: row) }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("Forget", role: .destructive) { directory.forget(row.peer) }
+                                }
+                        }
                     }
                     if let p = directory.trustProblem {
                         Text(p).font(Theme.body(12)).foregroundStyle(Theme.danger)

@@ -2,18 +2,53 @@ import AppKit
 import CoreMedia
 import FarhandCore
 import Foundation
+import IOKit.pwr_mgt
 import os
 @preconcurrency import ScreenCaptureKit
 @preconcurrency import WebRTC
 
-public enum CaptureError: Error, CustomStringConvertible {
+public enum CaptureError: LocalizedError, CustomStringConvertible {
     case noDisplay
     case permissionDenied
     public var description: String {
         switch self {
-        case .noDisplay: "No display to capture"
-        case .permissionDenied: "Screen Recording permission is missing"
+        case .noDisplay: "The Mac's display is off or asleep and didn't wake up. Wake the Mac and try again."
+        case .permissionDenied: "Screen Recording permission is missing on the Mac."
         }
+    }
+    public var errorDescription: String? { description }
+}
+
+/// Wakes the display for a remote session and keeps it awake while streaming.
+/// ScreenCaptureKit lists no displays while the screen is asleep, so a session that
+/// starts after the Mac's display-sleep timer would otherwise fail with `.noDisplay`.
+enum DisplayPower {
+    /// Counts as local user activity: turns a sleeping display back on.
+    static func wake() {
+        var id = IOPMAssertionID(0)
+        if IOPMAssertionDeclareUserActivity("Farhand remote session" as CFString, kIOPMUserActiveLocal, &id) == kIOReturnSuccess {
+            IOPMAssertionRelease(id)
+        }
+    }
+
+    /// Prevents idle display sleep until released (the remote user's input isn't local
+    /// activity, so without this the screen would sleep mid-session).
+    static func keepAwake() -> IOPMAssertionID? {
+        var id = IOPMAssertionID(0)
+        let r = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                                            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                            "Farhand remote session" as CFString, &id)
+        return r == kIOReturnSuccess ? id : nil
+    }
+
+    /// Polls `fetch` until it returns a value or `attempts` run out (the display takes a
+    /// moment to come back after `wake()`).
+    static func waitFor<T>(attempts: Int, interval: Duration, _ fetch: () async throws -> T?) async throws -> T? {
+        for i in 0..<max(1, attempts) {
+            if let v = try await fetch() { return v }
+            if i < attempts - 1 { try await Task.sleep(for: interval) }
+        }
+        return nil
     }
 }
 
@@ -41,6 +76,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     private var cursorTimer: DispatchSourceTimer?
     private var lastSentCursor: CGPoint?
     private var displayID: CGDirectDisplayID = CGMainDisplayID()
+    private var awakeAssertion: IOPMAssertionID?
     private var nativePixels = (width: 0, height: 0)
     /// Mac clients draw their own (zero-latency) cursor; phones need it in the video.
     private var cursorInVideo = true
@@ -66,9 +102,15 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     public func startVideo(quality: FHVideoQuality, clientIsPhone: Bool) async throws -> HostVideo {
         stopVideo()
         guard permissions().screenRecording else { throw CaptureError.permissionDenied }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        DisplayPower.wake()
         let main = CGMainDisplayID()
-        guard let display = content.displays.first(where: { $0.displayID == main }) ?? content.displays.first else { throw CaptureError.noDisplay }
+        // Up to ~4 s for a sleeping display to come back and be listed.
+        guard let (content, display) = try await DisplayPower.waitFor(attempts: 16, interval: .milliseconds(250), {
+            () async throws -> (SCShareableContent, SCDisplay)? in
+            let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let d = c.displays.first(where: { $0.displayID == main }) ?? c.displays.first else { return nil }
+            return (c, d)
+        }) else { throw CaptureError.noDisplay }
         displayID = display.displayID
         cursorInVideo = clientIsPhone
         let mode = CGDisplayCopyDisplayMode(display.displayID)
@@ -106,6 +148,12 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
             try? await stream.stopCapture()
             log.info("capture start superseded by a stop; stopped it again")
             throw CancellationError()
+        }
+
+        let assertion = DisplayPower.keepAwake()
+        lock.withLock {
+            if let old = awakeAssertion { IOPMAssertionRelease(old) }
+            awakeAssertion = assertion
         }
 
         var info = FHDisplayInfo()
@@ -164,7 +212,10 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         lastBuffer = nil
         repeatTimer?.cancel(); repeatTimer = nil
         cursorTimer?.cancel(); cursorTimer = nil
+        let assertion = awakeAssertion
+        awakeAssertion = nil
         lock.unlock()
+        if let assertion { IOPMAssertionRelease(assertion) }
         if let stream { stream.stopCapture { _ in } }
     }
 

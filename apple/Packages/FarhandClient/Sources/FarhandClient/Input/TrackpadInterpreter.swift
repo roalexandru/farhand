@@ -44,6 +44,7 @@ public struct TrackpadInterpreter {
         public var pointsPerPixel: CGFloat = 0.5   // base: 1 pt of finger ≈ 2 remote px
         public var scrollGain: CGFloat = 1.6
         public var doubleTapZoom: CGFloat = 2.5   // pan mode
+        public var pointerScrollGain: CGFloat = 1 // iPad trackpad / mouse wheel scroll
         public init() {}
     }
 
@@ -215,6 +216,52 @@ public struct TrackpadInterpreter {
             lastTapEnd = t
             lastTapPoint = startCentroid
             return click(.left, count: tapCount)
+        default:
+            return []
+        }
+    }
+
+    // MARK: - pointer devices (iPad trackpad, mouse)
+
+    /// The device pointer hovered or dragged to `p` (view points). The pointer is
+    /// absolute: the remote cursor goes where the local pointer is. Pan mode sends nothing.
+    public mutating func pointer(at p: CGPoint) -> [PointerAction] {
+        guard mode != .pan else { return [] }
+        let before = cursor
+        setCursor(viewport.remotePoint(fromView: p))
+        return cursor != before ? [.move(cursor)] : []
+    }
+
+    /// A device-pointer button changed, at the current cursor. Pan mode sends nothing.
+    public func pointerButton(_ b: FHMouseButton, down: Bool, clickCount: UInt32) -> [PointerAction] {
+        guard mode != .pan else { return [] }
+        return [.button(b, down: down, at: cursor, clickCount: max(1, clickCount))]
+    }
+
+    /// Two-finger trackpad scroll or mouse wheel. `d` is the content translation since the
+    /// last call (view points; UIKit's natural direction, like a finger drag). On `.ended`,
+    /// `velocity` (points/s, same convention) seeds momentum, emitted by `tick`.
+    /// In pan mode the scroll pans the zoomed view instead.
+    public mutating func pointerScroll(_ d: CGVector, phase: FHScrollPhase, velocity: CGVector = .zero, time t: TimeInterval) -> [PointerAction] {
+        if mode == .pan {
+            guard phase == .changed else { return [] }
+            let before = viewport
+            viewport.pan(by: d)
+            return viewport != before ? [.viewportChanged] : []
+        }
+        let g = tuning.pointerScrollGain
+        switch phase {
+        case .began:
+            momentumLast = nil
+            scrollVelocity = .zero
+            return [.scroll(dx: 0, dy: 0, phase: .began)]
+        case .changed:
+            guard d.dx != 0 || d.dy != 0 else { return [] }
+            return [.scroll(dx: -d.dx * g, dy: -d.dy * g, phase: .changed)]
+        case .ended:
+            let v = CGVector(dx: -velocity.dx * g, dy: -velocity.dy * g)
+            if hypot(v.dx, v.dy) > 150 { scrollVelocity = v; momentumLast = t }
+            return [.scroll(dx: 0, dy: 0, phase: .ended)]
         default:
             return []
         }

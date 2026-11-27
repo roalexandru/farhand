@@ -191,6 +191,17 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
    - Camera use: the app scans the pairing QR code.
    - Local network use: direct LAN connections.
 
+#### iPad and iPhone Duo
+
+The iOS target is universal (`TARGETED_DEVICE_FAMILY: "1,2"` in `project.yml`). The app resizes: it sets no `UIRequiresFullScreen`, so it gets Split View, Slide Over and Stage Manager windows on iPad and adapts as iPhone Duo folds and unfolds. iPad supports all four orientations; iPhone keeps portrait and both landscapes.
+
+4. **🔑 you:** in App Store Connect, upload iPad screenshots (13-inch is required) next to the iPhone ones.
+5. **🔑 you:** under **Pricing and Availability → iPhone and iPad Apps on Apple Silicon Macs**, turn availability **off**. The Mac has its own Farhand app, and an iPad app that remote-controls the Mac it runs on would only confuse people.
+6. Not enabled yet, on purpose:
+   - **Multiple windows** (`UIApplicationSupportsMultipleScenes`). Each window could open its own session to the same Mac, and the app currently assumes one session at a time (shared `Services`, the idle timer).
+   - **Pointer lock** (relative mouse with the iPad pointer hidden). UIKit only asks the top presented view controller, and SwiftUI's `fullScreenCover` does not forward that, so it needs the session screen presented from UIKit. Until then, a trackpad or mouse works as an absolute pointer: hover moves the Mac's cursor, click and right-click (secondary click) go to the cursor, and two-finger scroll or the wheel scrolls with momentum.
+   - **System shortcuts**: iPadOS keeps ⌘Tab, ⌘Space and the Globe key for itself, so a hardware keyboard cannot send those to the Mac. Every other key and shortcut goes through.
+
 ### 2d. Versions and dependency pins
 
 - **Versions.** `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `apple/project.yml` feed both `Info.plist`s through `$(MARKETING_VERSION)` and `$(CURRENT_PROJECT_VERSION)`. Local builds stay at build 1; release builds pass the git commit count. Keep the build number growing: release only from `main` and never rewrite its history.

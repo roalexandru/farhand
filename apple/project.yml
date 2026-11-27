@@ -110,6 +110,14 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # iPad: all four, so Split View, Slide Over and Stage Manager stay available.
+        # No UIRequiresFullScreen: the app resizes (iPhone Duo, iPad windows).
+        # No UIApplicationSupportsMultipleScenes yet: one session at a time (docs/setup.md).
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     entitlements:
       path: Apps/iOS/Farhand.entitlements
       # XcodeGen writes the file from these properties. The App ID needs the Associated
@@ -121,6 +129,6 @@ targets:
       base:
         PRODUCT_NAME: Farhand
         PRODUCT_BUNDLE_IDENTIFIER: ai.pmnotes.farhand.ios
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"   # iPhone + iPad
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark

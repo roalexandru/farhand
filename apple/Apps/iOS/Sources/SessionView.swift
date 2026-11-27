@@ -23,8 +23,10 @@ struct SessionView: View {
     var body: some View {
         ZStack {
             Theme.background.ignoresSafeArea()
+            // Full height, but clear of side insets (Dynamic Island in landscape, a
+            // vertical system bar on iPhone Duo or iPad) so nothing you touch sits under them.
             Surface(model: model, keyboardUp: $keyboardUp)
-                .ignoresSafeArea(.container)
+                .ignoresSafeArea(.container, edges: .vertical)
             ConnectingOverlay(model: model).allowsHitTesting(false)
             VStack {
                 HStack(alignment: .top) {
@@ -132,7 +134,8 @@ struct SessionView: View {
     }
 }
 
-/// UIKit surface bridge; keeps the soft keyboard in sync with `keyboardUp`.
+/// UIKit surface bridge; keeps the soft keyboard in sync with `keyboardUp`
+/// (the view also stays first responder while a hardware keyboard is attached).
 struct Surface: UIViewRepresentable {
     let model: RemoteSessionModel
     @Binding var keyboardUp: Bool
@@ -140,10 +143,8 @@ struct Surface: UIViewRepresentable {
     func makeUIView(context: Context) -> TouchSurfaceView { TouchSurfaceView(model: model) }
 
     func updateUIView(_ v: TouchSurfaceView, context: Context) {
-        DispatchQueue.main.async {
-            if keyboardUp, !v.isFirstResponder { v.becomeFirstResponder() }
-            if !keyboardUp, v.isFirstResponder { v.resignFirstResponder() }
-        }
+        let up = keyboardUp
+        DispatchQueue.main.async { v.softKeyboardRequested = up }
     }
 }
 
@@ -175,43 +176,69 @@ struct SessionToolbar: View {
     var body: some View {
         VStack(spacing: 8) {
             if keyboardUp { specialKeys }
-            HStack(spacing: 6) {
-                if expanded {
-                    tool(keyboardUp ? "keyboard.chevron.compact.down" : "keyboard", "Keyboard", on: keyboardUp) { keyboardUp.toggle() }
-                    modifier("⌘", 0xE3); modifier("⌥", 0xE2); modifier("⌃", 0xE0); modifier("⇧", 0xE1)
-                    let mode = TrackpadInterpreter.Mode(rawValue: inputMode) ?? .trackpad
-                    // Cycles trackpad -> touch -> pan. The label names the current mode.
-                    tool(Self.icon(for: mode), Self.title(for: mode), on: mode == .pan) {
-                        inputMode = mode.next.rawValue
-                        UISelectionFeedbackGenerator().selectionChanged()
+            if expanded {
+                // One row where it fits; otherwise (narrow phones, the Duo's outer screen,
+                // a narrow iPad window) the modifiers move to their own row above.
+                ViewThatFits(in: .horizontal) {
+                    bar { keyboardButton; modifiers; controls }
+                    VStack(spacing: 6) {
+                        bar { modifiers }
+                        bar { keyboardButton; controls }
                     }
-                    Menu {
-                        Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
-                            Text("Auto").tag(FHQualityPreset.auto)
-                            Text("High").tag(FHQualityPreset.high)
-                            Text("Balanced").tag(FHQualityPreset.balanced)
-                            Text("Low").tag(FHQualityPreset.low)
-                        }
-                        Button(model.viewport.zoom > 1 ? "Reset zoom" : "Fit screen") { model.resetZoom() }
-                        Toggle("Show stats", isOn: $showHUD)
-                        Button("Reconnect") { model.reconnect() }
-                    } label: { icon("slider.horizontal.3") }
-                        .accessibilityLabel("Quality")
-                    Button(action: onEnd) {
-                        Text("End").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.background)
-                            .padding(.horizontal, 12).frame(height: 36)
-                            .background(Theme.danger, in: Capsule())
-                    }
-                    .accessibilityLabel("End session")
                 }
-                tool(expanded ? "chevron.down" : "chevron.up", expanded ? "Hide toolbar" : "Show toolbar") {
-                    withAnimation(.spring(duration: 0.25)) { expanded.toggle() }
-                }
+            } else {
+                bar { collapseButton }
             }
+        }
+    }
+
+    private func bar<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 6) { content() }
             .padding(6)
             .background(.ultraThinMaterial, in: Capsule())
             .environment(\.colorScheme, .dark)
+    }
+
+    private var keyboardButton: some View {
+        tool(keyboardUp ? "keyboard.chevron.compact.down" : "keyboard", "Keyboard", on: keyboardUp) { keyboardUp.toggle() }
+    }
+
+    @ViewBuilder private var modifiers: some View {
+        modifier("⌘", 0xE3); modifier("⌥", 0xE2); modifier("⌃", 0xE0); modifier("⇧", 0xE1)
+    }
+
+    private var collapseButton: some View {
+        tool(expanded ? "chevron.down" : "chevron.up", expanded ? "Hide toolbar" : "Show toolbar") {
+            withAnimation(.spring(duration: 0.25)) { expanded.toggle() }
         }
+    }
+
+    @ViewBuilder private var controls: some View {
+        let mode = TrackpadInterpreter.Mode(rawValue: inputMode) ?? .trackpad
+        // Cycles trackpad -> touch -> pan. The label names the current mode.
+        tool(Self.icon(for: mode), Self.title(for: mode), on: mode == .pan) {
+            inputMode = mode.next.rawValue
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+        Menu {
+            Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
+                Text("Auto").tag(FHQualityPreset.auto)
+                Text("High").tag(FHQualityPreset.high)
+                Text("Balanced").tag(FHQualityPreset.balanced)
+                Text("Low").tag(FHQualityPreset.low)
+            }
+            Button(model.viewport.zoom > 1 ? "Reset zoom" : "Fit screen") { model.resetZoom() }
+            Toggle("Show stats", isOn: $showHUD)
+            Button("Reconnect") { model.reconnect() }
+        } label: { icon("slider.horizontal.3") }
+            .accessibilityLabel("Quality")
+        Button(action: onEnd) {
+            Text("End").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.background)
+                .padding(.horizontal, 12).frame(height: 36)
+                .background(Theme.danger, in: Capsule())
+        }
+        .accessibilityLabel("End session")
+        collapseButton
     }
 
     private var specialKeys: some View {
