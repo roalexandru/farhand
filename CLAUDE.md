@@ -1,0 +1,129 @@
+# Farhand
+
+Farhand lets you control a Mac from an iPhone, an iPad or another Mac. Cloudflare handles signaling and TURN. Video and input travel peer to peer over WebRTC, falling back to a TURN relay. Every handshake message is signed with device keys that were paired by QR code plus a 6-digit code. There are no accounts: Sign in with Apple is optional and only links devices together.
+
+- Production: `https://farhand.pmnotes.ai`. One Cloudflare Worker serves the API (`/api/v1`), the signaling WebSockets, the QR landing page (`/pair`), the Apple app-site association, the Sparkle feed, the DMG downloads and the product website.
+- Repo: `github.com/roalexandru/farhand`. Private, but it may become open source, so write everything as if it were public.
+- Bundle IDs: `ai.pmnotes.farhand.mac` and `ai.pmnotes.farhand.ios`. Apple team `WM5L4JJN9A`.
+
+## Project rules
+
+- Never copy code from AGPL/GPL projects (RustDesk, Sunshine, …). Dependencies must be permissively licensed and pinned to exact versions: swift-protobuf, `stasel/WebRTC`, Sparkle, SwiftTerm.
+- Ask the user before any step that needs their Apple ID, signing identities or Cloudflare credentials, and document every such step in `docs/setup.md`, marked 🔑.
+- Nothing secret goes in the repo. Signing certificates, the notary profile and the Sparkle private key live in the login keychain. Worker secrets live in Cloudflare.
+- Never commit `docs/evidence/` (screenshots of the dev machine, device logs). It's gitignored.
+- Builds must have zero warnings, and `scripts/test-all.sh` must pass before you push.
+- Record each milestone in `docs/progress.md`, newest first, with the evidence. The MVP acceptance table is at the bottom of that file. Never mark a check ✅ without a measurement, and say "user-accepted" when the user accepted something that missed the limit.
+
+## Layout
+
+```
+protocol/   language-neutral contract: proto/farhand/v1/*.proto, test-vectors/*.json,
+            tools/ (Node reference generator + verifier), README.md (enough for a Windows/web client)
+worker/     Cloudflare Worker (TypeScript): src/index.ts router, auth.ts, room.ts (HostRoom
+            Durable Object), db.ts (D1), turn.ts, apple.ts; src/gen/ = generated protobuf-es (committed);
+            migrations/ (D1 schema); test/ (vitest + miniflare)
+site/       static product website (no build step), served by the Worker as static assets
+apple/      project.yml (XcodeGen; Farhand.xcodeproj is generated, never committed),
+            Package.resolved (app-level pins, committed)
+  Packages/FarhandCore    protocol (generated), crypto/identity, pairing, signaling client,
+                          WebRTC PeerSession, HostService/ClientSession, stats
+  Packages/FarhandClient  Metal video renderer, viewport, input mapping, session models
+                          (remote + terminal), design tokens, snapshot store
+  Packages/FarhandHost    ScreenCaptureKit capture, CGEvent input injection, permissions,
+                          global hotkey, PTY terminal host, sleep assertion
+  Apps/Mac                menu-bar app: host + client, onboarding, permission guide, pairing,
+                          remote window, Sparkle updater
+  Apps/iOS                client: home (paired Macs), pair sheet, session view, touch surface, terminal
+scripts/    test-all.sh, build-apps.sh, deploy-worker.sh, release-mac.sh, codegen.sh,
+            pull-iphone-metrics.sh, make-icons.swift, site/ (screenshot staging)
+docs/       plan.md (decisions), progress.md (log + MVP table), setup.md (deploy from scratch),
+            verification.md (manual test steps), security-review.md
+```
+
+## Architecture
+
+**Identity and auth.** Each device has an Ed25519 signing key and an X25519 key, both in the Keychain. Device ID = hex(SHA-256(ed25519_pub)[0..16]). The device signs a challenge from the Worker and gets back a 1-hour HMAC token (`TOKEN_SECRET`).
+
+**Pairing.** The Mac opens a short-lived pairing window and shows a QR code (`https://farhand.pmnotes.ai/pair#…`, a universal link; the secret is in the URL fragment, so it never reaches a server). The client joins and both sides derive a 6-digit SAS. The user types the code on the Mac to approve. Both sides then store each other's public key in their `TrustStore`. The host can revoke a device, and the room server kicks it.
+
+**Signaling.** A WebSocket goes to the `HostRoom` Durable Object, one room per host. Frames are protobuf. The room tracks presence and heartbeats, relays peer messages to the device's newest live socket, runs the pairing window and enforces revoke. The Worker uses WebSocket hibernation.
+
+**Sessions.** Every peer message (offer, answer, ICE, end) is a `SignedPeerMessage{body, signature}`. The Ed25519 signature covers `"farhand/v1/peer\0" ‖ body`. The verifier checks the key against the paired list, that `to == me`, a ±120 s clock window and nonce replay. Because the DTLS fingerprint sits inside the signed SDP, the server can't sit in the middle. Tampered SDP is rejected, and a test vector covers it.
+
+**Media.** ScreenCaptureKit feeds a WebRTC screencast source, encoded as H.264 by VideoToolbox (realtime, no B-frames, keyframe on PLI). The client renders through a custom `RTCVideoRenderer` → CVPixelBuffer → Metal (NV12) path with its own zoom and pan, and keeps the last frame, so the view never goes black. On a network change, the client reconnects signaling and does an ICE restart. Outgoing signaling frames are buffered while the socket is down. ICE servers come from `/api/v1/ice`: Cloudflare TURN credentials, or STUN only if TURN isn't configured. `FORCE_RELAY` (Worker var) and the client's "Always relay" setting force TURN, and the badge shows "Relayed".
+
+**Data channels.**
+- `fh-u` (unordered, no retransmits) carries pointer moves.
+- `fh-r` (reliable, ordered) carries buttons, scroll, HID keys (usage page 0x07), Unicode `TextInput`, clipboard, control messages and the terminal (`TerminalOpen/Input/Resize/Output/Exit`, ChannelMessage 40–44).
+- Terminal-only sessions (`SessionOptions.terminal_only`) work without Screen Recording permission. The host runs the user's login shell in a PTY (`PTYProcess`) with backpressure. The Mac has an "Allow terminal access" setting.
+
+**Host safety.** The Mac shows an amber overlay while it's being controlled. ⌃⌥⌘. ends a session from anywhere (Carbon hotkey). End stops the stream in under 1 s, and that's asserted in a test.
+
+**Mac permissions** (macOS 27). Screen Recording and Accessibility (now labelled "System & App Protection Override") can only be granted by a person in System Settings. `tccutil` can only reset them. `PermissionGuide.swift` shows a floating panel next to System Settings that detects grants live; adding an app to the list with + needs the admin password. Screen Recording needs "Quit & Reopen". You can't type the user's password or approve the consent sheet for them.
+
+## Commands
+
+```bash
+scripts/test-all.sh            # everything: protocol vectors (240), Worker typecheck + vitest, Swift packages,
+                               # Swift↔Worker end to end (wrangler dev), release self-test, both apps 0 warnings
+cd worker && npx vitest run    # Worker only
+swift test --package-path apple/Packages/FarhandCore   # likewise FarhandClient / FarhandHost
+cd protocol/tools && npm run verify                    # protocol vectors
+scripts/codegen.sh             # after editing protocol/proto: regenerates JS, Worker TS and Swift code
+scripts/build-apps.sh          # unsigned app builds (xcodegen + pinned Package.resolved)
+scripts/deploy-worker.sh       # Worker + site to production: D1 migrations, tests, deploy, secrets, smoke test
+```
+
+Signed device build and install on the iPhone:
+
+```bash
+cd apple && xcodegen generate
+xcodebuild -project Farhand.xcodeproj -scheme FarhandiOS -configuration Debug -destination 'generic/platform=iOS' \
+  -derivedDataPath .build/SignedDD DEVELOPMENT_TEAM=WM5L4JJN9A -allowProvisioningUpdates build
+xcrun devicectl device install app --device <udid> .build/SignedDD/Build/Products/Debug-iphoneos/Farhand.app
+```
+
+Phone session metrics (first frame, RTT, path, recovery times): `scripts/pull-iphone-metrics.sh <udid>`. They're logged on the device to `Library/Application Support/Farhand/metrics.jsonl`.
+
+## Releasing the Mac app
+
+Run this from a clean, pushed `main`, with a new version every time. Files are named by version, and the build number is the commit count.
+
+```bash
+DEVELOPMENT_TEAM=WM5L4JJN9A VERSION=0.1.2 PUBLISH=1 scripts/release-mac.sh
+```
+
+`release-mac.sh` does the following and stops at the first failure:
+1. Preflight: clean tree; the build number must be greater than every build in the live appcast; reads the live `releases.json`.
+2. Archive with pinned packages; check the pins and xcframework checksums.
+3. Export with Developer ID; verify the signature, hardened runtime and the Sparkle keys in Info.plist.
+4. Notarize and staple the app, and build the ZIP (used by Sparkle).
+5. Build the DMG (app plus an Applications shortcut), sign it, notarize and staple it, check it with `spctl`, and re-verify the app inside the mounted image.
+6. Sign the ZIP with Sparkle EdDSA, write a signed `appcast.xml` (published items plus the new one), and write `releases.json` (the website's version list).
+7. With `PUBLISH=1`, upload to R2 bucket `farhand-updates` in this order: ZIP, DMG, `releases.json`, then `appcast.xml`. Then check that every live URL matches the local file and that `/downloads/latest.dmg` redirects to the new DMG.
+
+The output goes to `apple/.build/release/<version>-<build>/`. `--preflight` runs only the checks; `--self-test` runs the helper unit tests.
+
+How the release reaches people:
+- **Installed Macs:** Sparkle (`Updater.swift`) checks `https://farhand.pmnotes.ai/appcast.xml` about once a day, or via "Check for Updates…" in the menu. It requires the EdDSA-signed feed (`SURequireSignedFeed`), verifies the ZIP's EdDSA and Developer ID signatures, and replaces the app.
+- **New users:** the website's Get Farhand section reads `/downloads/releases.json`. Its button points to the latest DMG and a table lists every version. `/downloads/latest.dmg` is a Worker redirect that works without JavaScript, so it's the link to share.
+- Never edit `appcast.xml` after it's signed. Never reuse a version. Don't release from a branch.
+- There's no CI and no GitHub releases: the signing keys are only in this Mac's keychain, and a private repo's release assets can't be downloaded by Sparkle.
+
+To install the official build on this Mac, mount the published DMG and copy the app over `/Applications/Farhand.app`. Don't run the local Debug build as the daily host.
+
+## Gotchas
+
+- In zsh, `log` is a builtin. Use `/usr/bin/log show …`.
+- XcodeGen globs the source folders, so untracked files get built. Keep the tree clean, which `release-mac.sh` also enforces.
+- The Mac app's accessibility tree has a cycle, so limit depth in any AX tooling and target the bundle ID, not the app name (the iOS Simulator app is also called Farhand).
+- Workers static assets: `run_worker_first` in `worker/wrangler.jsonc` keeps `/api/*`, `/pair*`, `/.well-known/*`, `/appcast.xml` and `/downloads/*` on the Worker code. The site CSP lives in `site/_headers`.
+- `scripts/deploy-worker.sh` refuses to deploy a config without the `r2_buckets` binding once the feed is live, because that would break updates.
+- ScreenCaptureKit only sends changed frames, so an idle screen shows a low fps. That's expected, not a regression.
+- The iOS Simulator can't open universal links. Debug builds accept the env var `FARHAND_DEBUG_INVITE` instead (`SIMCTL_CHILD_FARHAND_DEBUG_INVITE=… xcrun simctl launch`).
+- Worktrees for parallel agents live in `.claude/worktrees/`, which is gitignored.
+
+## Status
+
+The MVP acceptance checks and their evidence are in the table at the bottom of `docs/progress.md`. The Terminal feature (iPhone → Mac shell) has shipped. The Mac client has no terminal screen yet. Out of scope for the MVP: Windows, audio, file transfer, multiple monitors, the login screen, a virtual display, single-app mode.
