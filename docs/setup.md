@@ -98,6 +98,19 @@ Point the apps at it:
 
 Without TURN secrets, `/ice` falls back to STUN (`stun.cloudflare.com`). LAN and most home networks still work.
 
+### 1b. Product website (`site/`)
+
+The landing page at `https://farhand.pmnotes.ai/` is plain static HTML/CSS/JS in `site/`, with no build step and no third-party requests. The Worker serves it as Workers static assets (`"assets"` in `worker/wrangler.jsonc`). `run_worker_first` keeps `/api/*`, `/pair`, `/.well-known/*`, `/appcast.xml` and `/downloads/*` on the Worker. Any other path is a site file or a 404. `site/_headers` sets the site's CSP (`'self'` only) and caching.
+
+- **Preview:** `python3 -m http.server 8765 --directory site`, or `cd worker && npx wrangler dev`, which serves the site and the API together.
+- **Deploy:** 🔑 you. It goes out with the Worker: `scripts/deploy-worker.sh`, or `cd worker && npx wrangler deploy`. There's no separate Pages project or DNS record.
+- **Screenshots** (`site/assets/shot-*.png`) are real captures of the iOS app in the Simulator, driving a staged headless host. They never show this Mac's screen:
+  1. `scripts/site/render-demo-desktop.sh` renders `scripts/site/demo-desktop.html` (a fictional desktop) to `demo-desktop.png`.
+  2. Run the headless host with that image as its screen:
+     `FARHAND_MANUAL_HOST=/tmp/fh FARHAND_WORKER_URL=https://farhand.pmnotes.ai/api/v1 FARHAND_DEMO_FRAME=$PWD/scripts/site/demo-desktop.png FARHAND_HOST_NAME="Studio Mac" swift test --package-path apple/Packages/FarhandHost --filter ManualHostTests`
+  3. Use a fresh simulator with no pairings. Set a 9:41 status bar (`xcrun simctl status_bar <udid> override --time 9:41 --batteryState discharging --batteryLevel 100`). Launch the Debug app with the invite: `SIMCTL_CHILD_FARHAND_DEBUG_INVITE="$(cat /tmp/fh/invite.txt)" xcrun simctl launch <udid> ai.pmnotes.farhand.ios`. This hook exists only in Debug builds, which have no universal links.
+  4. Tap **Pair**. Write the code the phone shows to `/tmp/fh/code.txt`, then confirm on the phone. Connect and capture with `xcrun simctl io <udid> screenshot`. `touch /tmp/fh/stop` ends the host.
+
 ## 2. Apple
 
 The apps use bundle IDs `ai.pmnotes.farhand.mac` and `ai.pmnotes.farhand.ios`. The Mac app is Developer ID signed and notarized, and ships outside the Mac App Store. The iPhone app goes through the App Store.

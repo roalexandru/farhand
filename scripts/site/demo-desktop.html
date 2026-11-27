@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- Staged Mac desktop streamed by the headless host (FARHAND_DEMO_FRAME) for website
+     screenshots. Render: scripts/site/render-demo-desktop.sh -->
+<html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1920px;height:1080px;overflow:hidden;font:15px -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;color:#1d1f23}
+body{background:
+  radial-gradient(1200px 800px at 15% 110%,#0f766e 0%,transparent 60%),
+  radial-gradient(1000px 700px at 95% -10%,#4338ca 0%,transparent 60%),
+  radial-gradient(900px 600px at 70% 80%,#0e7490 0%,transparent 55%),
+  linear-gradient(160deg,#0b1220,#111827);}
+.menubar{height:34px;display:flex;align-items:center;gap:22px;padding:0 18px;background:rgba(20,24,32,.45);backdrop-filter:blur(20px);color:#fff;font-size:15px}
+.menubar b{font-weight:700}.sp{flex:1}.logo{width:16px;height:16px;border-radius:50%;background:#fff}
+.hand{width:18px;height:18px;border-radius:5px;background:#2DD4BF}
+.win{position:absolute;background:#fbfbfc;border-radius:14px;box-shadow:0 30px 80px rgba(0,0,0,.45),0 0 0 1px rgba(0,0,0,.08);overflow:hidden}
+.bar{height:48px;display:flex;align-items:center;gap:8px;padding:0 18px;background:#f1f2f4;border-bottom:1px solid #e3e5e8}
+.bar i{width:13px;height:13px;border-radius:50%;display:block}.bar i:nth-child(1){background:#ff5f57}.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
+.bar span{margin-left:14px;font-weight:600;color:#3a3d42}
+/* dashboard */
+.dash{left:90px;top:96px;width:1060px;height:690px}
+.dash .body{display:grid;grid-template-columns:200px 1fr;height:calc(100% - 48px)}
+.side{background:#f6f7f9;border-right:1px solid #e6e8eb;padding:18px 12px;font-size:14px;color:#555}
+.side div{padding:8px 12px;border-radius:8px;margin-bottom:2px}.side .on{background:#e1f7f3;color:#0f766e;font-weight:600}
+.main{padding:26px 30px}
+.main h1{font-size:24px;margin-bottom:4px}.main .muted{color:#7a7f87;font-size:14px;margin-bottom:22px}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:22px}
+.kpi{border:1px solid #e6e8eb;border-radius:12px;padding:16px 18px}.kpi small{color:#7a7f87}.kpi b{display:block;font-size:30px;margin:6px 0 2px}.up{color:#0f9d7a;font-size:13px;font-weight:600}
+.chart{border:1px solid #e6e8eb;border-radius:12px;padding:18px;height:300px;position:relative}
+.chart small{color:#7a7f87}
+.bars{position:absolute;left:18px;right:18px;bottom:18px;top:52px;display:flex;align-items:flex-end;gap:14px}
+.bars u{flex:1;border-radius:6px 6px 2px 2px;background:linear-gradient(#2DD4BF,#14b8a6);display:block}
+.bars u.dim{background:#cdeee8}
+/* notes */
+.notes{left:1190px;top:170px;width:620px;height:600px}
+.notes .body{padding:28px 34px;line-height:1.6}
+.notes h2{font-size:26px;margin-bottom:6px}.notes .date{color:#8a8f97;font-size:13px;margin-bottom:18px}
+.notes li{list-style:none;display:flex;gap:12px;align-items:flex-start;margin:10px 0;font-size:17px}
+.cb{width:20px;height:20px;border-radius:50%;border:2px solid #b8bcc3;flex:none;margin-top:3px}
+.cb.done{background:#2DD4BF;border-color:#2DD4BF;position:relative}.cb.done::after{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
+.strike{color:#9aa0a8;text-decoration:line-through}
+.dock{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:12px;padding:10px 14px;border-radius:24px;background:rgba(255,255,255,.18);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.22)}
+.dock em{width:62px;height:62px;border-radius:15px;display:block}
+</style></head><body>
+<div class="menubar"><span class="logo"></span><b>Atlas</b><span>File</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span><span class="sp"></span><span class="hand"></span><span>100%</span><span>Fri 27 Nov  9:41</span></div>
+
+<div class="win dash"><div class="bar"><i></i><i></i><i></i><span>Atlas — Product metrics</span></div>
+  <div class="body">
+    <div class="side"><div class="on">Overview</div><div>Activation</div><div>Retention</div><div>Revenue</div><div>Experiments</div><div>Feedback</div></div>
+    <div class="main">
+      <h1>Overview</h1><p class="muted">Last 12 weeks · all platforms</p>
+      <div class="kpis">
+        <div class="kpi"><small>Weekly active users</small><b>48,210</b><span class="up">▲ 12.4%</span></div>
+        <div class="kpi"><small>Activation rate</small><b>63.8%</b><span class="up">▲ 3.1 pts</span></div>
+        <div class="kpi"><small>Week-4 retention</small><b>41.2%</b><span class="up">▲ 1.7 pts</span></div>
+      </div>
+      <div class="chart"><small>Weekly active users</small>
+        <div class="bars"><u class="dim" style="height:38%"></u><u class="dim" style="height:44%"></u><u class="dim" style="height:41%"></u><u class="dim" style="height:50%"></u><u class="dim" style="height:55%"></u><u class="dim" style="height:53%"></u><u style="height:61%"></u><u style="height:66%"></u><u style="height:64%"></u><u style="height:74%"></u><u style="height:82%"></u><u style="height:91%"></u></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="win notes"><div class="bar"><i></i><i></i><i></i><span>Notes</span></div>
+  <div class="body">
+    <h2>Launch checklist</h2><p class="date">Friday, 27 November</p>
+    <ul>
+      <li><span class="cb done"></span><span class="strike">Final review of onboarding copy</span></li>
+      <li><span class="cb done"></span><span class="strike">Pricing page sign-off</span></li>
+      <li><span class="cb done"></span><span class="strike">Release notes drafted</span></li>
+      <li><span class="cb"></span><span>Approve the App Store build</span></li>
+      <li><span class="cb"></span><span>Send the announcement email</span></li>
+      <li><span class="cb"></span><span>Watch the metrics dashboard tonight</span></li>
+    </ul>
+  </div>
+</div>
+
+<div class="dock">
+  <em style="background:linear-gradient(135deg,#60a5fa,#2563eb)"></em>
+  <em style="background:linear-gradient(135deg,#fde68a,#f59e0b)"></em>
+  <em style="background:linear-gradient(135deg,#86efac,#16a34a)"></em>
+  <em style="background:linear-gradient(135deg,#5eead4,#0d9488)"></em>
+  <em style="background:linear-gradient(135deg,#f9a8d4,#db2777)"></em>
+  <em style="background:linear-gradient(135deg,#c4b5fd,#7c3aed)"></em>
+  <em style="background:linear-gradient(135deg,#e5e7eb,#9ca3af)"></em>
+</div>
+</body></html>

@@ -3,6 +3,15 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Product website and home-screen polish (2026-11-27) ✅ local, ⏳ deploy
+
+- **Website** in `site/`, served by the Worker at `https://farhand.pmnotes.ai/` as static assets: hero, measured numbers, how pairing works, input modes, features, security model, download (marked "coming soon") and FAQ. Dark theme with the app's tokens. No third-party requests; CSP `'self'`. Checked at 1280 px and 375 px. `wrangler dev` routing: `/` → site, `/pair`, `/api/v1/*` and AASA → Worker, unknown paths → 404. Worker tests: 66 pass. Not yet deployed.
+- **Screenshots** are real Simulator captures against the production Worker, with a staged headless host (`FARHAND_DEMO_FRAME`, see setup.md §1b), so no real screen content appears.
+- **iPhone home: duplicate Macs hidden.** Re-pairing a Mac (new identity) left the old entry as an offline duplicate. The list now shows one card per name and platform: the online one, else the most recently seen, else the newest pairing (`ClientDirectory.dedupedByName`, `HostDedupeTests`). Hidden entries stay trusted.
+- **iPhone home: last screen on the card.** A snapshot saved at the end of a session didn't appear until relaunch, because the row compared equal and SwiftUI skipped the redraw. `HostRow.snapshotDate` fixes that, and the home screen reloads it when a session closes. The card was redesigned: the snapshot fills the card (still downscaled and blurred, F-12), with a status pill, the name over a gradient, and "Last seen …" when offline.
+- DEBUG-only `FARHAND_DEBUG_INVITE` launch variable on iOS, because Simulator builds can't open universal links.
+- FarhandClient: 71 tests pass. `build-apps.sh`: both apps build with 0 warnings.
+
 ## Worker deployed to production (2026-11-27) ✅
 
 - **Deploy from scratch:** `scripts/deploy-worker.sh`, run after `wrangler login`. No other manual steps.

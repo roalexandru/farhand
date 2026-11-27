@@ -40,3 +40,6 @@ xcuserdata/
 build/
 DerivedData/
 .swiftpm/
+
+# Claude Code agent worktrees (local only)
+.claude/worktrees/

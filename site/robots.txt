@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+Disallow: /pair
+Disallow: /api/
