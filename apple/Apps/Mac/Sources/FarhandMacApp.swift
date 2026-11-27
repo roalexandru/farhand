@@ -76,6 +76,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.accessory)
             let s = AppServices.shared
             s.host.start()
+            s.updater.activity = {
+                let host = s.host
+                let pairing: Bool
+                switch host.pairing {
+                case .showingCode, .confirming: pairing = true
+                default: pairing = false
+                }
+                return IdleInstallGate.Activity(
+                    hostingSession: host.session != .idle, terminalSession: host.terminalActive, pairing: pairing,
+                    windowsOpen: AppActivation.shared.hasOpenWindows, guideOpen: PermissionGuide.shared.isActive)
+            }
             s.updater.start()
             if UserDefaults.standard.bool(forKey: "guide.resumeAccessibility") {
                 PermissionGuide.shared.resumeIfNeeded()   // back from the Screen Recording relaunch

@@ -156,6 +156,8 @@ struct RemoteWindow: View {
 final class AppActivation {
     static let shared = AppActivation()
     private var open = 0
+    /// Any Farhand window is on screen (the user is in the middle of something).
+    var hasOpenWindows: Bool { open > 0 }
 
     func windowOpened() {
         open += 1

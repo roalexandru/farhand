@@ -107,7 +107,7 @@ DEVELOPMENT_TEAM=WM5L4JJN9A VERSION=0.1.2 PUBLISH=1 scripts/release-mac.sh
 The output goes to `apple/.build/release/<version>-<build>/`. `--preflight` runs only the checks; `--self-test` runs the helper unit tests.
 
 How the release reaches people:
-- **Installed Macs:** Sparkle (`Updater.swift`) checks `https://farhand.pmnotes.ai/appcast.xml` about once a day, or via "Check for Updates…" in the menu. It requires the EdDSA-signed feed (`SURequireSignedFeed`), verifies the ZIP's EdDSA and Developer ID signatures, and replaces the app.
+- **Installed Macs:** Sparkle (`Updater.swift`) checks `https://farhand.pmnotes.ai/appcast.xml` about once a day, or via "Check for Updates…" in the menu. It requires the EdDSA-signed feed (`SURequireSignedFeed`), verifies the ZIP's EdDSA and Developer ID signatures, and replaces the app. Downloaded updates install once the app has been idle for 2 minutes (no hosted session, terminal, pairing, open window or setup guide: `IdleInstallGate`), then it relaunches; quitting also installs.
 - **New users:** the website's Get Farhand section reads `/downloads/releases.json`. Its button points to the latest DMG and a table lists every version. `/downloads/latest.dmg` is a Worker redirect that works without JavaScript, so it's the link to share.
 - Never edit `appcast.xml` after it's signed. Never reuse a version. Don't release from a branch.
 - There's no CI and no GitHub releases: the signing keys are only in this Mac's keychain, and a private repo's release assets can't be downloaded by Sparkle.
