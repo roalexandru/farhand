@@ -76,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             s.host.start()
             s.updater.start()
             if !UserDefaults.standard.bool(forKey: "onboarding.done") || !s.host.permissions.allGranted {
-                DispatchQueue.main.async { OpenWindowBridge.open?("onboarding") }
+                OpenWindowBridge.request("onboarding")
             }
         }
     }
@@ -91,7 +91,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// Lets AppKit code open SwiftUI windows by id.
 @MainActor
 enum OpenWindowBridge {
-    static var open: ((String) -> Void)?
+    /// Windows asked for before SwiftUI handed over `openWindow` (at launch the
+    /// menu bar label may appear after applicationDidFinishLaunching).
+    private static var pending: [String] = []
+
+    static var open: ((String) -> Void)? {
+        didSet {
+            guard let open, !pending.isEmpty else { return }
+            let ids = pending
+            pending = []
+            for id in ids { open(id) }
+        }
+    }
+
+    static func request(_ id: String) {
+        if let open { open(id) } else if !pending.contains(id) { pending.append(id) }
+    }
 }
 
 @main
