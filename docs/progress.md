@@ -212,3 +212,7 @@ bottom tracks each acceptance check and the evidence for it.
   - Check 2 (LAN): first frame 1106 / 1004 / 793 ms, all under 2 s. 5G was not measured (the simulator uses this Mac's network).
   - Check 5: 1920x1080 H.264, 54.9–56 fps steady (one 5 s sample read 89 fps), 0 dropped frames, direct path, estimated latency 22–58 ms. This is the app's own estimate (RTT + decode + pipeline), not glass-to-glass. The client and host share one machine, so network latency is close to zero.
   - Found in passing: after a successful re-pair, the red "list of paired devices was changed outside Farhand and was discarded" warning stays on the iOS home screen.
+- 2026-11-27 21:07 (check 6 re-test by the user on the physical iPhone; Mac release 0.1.0-37, iPhone build from `terminal`), read from the phone's metrics.jsonl:
+  - Cellular → Wi-Fi: recovered in **1305 ms** (ICE answer 1129 ms, connected 1174 ms, first frame 1305 ms). Pass.
+  - Wi-Fi → cellular (path change): recovered in **7015 ms**. The restart answer arrived at 1257 ms, but the first frame only came at 7015 ms over a TURN relay (cellular, `relayed`, RTT 88 ms). Over the 5 s limit, and slower than the earlier 5.9 s. Most of the time is spent after the answer, waiting for ICE to connect through the relay, which points at relay candidate gathering/checks on the new cellular path, not at signaling.
+  - A third "recovery" of 7 ms at 19:07:38 is a spurious path-change event right after.
