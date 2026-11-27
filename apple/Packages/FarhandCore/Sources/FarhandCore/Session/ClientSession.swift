@@ -61,6 +61,9 @@ public final class ClientSession: NSObject, @unchecked Sendable {
     private var lastPathSignature = ""
     private var moveSeq: UInt32 = 0
     private var restarting = false
+    /// When the host answered the current ICE restart; nil until it does.
+    private var restartAnsweredAt: Date?
+    private var linkFailed = false
     /// framesDecoded at the previous stats sample, to spot media flowing while reconnecting.
     private var lastFramesDecoded: Int64?
     private var heartbeatID: UInt64 = 0
@@ -233,6 +236,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
     private func iceRestart(reason: String) {
         guard let ps = peerSession, !restarting, timings.answerReceived != nil else { return }
         restarting = true
+        restartAnsweredAt = nil
         log.info("ICE restart: \(reason, privacy: .public)")
         if timings.lastRecoveryStarted == nil { timings.lastRecoveryStarted = Date() }
         phase = .reconnecting
@@ -259,12 +263,30 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         }
         restartTimer = t
         queue.asyncAfter(deadline: .now() + 30, execute: t)
-        // Retry the restart every 4 s while still disconnected.
+        scheduleRestartCheck()
+    }
+
+    /// Checks every 4 s while reconnecting. A new restart only goes out when this one
+    /// is stuck: unanswered (offer or answer lost), failed, or answered long ago. Restarting
+    /// while ICE is still checking the new path throws that progress away, which is what
+    /// pushed Wi-Fi → cellular recovery past 5 s (queue).
+    private func scheduleRestartCheck() {
         queue.asyncAfter(deadline: .now() + 4) { [weak self] in
             guard let self, case .reconnecting = self.phase else { return }
-            self.restarting = false
-            self.iceRestart(reason: "retry")
+            let answeredAgo = self.restartAnsweredAt.map { Date().timeIntervalSince($0) }
+            if Self.shouldRetryRestart(answeredAgo: answeredAgo, linkFailed: self.linkFailed) {
+                self.restarting = false
+                self.iceRestart(reason: "retry")
+            } else {
+                self.scheduleRestartCheck()
+            }
         }
+    }
+
+    static func shouldRetryRestart(answeredAgo: TimeInterval?, linkFailed: Bool) -> Bool {
+        if linkFailed { return true }
+        guard let answeredAgo else { return true }
+        return answeredAgo >= 8
     }
 
     private func recovered(_ session: PeerSession) {
@@ -320,6 +342,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
                 phase = .connecting("Connecting video…")
             }
             let isRestart = restarting
+            if isRestart { restartAnsweredAt = Date() }
             Task {
                 do {
                     try await ps.applyAnswer(sdp: a.sdp)
@@ -437,6 +460,7 @@ extension ClientSession: PeerSessionDelegate {
         guard session === peerSession else { return }
         switch state {
         case .connected:
+            linkFailed = false
             recovered(session)
         case .disconnected:
             // Brief blips are common; restart if not back within a second.
@@ -445,6 +469,8 @@ extension ClientSession: PeerSessionDelegate {
                 if case .live = self.phase { self.iceRestart(reason: "disconnected") }
             }
         case .failed:
+            // While a restart is in flight, the next 4 s check sees this and retries.
+            linkFailed = true
             iceRestart(reason: "failed")
         case .closed:
             if case .live = phase { teardown(sendEnd: false, phase: .ended(.unspecified)) }

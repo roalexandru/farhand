@@ -115,6 +115,19 @@ final class SessionStatsTests: XCTestCase {
 /// After a Wi-Fi <-> 5G switch WebRTC can move paths without leaving "connected";
 /// the client must leave "Reconnecting…" once frames flow again.
 final class MediaRecoveryRuleTests: XCTestCase {
+    /// The 5.8 s Wi-Fi → cellular recovery: a retry 4 s in threw away an answered
+    /// restart whose ICE was still checking the new path.
+    func testAnsweredRestartIsGivenTimeBeforeRetry() {
+        XCTAssertFalse(ClientSession.shouldRetryRestart(answeredAgo: 2, linkFailed: false))
+        XCTAssertFalse(ClientSession.shouldRetryRestart(answeredAgo: 7.9, linkFailed: false))
+    }
+
+    func testUnansweredFailedOrStaleRestartRetries() {
+        XCTAssertTrue(ClientSession.shouldRetryRestart(answeredAgo: nil, linkFailed: false), "offer or answer lost")
+        XCTAssertTrue(ClientSession.shouldRetryRestart(answeredAgo: 2, linkFailed: true), "ICE failed")
+        XCTAssertTrue(ClientSession.shouldRetryRestart(answeredAgo: 8, linkFailed: false), "answered but stuck")
+    }
+
     func testFramesOnConnectedLinkMeanRecovered() {
         XCTAssertTrue(ClientSession.mediaRecovered(previousFrames: 100, frames: 120, linkConnected: true))
     }
