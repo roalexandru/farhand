@@ -398,7 +398,7 @@ final class GuidePanel: NSPanel, NSDraggingSource {
 
     private func startDrag(from down: NSEvent) {
         guard let content = contentView else { return }
-        let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
+        let item = NSDraggingItem(pasteboardWriter: AppBundlePasteboardWriter())
         let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         let p = content.convert(down.locationInWindow, from: nil)
         item.setDraggingFrame(NSRect(x: p.x - 24, y: p.y - 24, width: 48, height: 48), contents: icon)
@@ -407,6 +407,26 @@ final class GuidePanel: NSPanel, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession,
                          sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? [.copy, .link, .generic] : []
+        context == .outsideApplication ? [.copy, .link, .generic, .private] : []
+    }
+}
+
+/// Offers the bundle the way Finder does: a file URL plus the legacy filenames
+/// list, which the System Settings privacy lists look for.
+final class AppBundlePasteboardWriter: NSObject, NSPasteboardWriting {
+    static let filenames = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+    private let url = Bundle.main.bundleURL
+
+    func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+        [.fileURL, Self.filenames, .string]
+    }
+
+    func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        switch type {
+        case .fileURL: return url.absoluteString
+        case Self.filenames: return [url.path]
+        case .string: return url.path
+        default: return nil
+        }
     }
 }
