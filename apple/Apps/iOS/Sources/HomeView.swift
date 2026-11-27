@@ -6,6 +6,7 @@ struct HomeView: View {
     @EnvironmentObject var directory: ClientDirectory
     @State private var scanning = false
     @State private var active: TrustedPeer?
+    @State private var terminal: TrustedPeer?
     @AppStorage("forceRelay") private var forceRelay = false
     @AppStorage("swapCtrlCmd") private var swapCtrlCmd = false
     @Environment(\.scenePhase) private var scenePhase
@@ -21,7 +22,11 @@ struct HomeView: View {
                         ForEach(directory.hosts) { row in
                             Button { active = row.peer } label: { HostCard(row: row) }
                                 .buttonStyle(.plain)
+                                .overlay(alignment: .bottomTrailing) {
+                                    TerminalCardButton { terminal = row.peer }.padding(.trailing, 40).padding(.bottom, 16)
+                                }
                                 .contextMenu {
+                                    Button { terminal = row.peer } label: { Label("Open Terminal", systemImage: "terminal") }
                                     Button("Forget", role: .destructive) { directory.forget(row.peer) }
                                 }
                         }
@@ -36,6 +41,10 @@ struct HomeView: View {
                 }
                 .padding(20)
             }
+            .fullScreenCover(item: $terminal) { peer in
+                TerminalScreen(model: makeTerminalModel(peer)) { terminal = nil }
+            }
+            .modifier(TerminalDemoLaunch())
             .background(Theme.background.ignoresSafeArea())
             .navigationTitle("Farhand")
             .toolbar {
@@ -86,6 +95,12 @@ struct HomeView: View {
         o.forceRelay = forceRelay
         o.swapCtrlCmd = swapCtrlCmd
         return directory.makeSession(for: peer, options: o)
+    }
+
+    private func makeTerminalModel(_ peer: TrustedPeer) -> TerminalSessionModel {
+        var o = FHSessionOptions()
+        o.forceRelay = forceRelay
+        return TerminalSessionModel(host: peer, identity: directory.identity, api: directory.api(for: peer.apiBase), options: o)
     }
 
     private var empty: some View {

@@ -260,7 +260,7 @@ TeamIdentifier=ABCDE12345"
   no check_plist_value "$t/Info.plist" SUPublicEDKey abc
 
   echo "Package.resolved pins"
-  eq "$(resolved_pins "$ROOT/apple/Package.resolved" | awk '{print $1}' | sort | tr '\n' ' ')" "sparkle swift-protobuf webrtc "
+  eq "$(resolved_pins "$ROOT/apple/Package.resolved" | awk '{print $1}' | sort | tr '\n' ' ')" "sparkle swift-argument-parser swift-protobuf swiftterm webrtc "
   # Fake SourcePackages dir: checkouts at the pinned revisions with the recorded checksums.
   local sp="$t/sp" id rev d
   while read -r id rev; do

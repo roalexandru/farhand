@@ -11,8 +11,9 @@ final class ControlledOverlay {
 
     /// `hotkeyAvailable` is false when the emergency shortcut failed to register (F-11);
     /// the pill then points at the menu bar instead of advertising a dead shortcut.
-    func show(deviceName: String, hotkeyAvailable: Bool) {
-        let view = NSHostingView(rootView: ControlledPill(deviceName: deviceName, hotkeyAvailable: hotkeyAvailable))
+    /// `terminal`: a shell from that device is open on this Mac (Terminal).
+    func show(deviceName: String, terminal: Bool = false, hotkeyAvailable: Bool) {
+        let view = NSHostingView(rootView: ControlledPill(deviceName: deviceName, terminal: terminal, hotkeyAvailable: hotkeyAvailable))
         view.frame.size = view.fittingSize
         let p = panel ?? NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.contentView = view
@@ -37,11 +38,17 @@ final class ControlledOverlay {
 
 struct ControlledPill: View {
     let deviceName: String
+    var terminal = false
     let hotkeyAvailable: Bool
     var body: some View {
         HStack(spacing: 8) {
-            Circle().fill(Theme.background).frame(width: 7, height: 7)
-            Text("Controlled from \(deviceName)").font(.system(size: 12, weight: .semibold))
+            if terminal {
+                Image(systemName: "terminal.fill").font(.system(size: 10, weight: .bold))
+            } else {
+                Circle().fill(Theme.background).frame(width: 7, height: 7)
+            }
+            Text(terminal ? "Terminal open from \(deviceName)" : "Controlled from \(deviceName)")
+                .font(.system(size: 12, weight: .semibold))
             // The hotkey ends the session and pauses hosting, hence "stop" rather than "end".
             Text(hotkeyAvailable ? "· \(GlobalHotkey.displayString) to stop" : "· End from the menu bar")
                 .font(.system(size: 12)).opacity(0.75)

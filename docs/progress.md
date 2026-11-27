@@ -3,6 +3,15 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Terminal: a shell on the Mac from the iPhone (2026-11-27) ✅ automated, ⏳ hardware
+
+- **What:** a full-screen terminal into the paired Mac, over the same signed, DTLS-protected WebRTC session (no SSH, no open ports). Open it with the terminal button on a host card (or the card's context menu → Open Terminal).
+- **Protocol:** `TerminalOpen/Input/Resize/Output/Exit` (ChannelMessage 40–44, reliable `fh-r`) and `SessionOptions.terminal_only`. A terminal-only session starts no capture and sends no video, so it works without Screen Recording permission and ignores pointer/keyboard/clipboard input. Documented in protocol/README.md §6 (Terminal); 7 new channel vectors plus `offer_terminal_only`; `protocol/tools` verifies 240/240.
+- **Mac host:** the user's login shell (`getpwuid` → `pw_shell`, fallback `/bin/zsh`, argv0 `-zsh`) in their home folder on a forkpty PTY, with a clean environment (`TERM` from the client, `COLORTERM=truecolor`, UTF-8 `LANG`/`LC_CTYPE`, `IUTF8`). Output is coalesced (≤16 KiB / ~8 ms); PTY reads pause while the data channel has >1 MiB queued. Every stop path (End on either side, the emergency hotkey, Pause, Revoke, a replacing session, timeouts) hangs up the shell: SIGHUP to every process in its session, SIGKILL after 1 s. New setting **Allow terminal access** (Settings → This Mac, on by default; stored in the authenticated trust store like Pause); turning it off hangs up a running terminal. The amber indicator reads "Terminal open from …".
+- **iPhone:** SwiftTerm 1.11.2 (MIT, exact pin) themed with Farhand's tokens (16-colour palette from teal/amber/danger on 0x0B0D10, teal caret, SF Mono 13 pt, pinch to resize), a slim top bar (host, status dot, Relayed badge, Done), a key row above the keyboard (esc, sticky ctrl, tab, repeating arrows, | ~ / -, paste, hide keyboard) and a calm exit card with Reconnect. Debug builds: launch with `-FarhandTerminalDemo` for a local pretend shell.
+- **Tests:** FarhandCore 126 (7 new: loopback terminal-only session piping bytes with screen permissions missing, refusal when turned off, replace, hotkey/pause/revoke/client-end hang-up, validation), FarhandHost 42 (10 new against a real PTY: output + exit status 3, cwd/env/tty, resize via SIGWINCH, input, 128+signal, chunking, hang-up kills a job-control background job, login shell), FarhandClient 76 (9 new: open with view size, piping both ways, chunked paste, exit/reconnect, timeouts). Zero-warning Release Mac and Debug iOS-simulator builds.
+- **Not done:** end-to-end against a real paired iPhone and Mac; the Mac client has no Terminal screen yet (iOS first). iOS suspends a backgrounded app, so the host's liveness check ends a terminal session about 12 s after you leave the app.
+
 ## Worker deployed to production (2026-11-27) ✅
 
 - **Deploy from scratch:** `scripts/deploy-worker.sh`, run after `wrangler login`. No other manual steps.

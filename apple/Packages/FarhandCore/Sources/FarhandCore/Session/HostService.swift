@@ -984,6 +984,16 @@ public final class HostService: NSObject, @unchecked Sendable {
         delegateQueue.async { self.delegate?.hostService(self, terminalDidChange: false) }
     }
 
+    /// Hangs up the current session's terminal, if any, and tells the client why
+    /// (e.g. terminal access was just turned off). The session itself stays up.
+    public func closeTerminal(reason: String) {
+        queue.async {
+            guard self.terminal != nil else { return }
+            self.closeTerminalLocked()
+            self.peerSession?.send(Channel.terminalExit(status: -1, reason: reason))
+        }
+    }
+
     /// True while the current session has a terminal open (tests).
     var hasTerminalForTests: Bool { queue.sync { terminal != nil } }
 
