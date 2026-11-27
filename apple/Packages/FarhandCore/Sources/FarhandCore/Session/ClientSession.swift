@@ -61,6 +61,8 @@ public final class ClientSession: NSObject, @unchecked Sendable {
     private var lastPathSignature = ""
     private var moveSeq: UInt32 = 0
     private var restarting = false
+    /// framesDecoded at the previous stats sample, to spot media flowing while reconnecting.
+    private var lastFramesDecoded: Int64?
     private var heartbeatID: UInt64 = 0
     /// Tests turn this off to simulate a client that dies without saying goodbye.
     var heartbeatEnabled = true
@@ -277,6 +279,24 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         }
     }
 
+    /// WebRTC often moves to a new path on its own after a network switch (continual
+    /// gathering) without the connection ever leaving "connected", so neither a fresh
+    /// connected event nor the restart's answer ends the reconnect. Frames decoding
+    /// on a connected link is proof enough (queue).
+    private func checkMediaRecovery(_ ps: PeerSession, framesDecoded: Int64) {
+        defer { lastFramesDecoded = framesDecoded }
+        guard ps === peerSession, case .reconnecting = phase else { return }
+        if Self.mediaRecovered(previousFrames: lastFramesDecoded, frames: framesDecoded, linkConnected: ps.isConnected) {
+            log.info("recovered: frames flowing on a connected link")
+            recovered(ps)
+        }
+    }
+
+    static func mediaRecovered(previousFrames: Int64?, frames: Int64, linkConnected: Bool) -> Bool {
+        guard linkConnected, let prev = previousFrames else { return false }
+        return frames > prev
+    }
+
     private func sendSigned(_ kind: FHPeerMessageBody.OneOf_Kind) {
         let body = PeerMessages.body(from: identity.deviceID, to: host.deviceID, sessionID: sessionID, kind: kind)
         guard let wire = try? PeerMessages.sign(body, with: identity) else { return }
@@ -363,6 +383,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
             }
             Task {
                 let s = await ps.stats()
+                self.queue.async { self.checkMediaRecovery(ps, framesDecoded: s.framesDecoded) }
                 self.delegateQueue.async { self.delegate?.client(self, didUpdate: s) }
             }
         }

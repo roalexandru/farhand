@@ -111,3 +111,20 @@ final class SessionStatsTests: XCTestCase {
         XCTAssertEqual(s.avgEncodeMs!, 4, accuracy: 0.01)
     }
 }
+
+/// After a Wi-Fi <-> 5G switch WebRTC can move paths without leaving "connected";
+/// the client must leave "Reconnecting…" once frames flow again.
+final class MediaRecoveryRuleTests: XCTestCase {
+    func testFramesOnConnectedLinkMeanRecovered() {
+        XCTAssertTrue(ClientSession.mediaRecovered(previousFrames: 100, frames: 120, linkConnected: true))
+    }
+    func testNoNewFramesIsNotRecovered() {
+        XCTAssertFalse(ClientSession.mediaRecovered(previousFrames: 120, frames: 120, linkConnected: true))
+    }
+    func testFramesWithoutConnectedLinkIsNotRecovered() {
+        XCTAssertFalse(ClientSession.mediaRecovered(previousFrames: 100, frames: 130, linkConnected: false))
+    }
+    func testFirstSampleHasNoBaseline() {
+        XCTAssertFalse(ClientSession.mediaRecovered(previousFrames: nil, frames: 130, linkConnected: true))
+    }
+}
