@@ -49,6 +49,12 @@ final class HostController: NSObject, ObservableObject {
     }
     /// A terminal is open in the current session (the overlay and menu say so).
     @Published private(set) var terminalActive = false
+    /// The session pill was clicked away for the current session (the menu bar item
+    /// still shows the session). Reset by anything that changes what's going on.
+    @Published private(set) var bannerHidden = false
+    /// The session the pill was hidden for ("deviceID|start"), so a new session or
+    /// another device always shows it again.
+    private var bannerHiddenFor: String?
     /// The pause came from the emergency hotkey (shown in the menu until resumed).
     @Published private(set) var pausedByHotkey = false
     /// Why the emergency hotkey couldn't be registered; nil when it works.
@@ -242,6 +248,8 @@ final class HostController: NSObject, ObservableObject {
         case .idle:
             sleep.end()
             terminalActive = false
+            bannerHiddenFor = nil
+            bannerHidden = false
             overlay?.hide()
             statsTimer?.invalidate()
             statsTimer = nil
@@ -251,14 +259,45 @@ final class HostController: NSObject, ObservableObject {
 }
 
 extension HostController {
-    /// The amber "being controlled" pill, also for terminal sessions.
+    /// The amber "being controlled" pill, also for terminal sessions. Stays tucked in the
+    /// menu bar if the person hid it for this same session.
     fileprivate func showOverlay(_ peer: TrustedPeer) {
-        if overlay == nil { overlay = ControlledOverlay() }
-        overlay?.show(deviceName: peer.name, terminal: terminalActive, hotkeyAvailable: hotkeyProblem == nil)
+        if overlay == nil {
+            let o = ControlledOverlay()
+            o.onClick = { [weak self] in self?.hideBanner() }
+            overlay = o
+        }
+        let key = sessionKey
+        if bannerHiddenFor != nil && bannerHiddenFor != key { bannerHiddenFor = nil }
+        bannerHidden = bannerHiddenFor != nil
+        overlay?.show(deviceName: peer.name, terminal: terminalActive, hotkeyAvailable: hotkeyProblem == nil,
+                      visible: !bannerHidden)
     }
 
     fileprivate func applyTerminal(_ active: Bool) {
+        // A shell opening is more access than before: show the pill again.
+        if active && !terminalActive { bannerHiddenFor = nil }
         terminalActive = active
+        if case .live(let peer, _) = session { showOverlay(peer) }
+    }
+
+    /// Identifies the live session; nil when there isn't one.
+    private var sessionKey: String? {
+        if case .live(let peer, let since) = session { return "\(peer.deviceID)|\(since.timeIntervalSince1970)" }
+        return nil
+    }
+
+    /// The pill was clicked: tuck it into the menu bar for the rest of this session.
+    func hideBanner() {
+        guard let key = sessionKey else { return }
+        bannerHiddenFor = key
+        bannerHidden = true
+        overlay?.collapse()
+    }
+
+    /// "Show Session Banner" in the menu.
+    func showBanner() {
+        bannerHiddenFor = nil
         if case .live(let peer, _) = session { showOverlay(peer) }
     }
 }

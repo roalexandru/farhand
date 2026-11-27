@@ -23,6 +23,10 @@ struct MenuContent: View {
                 .tint(Theme.controlled)
                 .padding(.horizontal, 8).padding(.vertical, 4)
             }
+            if host.isLive && host.bannerHidden {
+                Button { host.showBanner() } label: { MenuRowLabel("Show Session Banner", symbol: "rectangle.topthird.inset.filled") }
+                    .buttonStyle(MenuRowStyle())
+            }
             Button { host.paused.toggle() } label: {
                 MenuRowLabel("Pause remote control", checked: host.paused)
             }

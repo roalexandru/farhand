@@ -73,6 +73,8 @@ targets:
         SUFeedURL: https://farhand.pmnotes.ai/appcast.xml
         SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
         SUEnableAutomaticChecks: true
+        # Download and install updates without asking (installed when Farhand quits or relaunches).
+        SUAutomaticallyUpdate: true
         # F-39: only accept an appcast carrying a valid EdDSA signature from SUPublicEDKey,
         # and verify the archive before extracting it.
         SURequireSignedFeed: true

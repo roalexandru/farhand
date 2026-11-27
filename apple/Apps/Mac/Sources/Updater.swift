@@ -18,7 +18,25 @@ final class Updater {
 
     func start() {
         guard isConfigured, controller == nil else { return }
-        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: delegate, userDriverDelegate: nil)
+        let c = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: delegate, userDriverDelegate: nil)
+        // Info.plist (SUAutomaticallyUpdate) is only the default: an install where the box
+        // in Sparkle's update alert was unticked keeps that choice in its defaults. Turn
+        // automatic updates on once for every install; later changes are respected.
+        if !UserDefaults.standard.bool(forKey: Self.autoUpdateMigratedKey) {
+            c.updater.automaticallyChecksForUpdates = true
+            c.updater.automaticallyDownloadsUpdates = true
+            UserDefaults.standard.set(true, forKey: Self.autoUpdateMigratedKey)
+        }
+        c.startUpdater()
+        controller = c
+    }
+
+    private static let autoUpdateMigratedKey = "updates.autoInstallDefaultApplied"
+
+    /// Settings ▸ About: "Install updates automatically".
+    var automaticallyInstalls: Bool {
+        get { controller?.updater.automaticallyDownloadsUpdates ?? false }
+        set { controller?.updater.automaticallyDownloadsUpdates = newValue }
     }
 
     func checkForUpdates() { controller?.checkForUpdates(nil) }

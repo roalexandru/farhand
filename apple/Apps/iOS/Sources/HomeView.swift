@@ -24,7 +24,9 @@ struct HomeView: View {
                             Button { active = row.peer } label: { HostCard(row: row) }
                                 .buttonStyle(.plain)
                                 .overlay(alignment: .bottomTrailing) {
-                                    TerminalCardButton { terminal = row.peer }.padding(.trailing, 40).padding(.bottom, 16)
+                                    TerminalCardButton { terminal = row.peer }
+                                        .padding(.trailing, HostCard.inset + HostCard.chevronSize + 8)
+                                        .padding(.bottom, HostCard.inset)
                                 }
                                 .contextMenu {
                                     Button { terminal = row.peer } label: { Label("Open Terminal", systemImage: "terminal") }
@@ -120,6 +122,10 @@ struct HomeView: View {
 
 struct HostCard: View {
     let row: ClientDirectory.HostRow
+    /// The card's content inset and its chevron's size; the terminal button laid over
+    /// the card (HomeView) sits just left of the chevron using these.
+    static let inset: CGFloat = 16
+    static let chevronSize: CGFloat = 30
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -138,10 +144,10 @@ struct HostCard: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 30, height: 30)
+                    .frame(width: Self.chevronSize, height: Self.chevronSize)
                     .background(.white.opacity(0.14), in: Circle())
             }
-            .padding(16)
+            .padding(Self.inset)
         }
         .frame(height: 190)
         .overlay(alignment: .topLeading) { statusPill.padding(12) }

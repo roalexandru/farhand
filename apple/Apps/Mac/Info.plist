@@ -30,6 +30,8 @@
 	<string>© 2026 pmnotes.ai</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Farhand sends your screen to devices you paired so they can control this Mac.</string>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>

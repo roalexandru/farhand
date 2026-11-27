@@ -522,15 +522,17 @@ struct RepeatKey<Label: View>: View {
 struct TerminalCardButton: View {
     var action: () -> Void
 
+    /// Same size and shape as HostCard's chevron, so the two read as a pair.
+    static let size: CGFloat = 30
+
     var body: some View {
         Button(action: action) {
             Image(systemName: "terminal.fill")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.accent)
-                .frame(width: 34, height: 32)
-                .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.accent.opacity(0.25)))
-                .contentShape(Rectangle())
+                .frame(width: Self.size, height: Self.size)
+                .background(.white.opacity(0.14), in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(KeyPressStyle())
         .accessibilityLabel("Open Terminal")

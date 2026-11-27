@@ -243,6 +243,7 @@ private struct PrivacySettings: View {
 private struct AboutSettings: View {
     @EnvironmentObject var directory: ClientDirectory
     private let updater = AppServices.shared.updater
+    @State private var autoInstall = AppServices.shared.updater.automaticallyInstalls
 
     var body: some View {
         Form {
@@ -261,6 +262,13 @@ private struct AboutSettings: View {
                     .disabled(!updater.isConfigured)
                 }
                 .padding(.vertical, 4)
+                Toggle("Install updates automatically", isOn: Binding(get: { autoInstall }, set: { on in
+                    updater.automaticallyInstalls = on
+                    autoInstall = updater.automaticallyInstalls
+                }))
+                .disabled(!updater.isConfigured)
+            } footer: {
+                footer("Updates download in the background and install the next time Farhand restarts.")
             }
             Section {
                 LabeledContent("Device name", value: directory.deviceName)
