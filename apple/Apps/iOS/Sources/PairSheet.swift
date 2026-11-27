@@ -4,7 +4,8 @@ import FarhandCore
 import SwiftUI
 import UIKit
 
-/// Scan the Mac's QR, then show the matching code while the Mac approves.
+/// Scan the Mac's QR (or confirm a link-opened invite), then show the code the user
+/// types on the Mac to approve.
 struct PairSheet: View {
     @EnvironmentObject var directory: ClientDirectory
     @Binding var isPresented: Bool
@@ -15,32 +16,52 @@ struct PairSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
-                switch directory.pairing {
-                case .idle, .failed, .rejected:
-                    if startScanning { scanner } else { Spacer() }
-                    if case .failed(let m) = directory.pairing { Text(m).foregroundStyle(Theme.danger).multilineTextAlignment(.center) }
-                    if case .rejected = directory.pairing { Text("The Mac rejected the pairing.").foregroundStyle(Theme.danger) }
-                    if let error { Text(error).foregroundStyle(Theme.danger) }
-                case .connecting, .waitingForHost:
-                    Spacer()
-                    ProgressView().tint(Theme.accent)
-                    Text("Contacting your Mac…").foregroundStyle(Theme.textSecondary)
-                    Spacer()
-                case .showCode(let sas):
-                    Spacer()
-                    Text("Check your Mac shows").font(Theme.body(16)).foregroundStyle(Theme.textSecondary)
-                    Text(sas.count == 6 ? "\(sas.prefix(3)) \(sas.suffix(3))" : sas)
-                        .font(.system(size: 48, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Theme.accent)
-                        .accessibilityIdentifier("sas-code")
-                    Text("Then click Approve on the Mac.").foregroundStyle(Theme.textSecondary)
-                    Spacer()
-                case .paired(let peer):
-                    Spacer()
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 64)).foregroundStyle(Theme.accent)
-                    Text("Paired with \(peer.name)").font(Theme.title())
-                    Button("Done") { isPresented = false }.buttonStyle(AccentButtonStyle())
-                    Spacer()
+                if let pending = directory.pendingInvite {
+                    confirm(pending)
+                } else {
+                    switch directory.pairing {
+                    case .idle, .failed, .rejected:
+                        if startScanning { scanner } else { Spacer() }
+                        if case .failed(let m) = directory.pairing { Text(m).foregroundStyle(Theme.danger).multilineTextAlignment(.center) }
+                        if case .rejected = directory.pairing { Text("The Mac rejected the pairing.").foregroundStyle(Theme.danger) }
+                        if let error { Text(error).foregroundStyle(Theme.danger) }
+                    case .connecting, .waitingForHost:
+                        Spacer()
+                        ProgressView().tint(Theme.accent)
+                        Text("Contacting your Mac…").foregroundStyle(Theme.textSecondary)
+                        Spacer()
+                    case .showCode(let sas):
+                        Spacer()
+                        // The Mac shows no code; the user types this one there (F-03).
+                        Text("Type this code on your Mac to finish pairing")
+                            .font(Theme.body(16)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+                        Text(sas.count == 6 ? "\(sas.prefix(3)) \(sas.suffix(3))" : sas)
+                            .font(.system(size: 48, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Theme.accent)
+                            .accessibilityIdentifier("sas-code")
+                        // The Mac shows this ID next to the request; matching it rules out a look-alike device.
+                        Text("This iPhone's ID: \(directory.ownFingerprint)")
+                            .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.textTertiary)
+                        if directory.requireCodeConfirmation {
+                            // Nothing is trusted until the user also vouches for the pairing here (F-06).
+                            if directory.codeConfirmed {
+                                Text("Waiting for your Mac…").foregroundStyle(Theme.textSecondary)
+                            } else {
+                                Text("Only continue if you're pairing with the Mac in front of you.")
+                                    .foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+                                Button("I Entered It on My Mac") { directory.confirmPairingCode() }
+                                    .buttonStyle(AccentButtonStyle())
+                                    .accessibilityIdentifier("sas-confirm")
+                            }
+                        }
+                        Spacer()
+                    case .paired(let peer):
+                        Spacer()
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 64)).foregroundStyle(Theme.accent)
+                        Text("Paired with \(peer.name)").font(Theme.title())
+                        Button("Done") { isPresented = false }.buttonStyle(AccentButtonStyle())
+                        Spacer()
+                    }
                 }
             }
             .padding(20)
@@ -60,6 +81,34 @@ struct PairSheet: View {
         }
     }
 
+    /// A pairing link was opened (universal link) or scanned/pasted in the app. Nothing has
+    /// been sent yet: the user sees who it is for and must tap Pair before the app
+    /// contacts the Mac (F-06).
+    @ViewBuilder private func confirm(_ p: ClientDirectory.PendingInvite) -> some View {
+        Spacer()
+        Image(systemName: "desktopcomputer").font(.system(size: 54)).foregroundStyle(Theme.accent)
+        Text("Pair with \(p.invite.hostName)?").font(Theme.title()).multilineTextAlignment(.center)
+            .accessibilityIdentifier("pair-confirm-name")
+        Text("Key \(p.fingerprint)").font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.textTertiary)
+        if p.alreadyPaired {
+            Text("This Mac is already paired. Pairing again replaces it.")
+                .font(Theme.body(14)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+        } else if p.nameCollision {
+            Text("You already paired a different Mac with this name. Only continue if you started pairing on your Mac just now.")
+                .font(Theme.body(14)).foregroundStyle(Theme.danger).multilineTextAlignment(.center)
+        }
+        Text("Only pair if you opened Pair New Device… on this Mac yourself. Next, type the code shown here on your Mac.")
+            .font(Theme.body(14)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+        Button("Pair") { directory.confirmPendingInvite() }
+            .buttonStyle(AccentButtonStyle())
+            .accessibilityIdentifier("pair-confirm")
+        Button("Not Now", role: .cancel) {
+            directory.declinePendingInvite()
+            if !startScanning { isPresented = false }
+        }
+        Spacer()
+    }
+
     @ViewBuilder private var scanner: some View {
         Text("Scan the code shown on your Mac").foregroundStyle(Theme.textSecondary)
         if cameraDenied {
@@ -71,7 +120,8 @@ struct PairSheet: View {
             .farhandSurface()
         } else {
             QRScannerView { code in
-                do { try directory.startPairing(link: code); error = nil } catch { self.error = "That isn't a Farhand pairing code." }
+                // Staged like a universal link: the user confirms which Mac first (fingerprint, warnings).
+                do { try directory.stageInvite(link: code); error = nil } catch { self.error = "That isn't a Farhand pairing code." }
             } onDenied: { cameraDenied = true }
                 .aspectRatio(1, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))

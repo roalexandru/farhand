@@ -16,13 +16,21 @@ struct MenuContent: View {
                 Button {
                     host.endSession(.user, now: true)
                 } label: {
-                    Label("End Session  \(GlobalHotkey.displayString)", systemImage: "xmark.circle.fill")
+                    Label(host.hotkeyProblem == nil ? "End Session  \(GlobalHotkey.displayString)" : "End Session", systemImage: "xmark.circle.fill")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.controlled)
             }
             Toggle("Pause remote control", isOn: $host.paused)
+            if host.paused && host.pausedByHotkey {
+                Text("Stopped with \(GlobalHotkey.displayString). Remote control stays off until you turn Pause off.")
+                    .font(Theme.body(11)).foregroundStyle(Theme.textSecondary)
+            }
+            if let problem = host.hotkeyProblem {
+                Label("Emergency shortcut unavailable: \(problem). Use End Session or Pause here.", systemImage: "exclamationmark.triangle.fill")
+                    .font(Theme.body(11)).foregroundStyle(Theme.controlled)
+            }
 
             if !host.permissions.allGranted {
                 Button { openWindow(id: "onboarding") } label: {
@@ -79,7 +87,7 @@ struct MenuContent: View {
 
     private var statusTitle: String {
         if let p = host.controllingPeer { return host.isLive ? "Controlled from \(p.name)" : "\(p.name) is connecting…" }
-        if host.paused { return "Paused" }
+        if host.paused { return host.pausedByHotkey ? "Stopped by emergency shortcut" : "Paused" }
         switch host.signaling {
         case .connected: return "Ready"
         case .connecting, .idle: return "Connecting…"
@@ -118,7 +126,10 @@ struct SettingsView: View {
                     host.refreshPermissions()
                 }))
                 if let loginError { Text(loginError).foregroundStyle(Theme.danger) }
-                LabeledContent("End session shortcut", value: GlobalHotkey.displayString)
+                LabeledContent("Emergency stop shortcut", value: host.hotkeyProblem == nil ? GlobalHotkey.displayString : "Unavailable")
+                Text(host.hotkeyProblem.map { "Not registered: \($0)." }
+                     ?? "Ends the session and pauses remote control until you turn Pause off.")
+                    .font(Theme.body(11)).foregroundStyle(Theme.textSecondary)
                 LabeledContent("Device ID", value: String(host.identity.deviceID.prefix(16)))
                     .font(Theme.mono(12))
             }

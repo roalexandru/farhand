@@ -29,6 +29,21 @@ final class CaptureE2ETests: XCTestCase {
         var count: Int { lock.lock(); defer { lock.unlock() }; return frames }
     }
 
+    /// A stop that lands while startCapture() is in flight must not leave capture
+    /// running with nobody holding the stream (verification follow-up to F-29).
+    func testStopDuringCaptureStartLeavesNothingRunning() async throws {
+        try XCTSkipUnless(CGPreflightScreenCaptureAccess(), "Screen Recording not granted to the test runner")
+        let media = ScreenCaptureMedia(injector: InputInjector(sink: RecordingSink())) {
+            PermissionsSnapshot(screenRecording: true, accessibility: true, launchAtLogin: false)
+        }
+        media.willStartCapture = { [weak media] in media?.stopVideo() }   // teardown races the start
+        do {
+            _ = try await media.startVideo(quality: FHVideoQuality(), clientIsPhone: false)
+            XCTFail("a superseded start must not return a stream")
+        } catch is CancellationError {}
+        XCTAssertFalse(media.isCapturing)
+    }
+
     func testRealScreenCaptureSession() throws {
         try XCTSkipUnless(CGPreflightScreenCaptureAccess(), "Screen Recording not granted to the test runner")
         signal(SIGPIPE, SIG_IGN)

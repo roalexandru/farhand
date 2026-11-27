@@ -15,6 +15,34 @@ export const HEARTBEAT_TIMEOUT_MS = 60_000;
 export const SWEEP_INTERVAL_MS = 30_000;
 export const MAX_PAIRING_TTL_S = 600;
 export const MAX_FRAME_BYTES = 64 * 1024;
+// Abuse limits (security review F-09).
+/** Concurrent pairing guests per room. A real pairing needs one. */
+export const MAX_GUESTS = 4;
+/** Concurrent sockets per room: host + paired clients + guests. */
+export const MAX_SOCKETS = 32;
+/** Per-socket token bucket for binary frames: burst size and refill per second. ICE trickle is the burst case. */
+export const FRAME_BURST = 100;
+export const FRAME_REFILL_PER_S = 20;
+/** Frames dropped for rate before the socket is closed. */
+export const MAX_RATE_VIOLATIONS = 50;
+/**
+ * One recorded violation is forgiven per this many ms, so a long-lived socket that
+ * bursts now and then (ICE trickle) is never closed for drops spread over days,
+ * while a flood (hundreds of drops a minute) still crosses the limit within seconds.
+ */
+export const VIOLATION_DECAY_MS = 6_000;
+/**
+ * Pairing frames one guest *device* may send per pairing window, across reconnects;
+ * the real exchange takes two or three.
+ */
+export const MAX_GUEST_PAIRING_FRAMES = 8;
+/** Guest joins one device may make per pairing window (reconnects included). */
+export const MAX_GUEST_JOINS = 6;
+export const CLOSE_RATE_LIMITED = 4008;
+/** Close code for a text frame other than "ping" (RFC 6455 1003: unsupported data). */
+export const CLOSE_UNSUPPORTED_DATA = 1003;
+/** Join header carrying the pairing-window token (hex), protocol README §3/§4. */
+export const WINDOW_HEADER = "X-Farhand-Window";
 
 interface Attachment {
   deviceId: string;
@@ -25,7 +53,27 @@ interface Attachment {
   lastActivity: number;
   /** Set once the socket has been handled as gone, so the sweep never re-processes it. */
   gone?: boolean;
+  /** Frame token bucket (absent on attachments from before the limit existed). */
+  tokens?: number;
+  refilledAt?: number;
+  violations?: number;
+  /** When `violations` last decayed (ms). */
+  violationsAt?: number;
 }
+
+/**
+ * Rate state that outlives a socket. Kept in DO storage under `rate:<deviceId>` so a
+ * reconnect doesn't hand out a fresh burst or clear the violation count (F-09).
+ */
+interface RateState {
+  tokens: number;
+  refilledAt: number;
+  violations: number;
+  violationsAt: number;
+}
+
+/** Storage-key prefix for per-device, per-window guest counters (cleared when a window opens or closes). */
+const WINDOW_PREFIX = "pw:";
 
 type FrameInit = NonNullable<MessageInitShape<typeof SignalingFrameSchema>["kind"]>;
 
@@ -79,20 +127,44 @@ export class HostRoom extends DurableObject<Env> {
     if (!deviceId || role === Role.UNSPECIFIED) return new Response("forbidden", { status: 403 });
 
     const now = Date.now();
-    if (role === Role.PAIRING_GUEST && (await this.pairingUntil()) <= now) {
-      return new Response(JSON.stringify({ error: "not_paired" }), { status: 403 });
+    if (role === Role.PAIRING_GUEST) {
+      // A closed window and a wrong or missing window token get the same answer, so a
+      // device without the invite can neither join nor tell whether a window is open (F-24).
+      const denied = () => new Response(JSON.stringify({ error: "not_paired" }), { status: 403 });
+      if ((await this.pairingUntil()) <= now) return denied();
+      const expected = (await this.ctx.storage.get<string>("windowToken")) ?? "";
+      if (expected && !timingSafeEqualHex(req.headers.get(WINDOW_HEADER) ?? "", expected)) return denied();
+      // Per device and window, so reconnecting doesn't reset the allowance (F-09).
+      const joins = ((await this.ctx.storage.get<number>(`${WINDOW_PREFIX}j:${deviceId}`)) ?? 0) + 1;
+      if (joins > MAX_GUEST_JOINS) return new Response(JSON.stringify({ error: "rate_limited" }), { status: 429 });
+      await this.ctx.storage.put(`${WINDOW_PREFIX}j:${deviceId}`, joins);
+    }
+    // Caps count live sockets of other devices: a reconnect replaces its own socket below.
+    const others = this.ctx.getWebSockets().filter((ws) => ws.readyState === WebSocket.OPEN && !this.att(ws).gone && this.att(ws).deviceId !== deviceId);
+    if (role === Role.PAIRING_GUEST && others.filter((ws) => this.att(ws).role === Role.PAIRING_GUEST).length >= MAX_GUESTS) {
+      return new Response(JSON.stringify({ error: "room_full" }), { status: 429 });
+    }
+    // The host itself is never locked out of its own room.
+    if (role !== Role.HOST && others.length >= MAX_SOCKETS) {
+      return new Response(JSON.stringify({ error: "room_full" }), { status: 429 });
     }
     if (hostId) await this.ctx.storage.put("hostId", hostId);
 
-    // A device reconnecting replaces its previous socket.
+    // A device reconnecting replaces its previous socket, and inherits its rate state.
+    let rate = (await this.ctx.storage.get<RateState>(`rate:${deviceId}`)) ?? null;
     for (const old of this.ctx.getWebSockets(deviceId)) {
+      rate = worstRate(rate, rateOf(this.att(old)));
       this.sendFrame(old, { case: "kick", value: { reason: KickReason.REPLACED } });
       try { old.close(4001, "replaced"); } catch { /* already closed */ }
     }
 
     const pair = new WebSocketPair();
     const [clientEnd, serverEnd] = [pair[0], pair[1]];
-    const att: Attachment = { deviceId, role, name, platform, connectedAt: now, lastActivity: now };
+    const att: Attachment = {
+      deviceId, role, name, platform, connectedAt: now, lastActivity: now,
+      tokens: rate?.tokens ?? FRAME_BURST, refilledAt: rate?.refilledAt ?? now,
+      violations: rate?.violations ?? 0, violationsAt: rate?.violationsAt ?? now,
+    };
     this.ctx.acceptWebSocket(serverEnd, [deviceId, `role:${role}`]);
     serverEnd.serializeAttachment(att);
 
@@ -127,9 +199,23 @@ export class HostRoom extends DurableObject<Env> {
   // ---------------- WebSocket events ----------------
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const att = this.att(ws);
-    att.lastActivity = Date.now();
+    const now = Date.now();
+    att.lastActivity = now;
+    if (typeof message === "string") {
+      // "ping" is normally answered by the runtime without waking us. Any other text
+      // frame is not part of the protocol: close instead of letting it wake the object
+      // for free (F-09).
+      if (message === "ping") { ws.serializeAttachment(att); return; }
+      return this.closeUnsupported(ws);
+    }
+    if (!this.takeToken(att, now)) {
+      decayViolations(att, now);
+      att.violations = (att.violations ?? 0) + 1;
+      ws.serializeAttachment(att);
+      if (att.violations > MAX_RATE_VIOLATIONS) return this.closeRateLimited(ws);
+      return this.error(ws, 429, "rate limited");
+    }
     ws.serializeAttachment(att);
-    if (typeof message === "string") return; // "ping" is auto-answered; other text ignored
     if (message.byteLength > MAX_FRAME_BYTES) return this.error(ws, 413, "frame too large");
 
     let frame: SignalingFrame;
@@ -158,6 +244,16 @@ export class HostRoom extends DurableObject<Env> {
         const v = frame.kind.value;
         // Paired clients may re-pair too (e.g. after reinstalling the app).
         if (att.role === Role.PAIRING_GUEST || att.role === Role.CLIENT) {
+          if (att.role === Role.PAIRING_GUEST) {
+            // Re-checked per frame: a guest outlives its window only until the next sweep (F-24).
+            if ((await this.pairingUntil()) <= now) return this.closeWith(ws, KickReason.PAIRING_CLOSED);
+            // Every pairing frame reaches the host; a guest device only needs a handful
+            // per window, however often it reconnects (F-09).
+            const key = `${WINDOW_PREFIX}f:${att.deviceId}`;
+            const sent = ((await this.ctx.storage.get<number>(key)) ?? 0) + 1;
+            await this.ctx.storage.put(key, sent);
+            if (sent > MAX_GUEST_PAIRING_FRAMES) return this.closeRateLimited(ws);
+          }
           const host = this.socketsFor(Role.HOST)[0];
           if (!host) return this.error(ws, 404, "host offline");
           this.sendFrame(host, { case: "pairing", value: { toDeviceId: this.att(host).deviceId, fromDeviceId: att.deviceId, message: v.message } });
@@ -175,12 +271,19 @@ export class HostRoom extends DurableObject<Env> {
       case "pairingWindow": {
         if (att.role !== Role.HOST) return this.error(ws, 403, "host only");
         const ttl = Math.min(frame.kind.value.ttlSeconds, MAX_PAIRING_TTL_S);
+        const token = hexOf(frame.kind.value.windowToken);
         if (ttl > 0) {
-          await this.ctx.storage.put("pairingUntil", Date.now() + ttl * 1000);
+          const previous = (await this.ctx.storage.get<string>("windowToken")) ?? "";
+          const wasOpen = (await this.pairingUntil()) > now;
+          // A new invite (new token) starts fresh guest allowances; a refresh of the same
+          // window (host reconnect) keeps them.
+          if (!wasOpen || previous !== token) await this.clearWindowCounters();
+          await this.ctx.storage.put({ pairingUntil: Date.now() + ttl * 1000, windowToken: token });
+          // Guests admitted under another invite don't hold slots in this one.
+          if (previous !== token) for (const g of this.socketsFor(Role.PAIRING_GUEST)) this.closeWith(g, KickReason.PAIRING_CLOSED);
           await this.ensureAlarm();
         } else {
-          await this.ctx.storage.put("pairingUntil", 0);
-          for (const g of this.socketsFor(Role.PAIRING_GUEST)) this.closeWith(g, KickReason.PAIRING_CLOSED);
+          await this.closeWindow();
         }
         return;
       }
@@ -205,6 +308,7 @@ export class HostRoom extends DurableObject<Env> {
     if (att.gone) return;
     att.gone = true;
     try { ws.serializeAttachment(att); } catch { /* closed sockets may refuse */ }
+    await this.saveRate(att);
     // Another live socket for the same device (replacement) means it's still present.
     const stillHere = this.ctx.getWebSockets(att.deviceId).some((s) => s !== ws && s.readyState === WebSocket.OPEN);
     if (stillHere) return;
@@ -226,10 +330,7 @@ export class HostRoom extends DurableObject<Env> {
       }
     }
     const until = await this.pairingUntil();
-    if (until && until <= now) {
-      await this.ctx.storage.put("pairingUntil", 0);
-      for (const g of this.socketsFor(Role.PAIRING_GUEST)) this.closeWith(g, KickReason.PAIRING_CLOSED);
-    }
+    if (until && until <= now) await this.closeWindow();
     if (this.ctx.getWebSockets().some((ws) => !this.att(ws).gone)) await this.ctx.storage.setAlarm(now + SWEEP_INTERVAL_MS);
   }
 
@@ -238,6 +339,51 @@ export class HostRoom extends DurableObject<Env> {
   }
 
   // ---------------- helpers ----------------
+  /** Refills the socket's frame bucket and takes one token. Mutates `att`; the caller persists it. */
+  private takeToken(att: Attachment, now: number): boolean {
+    const last = att.refilledAt ?? now;
+    const tokens = Math.min(FRAME_BURST, (att.tokens ?? FRAME_BURST) + ((now - last) / 1000) * FRAME_REFILL_PER_S);
+    att.refilledAt = now;
+    if (tokens < 1) {
+      att.tokens = tokens;
+      return false;
+    }
+    att.tokens = tokens - 1;
+    return true;
+  }
+
+  private async closeRateLimited(ws: WebSocket) {
+    this.error(ws, 429, "rate limited");
+    try { ws.close(CLOSE_RATE_LIMITED, "rate limited"); } catch { /* ignore */ }
+    const att = this.att(ws);
+    this.broadcastPresence(att, false, ws);
+    await this.saveRate(att);
+  }
+
+  private async closeUnsupported(ws: WebSocket) {
+    try { ws.close(CLOSE_UNSUPPORTED_DATA, "binary frames only"); } catch { /* ignore */ }
+    const att = this.att(ws);
+    this.broadcastPresence(att, false, ws);
+    await this.saveRate(att);
+  }
+
+  /** Remembers a device's bucket and violations for its next socket. */
+  private async saveRate(att: Attachment) {
+    const r = rateOf(att);
+    if (r) await this.ctx.storage.put(`rate:${att.deviceId}`, r);
+  }
+
+  private async closeWindow() {
+    await this.ctx.storage.put({ pairingUntil: 0, windowToken: "" });
+    await this.clearWindowCounters();
+    for (const g of this.socketsFor(Role.PAIRING_GUEST)) this.closeWith(g, KickReason.PAIRING_CLOSED);
+  }
+
+  private async clearWindowCounters() {
+    const keys = [...(await this.ctx.storage.list({ prefix: WINDOW_PREFIX })).keys()];
+    if (keys.length) await this.ctx.storage.delete(keys);
+  }
+
   private kick(deviceId: string, reason: KickReason): number {
     const sockets = this.ctx.getWebSockets(deviceId);
     for (const ws of sockets) this.closeWith(ws, reason);
@@ -287,4 +433,46 @@ export class HostRoom extends DurableObject<Env> {
       /* socket closing */
     }
   }
+}
+
+/** The attachment's rate state, if it has one (attachments from before the limit don't). */
+function rateOf(a: Attachment): RateState | null {
+  if (a.tokens === undefined || a.refilledAt === undefined) return null;
+  return { tokens: a.tokens, refilledAt: a.refilledAt, violations: a.violations ?? 0, violationsAt: a.violationsAt ?? a.refilledAt };
+}
+
+/** The stricter of two rate states: fewer tokens, more violations. */
+function worstRate(a: RateState | null, b: RateState | null): RateState | null {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    tokens: Math.min(a.tokens, b.tokens), refilledAt: Math.max(a.refilledAt, b.refilledAt),
+    violations: Math.max(a.violations, b.violations), violationsAt: Math.max(a.violationsAt, b.violationsAt),
+  };
+}
+
+/** Forgives one violation per VIOLATION_DECAY_MS elapsed. Mutates `att`. */
+export function decayViolations(att: { violations?: number; violationsAt?: number }, now: number) {
+  const since = att.violationsAt ?? now;
+  const forgiven = Math.floor((now - since) / VIOLATION_DECAY_MS);
+  if (forgiven > 0) {
+    att.violations = Math.max(0, (att.violations ?? 0) - forgiven);
+    att.violationsAt = since + forgiven * VIOLATION_DECAY_MS;
+  } else if (att.violationsAt === undefined) {
+    att.violationsAt = now;
+  }
+  if ((att.violations ?? 0) === 0) att.violationsAt = now;
+}
+
+function hexOf(b: Uint8Array): string {
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/** Constant-time comparison of two lowercase hex strings. */
+function timingSafeEqualHex(a: string, b: string): boolean {
+  const x = a.toLowerCase();
+  if (x.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }

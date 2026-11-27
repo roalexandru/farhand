@@ -255,6 +255,10 @@ export declare const PairingRelaySchema: GenMessage<PairingRelay>;
 /**
  * Host opens (or closes, with ttl_seconds = 0) the pairing window.
  * Server caps ttl at 600 s.
+ * window_token (16 bytes, derived from the invite secret, protocol README §4): when
+ * set, the server admits a pairing guest only if its join request carries the same
+ * token in the X-Farhand-Window header (lowercase hex). Sockets that don't know the
+ * invite can't take the room's guest slots.
  *
  * @generated from message farhand.v1.PairingWindow
  */
@@ -263,6 +267,11 @@ export declare type PairingWindow = Message<"farhand.v1.PairingWindow"> & {
    * @generated from field: uint32 ttl_seconds = 1;
    */
   ttlSeconds: number;
+
+  /**
+   * @generated from field: bytes window_token = 2;
+   */
+  windowToken: Uint8Array;
 };
 
 /**

@@ -80,9 +80,9 @@ final class LiveWorkerTests: XCTestCase {
         try wait(10, "SAS on both sides") {
             if case .showCode = prec.last, case .confirming = hrec.get(\.pairing) { true } else { false }
         }
-        guard case .showCode(let clientSAS) = prec.last, case .confirming(_, _, let hostSAS) = hrec.get(\.pairing) else { return }
-        XCTAssertEqual(clientSAS, hostSAS, "matching codes on both screens")
-        host.approvePairing()
+        guard case .showCode(let clientSAS) = prec.last, case .confirming = hrec.get(\.pairing) else { return }
+        // Approval requires the code shown on the client; a mismatch would leave the host confirming.
+        host.approvePairing(code: clientSAS)
         try wait(10, "paired") { if case .paired = prec.last { true } else { false } }
         let pairMs = Date().timeIntervalSince(t0) * 1000
         print("METRIC worker pairing_protocol_ms=\(Int(pairMs))")

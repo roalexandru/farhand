@@ -17,13 +17,20 @@ final class HostController: NSObject, ObservableObject {
     @Published private(set) var clients: [TrustedPeer] = []
     @Published private(set) var stats = SessionStats()
     @Published private(set) var lastError: String?
-    @Published var paused = UserDefaults.standard.bool(forKey: "host.paused") {
+    /// Persisted in the HMAC-authenticated trust store, not UserDefaults, so other
+    /// processes can't silently un-pause hosting (security review F-01). Starts
+    /// paused; `init` loads the stored value.
+    @Published var paused = true {
         didSet {
-            UserDefaults.standard.set(paused, forKey: "host.paused")
+            if !trust.setFlag(Self.pausedFlag, paused) { lastError = "Couldn't save the pause setting." }
             service.paused = paused
-            if paused { endSession(.hostPaused) }
+            if paused { endSession(.hostPaused) } else { setPausedByHotkey(false) }
         }
     }
+    /// The pause came from the emergency hotkey (shown in the menu until resumed).
+    @Published private(set) var pausedByHotkey = false
+    /// Why the emergency hotkey couldn't be registered; nil when it works.
+    @Published private(set) var hotkeyProblem: String?
 
     let identity: DeviceIdentity
     let trust = TrustStore.clients()
@@ -37,6 +44,8 @@ final class HostController: NSObject, ObservableObject {
     private var statsTimer: Timer?
     private var trustObserver: NSObjectProtocol?
     private let log = Logger(subsystem: "ai.pmnotes.farhand", category: "host-app")
+    private static let pausedFlag = "host.paused"
+    private static let pausedByHotkeyFlag = "host.pausedByHotkey"
 
     var isLive: Bool { if case .live = session { true } else { false } }
     var controllingPeer: TrustedPeer? {
@@ -56,6 +65,19 @@ final class HostController: NSObject, ObservableObject {
         }
         media = ScreenCaptureMedia()
         super.init()
+        // Fail closed and visibly: if the trust file didn't verify, nobody is trusted
+        // and hosting stays paused until the owner turns Pause off. (Observers don't
+        // run for assignments in init.)
+        let legacyPaused = UserDefaults.standard.bool(forKey: Self.pausedFlag)  // pre-F-01 builds
+        paused = trust.flag(Self.pausedFlag) || legacyPaused || trust.problem != nil
+        pausedByHotkey = trust.flag(Self.pausedByHotkeyFlag)
+        if let problem = trust.problem { lastError = problem.message }
+        if legacyPaused {
+            // Only drop the old default once the authenticated store holds the pause.
+            if trust.setFlag(Self.pausedFlag, true) { UserDefaults.standard.removeObject(forKey: Self.pausedFlag) }
+        }
+        UserDefaults.standard.removeObject(forKey: Self.pausedByHotkeyFlag)
+        if let problem = trust.problem { log.error("trusted-clients store not loaded: \(String(describing: problem), privacy: .public)") }
         service.media = media
         service.delegate = self
         service.paused = paused
@@ -72,12 +94,18 @@ final class HostController: NSObject, ObservableObject {
 
     func start() {
         service.start()
-        hotkey = GlobalHotkey { [weak self] in
-            // Synchronous: the stream is stopped before this returns (< 1 s).
-            MainActor.assumeIsolated { self?.endSession(.hotkey, now: true) }
+        let hk = GlobalHotkey { [weak self] in
+            MainActor.assumeIsolated { self?.emergencyStop() }
         }
+        hotkey = hk
+        // Surface a failed registration instead of advertising a shortcut that does nothing (F-11).
+        hotkeyProblem = hk.failureDescription
+        if let problem = hotkeyProblem { log.error("emergency hotkey unavailable: \(problem, privacy: .public)") }
         permTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshPermissions() }
+            MainActor.assumeIsolated {
+                self?.refreshPermissions()
+                self?.retryTrustStore()   // cheap no-op unless the store is waiting for its key
+            }
         }
     }
 
@@ -88,6 +116,43 @@ final class HostController: NSObject, ObservableObject {
 
     // MARK: actions
 
+    /// The panic hotkey is a lockout, not just an End (security review F-11): new
+    /// offers are refused from this moment on, the session (live or connecting)
+    /// stops synchronously, and hosting stays paused until the owner turns
+    /// Pause off in the menu.
+    func emergencyStop() {
+        service.paused = true                 // refuse offers before anything else
+        endSession(.hotkey, now: true)        // stream stopped before this returns (< 1 s)
+        setPausedByHotkey(true)
+        if !paused { paused = true }          // persist; its own end is a no-op by now
+    }
+
+    private func setPausedByHotkey(_ on: Bool) {
+        guard pausedByHotkey != on else { return }
+        pausedByHotkey = on
+        // Kept in memory and retried when the store can write again; say so meanwhile.
+        if !trust.setFlag(Self.pausedByHotkeyFlag, on) { lastError = Self.unsavedPauseMessage }
+    }
+
+    static let unsavedPauseMessage = "Couldn't save the pause setting. It holds until Farhand quits and is saved once your keychain is unlocked."
+
+    /// The trusted-clients store couldn't be unlocked at launch (e.g. locked keychain):
+    /// retry it, and once it recovers restore the saved pause state (F-01 follow-up;
+    /// previously only an app restart recovered). Unsaved changes made meanwhile (a
+    /// revoke, a pause) are re-applied by the store itself.
+    private func retryTrustStore() {
+        guard trust.reloadIfKeyUnavailable() else { return }
+        log.notice("trusted-clients store unlocked")
+        lastError = nil
+        let storedPause = trust.flag(Self.pausedFlag)
+        pausedByHotkey = trust.flag(Self.pausedByHotkeyFlag)
+        if paused != storedPause { paused = storedPause }
+        clients = trust.all
+    }
+
+    /// One-time explanation shown in the menu (e.g. the device identity was replaced).
+    func showNotice(_ message: String) { lastError = message }
+
     func endSession(_ reason: FHEndReason = .user, now: Bool = false) {
         if now { service.endSessionNow(reason: reason) } else { service.endSession(reason: reason) }
         media.releaseAllInput()
@@ -95,14 +160,24 @@ final class HostController: NSObject, ObservableObject {
 
     func openPairing() { service.openPairing() }
     func closePairing() { service.closePairing() }
-    func approvePairing() { service.approvePairing() }
+    func approvePairing(code: String) { service.approvePairing(code: code) }
     func rejectPairing() { service.rejectPairing() }
 
     func revoke(_ peer: TrustedPeer) {
         Task {
-            do { try await service.revoke(peer.deviceID) } catch {
+            do { try await service.revoke(peer.deviceID) } catch HostServiceError.revokeNotSaved {
+                lastError = HostServiceError.revokeNotSaved.localizedDescription
+            } catch {
                 lastError = "Removed locally; the server didn't confirm: \(error.localizedDescription)"
             }
+        }
+    }
+
+    /// "Copy link": rotates the invite first, so the copied link is the only valid one
+    /// and expires with the fresh window (security review F-04).
+    func copyInviteLink(_ copy: @escaping @MainActor (PairingInvite) -> Void) {
+        service.rotateInvite { invite in
+            DispatchQueue.main.async { MainActor.assumeIsolated { copy(invite) } }
         }
     }
 
@@ -114,7 +189,7 @@ final class HostController: NSObject, ObservableObject {
         case .live(let peer, _):
             sleep.begin()
             if overlay == nil { overlay = ControlledOverlay() }
-            overlay?.show(deviceName: peer.name)
+            overlay?.show(deviceName: peer.name, hotkeyAvailable: hotkeyProblem == nil)
             statsTimer?.invalidate()
             statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { if let s = self?.service.lastStats { self?.stats = s } }

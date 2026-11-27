@@ -10,6 +10,9 @@ struct SessionView: View {
     @State private var toolbarExpanded = true
     @AppStorage("inputMode") private var inputMode = TrackpadInterpreter.Mode.trackpad.rawValue
     @AppStorage("showHUD") private var showHUD = false
+    /// Mode to return to when leaving pan mode from its pill.
+    @AppStorage("lastPointerMode") private var lastPointerMode = TrackpadInterpreter.Mode.trackpad.rawValue
+    @State private var modeToast: String?
     @Environment(\.scenePhase) private var scenePhase
 
     init(model: @autoclosure @escaping () -> RemoteSessionModel, onClose: @escaping () -> Void) {
@@ -30,6 +33,8 @@ struct SessionView: View {
                     if model.stats.path == .relayed { RelayedBadge() }
                 }
                 .padding(.horizontal, 12)
+                if inputMode == TrackpadInterpreter.Mode.pan.rawValue { panPill }
+                if let modeToast { toast(modeToast) }
                 Spacer()
                 SessionToolbar(model: model, expanded: $toolbarExpanded, keyboardUp: $keyboardUp,
                                inputMode: $inputMode, showHUD: $showHUD) {
@@ -40,6 +45,9 @@ struct SessionView: View {
             }
             if case .ended(let msg) = model.display { endedCard(msg) }
             if case .failed(let msg) = model.display { endedCard(msg) }
+            // The app-switcher snapshot is taken after the app leaves .active; cover the
+            // live remote screen so it isn't kept there sharp (F-12/F-31 follow-up).
+            if scenePhase != .active { privacyCover }
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
@@ -53,10 +61,63 @@ struct SessionView: View {
             model.end()
             UIApplication.shared.isIdleTimerDisabled = false
         }
-        .onChange(of: inputMode) { _, m in model.interpreter.mode = TrackpadInterpreter.Mode(rawValue: m) ?? .trackpad }
+        .onChange(of: inputMode) { old, m in
+            let mode = TrackpadInterpreter.Mode(rawValue: m) ?? .trackpad
+            model.interpreter.mode = mode
+            if mode == .pan, old != m { lastPointerMode = old }
+            showModeToast(SessionToolbar.title(for: mode))
+        }
         .onChange(of: scenePhase) { _, p in
             if p == .background { model.saveSnapshot() }
             if p == .active, model.display == .reconnecting { model.reconnect() }
+        }
+    }
+
+    private var privacyCover: some View {
+        ZStack {
+            Theme.background
+            Image(systemName: "lock.fill").font(.system(size: 34)).foregroundStyle(Theme.textTertiary)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+
+    /// Always visible in pan mode so "why don't my taps click?" answers itself; tap to leave.
+    private var panPill: some View {
+        Button {
+            inputMode = TrackpadInterpreter.Mode(rawValue: lastPointerMode).flatMap { $0 == .pan ? nil : $0 }?.rawValue
+                ?? TrackpadInterpreter.Mode.trackpad.rawValue
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "hand.raised.fill")
+                Text("Pan only · tap to control")
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Theme.textPrimary)
+            .padding(.horizontal, 12).frame(height: 30)
+            .background(.ultraThinMaterial, in: Capsule())
+        }
+        .accessibilityLabel("Pan mode. Tap to go back to controlling the Mac")
+        .padding(.top, 6)
+    }
+
+    private func toast(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Theme.textPrimary)
+            .padding(.horizontal, 14).frame(height: 34)
+            .background(.ultraThinMaterial, in: Capsule())
+            .transition(.opacity)
+            .padding(.top, 8)
+            .allowsHitTesting(false)
+    }
+
+    private func showModeToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.15)) { modeToast = text }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.2))
+            if modeToast == text { withAnimation(.easeIn(duration: 0.3)) { modeToast = nil } }
         }
     }
 
@@ -88,6 +149,22 @@ struct Surface: UIViewRepresentable {
 
 /// Floating toolbar: keyboard, sticky ⌘⌥⌃⇧, special keys, mode, quality, end.
 struct SessionToolbar: View {
+    static func icon(for m: TrackpadInterpreter.Mode) -> String {
+        switch m {
+        case .trackpad: "rectangle.and.hand.point.up.left"
+        case .touch: "hand.point.up"
+        case .pan: "hand.raised"
+        }
+    }
+
+    static func title(for m: TrackpadInterpreter.Mode) -> String {
+        switch m {
+        case .trackpad: "Trackpad mode"
+        case .touch: "Touch mode"
+        case .pan: "Pan mode"
+        }
+    }
+
     @ObservedObject var model: RemoteSessionModel
     @Binding var expanded: Bool
     @Binding var keyboardUp: Bool
@@ -102,8 +179,10 @@ struct SessionToolbar: View {
                 if expanded {
                     tool(keyboardUp ? "keyboard.chevron.compact.down" : "keyboard", "Keyboard", on: keyboardUp) { keyboardUp.toggle() }
                     modifier("⌘", 0xE3); modifier("⌥", 0xE2); modifier("⌃", 0xE0); modifier("⇧", 0xE1)
-                    tool(inputMode == "touch" ? "hand.point.up" : "rectangle.and.hand.point.up.left", inputMode == "touch" ? "Touch mode" : "Trackpad mode") {
-                        inputMode = inputMode == "touch" ? "trackpad" : "touch"
+                    let mode = TrackpadInterpreter.Mode(rawValue: inputMode) ?? .trackpad
+                    // Cycles trackpad -> touch -> pan. The label names the current mode.
+                    tool(Self.icon(for: mode), Self.title(for: mode), on: mode == .pan) {
+                        inputMode = mode.next.rawValue
                         UISelectionFeedbackGenerator().selectionChanged()
                     }
                     Menu {

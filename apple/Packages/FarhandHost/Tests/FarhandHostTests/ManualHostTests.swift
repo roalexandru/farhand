@@ -8,8 +8,10 @@ import XCTest
 /// A headless host for driving a real client (the iOS Simulator app or a second Mac)
 /// against a deployed Worker, with real ScreenCaptureKit capture. Input goes to a
 /// recording sink, so the real mouse never moves. Skipped unless FARHAND_MANUAL_HOST
-/// names a directory: the invite link is written to <dir>/invite.txt, pairing is
-/// auto-approved, events go to <dir>/host.log, and `touch <dir>/stop` ends it.
+/// names a directory: the invite link is written to <dir>/invite.txt; to approve,
+/// write the 6-digit code the client shows to <dir>/code.txt (the host never
+/// reveals its own code, see HostService.approvePairing(code:)). Events go to
+/// <dir>/host.log, and `touch <dir>/stop` ends it.
 ///   FARHAND_MANUAL_HOST=/tmp/fh FARHAND_WORKER_URL=https://farhand.pmnotes.ai/api/v1 \
 ///     swift test --filter ManualHostTests
 final class ManualHostTests: XCTestCase {
@@ -20,7 +22,7 @@ final class ManualHostTests: XCTestCase {
         func hostService(_ s: HostService, sessionDidChange p: HostSessionPhase) { log("session \(p)") }
         func hostService(_ s: HostService, pairingDidChange p: HostPairingPhase) {
             log("pairing \(p)")
-            if case .confirming(_, _, let sas) = p { log("SAS \(sas), approving"); s.approvePairing() }
+            if case .confirming(let pending) = p { log("pairing request from \(pending.clientName); write the client's code to code.txt") }
         }
         let lock = NSLock()
         private var _connected = false
@@ -72,6 +74,12 @@ final class ManualHostTests: XCTestCase {
             if !opened, rec.connected {
                 host.openPairing(ttlSeconds: 600)
                 opened = true
+            }
+            let codeURL = dir.appendingPathComponent("code.txt")
+            if case .confirming = host.pairingPhase, let code = try? String(contentsOf: codeURL, encoding: .utf8) {
+                try? FileManager.default.removeItem(at: codeURL)
+                log("approving with typed code")
+                host.approvePairing(code: code)
             }
             if case .showingCode(let invite, _) = host.pairingPhase {
                 let link = invite.url.absoluteString

@@ -1,19 +1,75 @@
 import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
-import { iceServers } from "../src/turn";
+import { MAX_TURN_TTL_SECONDS, MIN_TURN_TTL_SECONDS, TURN_TTL_SECONDS, iceServers, turnTtl } from "../src/turn";
 import { verifyAppleIdentityToken } from "../src/apple";
 import type { Env } from "../src/env";
-import { api, loggedIn, raw } from "./helpers";
+import { api, loggedIn, randomIp, raw, type TestDevice } from "./helpers";
+import { RULES } from "../src/ratelimit";
 import { b64url } from "../src/crypto";
 
 const baseEnv = env as unknown as Env;
+const DB = baseEnv.DB;
+
+type IceBody = { ice_servers: Array<{ urls: string[]; username?: string }>; force_relay: boolean; ttl_seconds: number };
+const getIce = async (d: TestDevice) => (await (await api("/ice", {}, d.token)).json()) as IceBody;
+const hasTurn = (b: IceBody) => b.ice_servers.some((s) => !!s.username);
+
+async function pair(host: TestDevice, client: TestDevice) {
+  const res = await api("/pairings", { method: "POST", body: JSON.stringify({ client_device_id: client.id, client_ed25519_public: b64url(client.pub) }) }, host.token);
+  expect(res.status).toBe(200);
+}
 
 describe("ICE servers", () => {
-  it("returns Cloudflare STUN only when TURN is not configured", async () => {
+  it("caps TURN per client IP and falls back to STUN-only (F-07)", async () => {
+    const host = await loggedIn("Mac", "PLATFORM_MACOS");
+    const phone = await loggedIn("Phone");
+    await pair(host, phone);
+    const ip = randomIp();
+    const now = Date.now();
+    const windowStart = now - (now % RULES.turnPerIp.windowMs);
+    await DB.prepare("INSERT INTO rate_limits (key, window_start, count) VALUES (?1, ?2, ?3)")
+      .bind(`${RULES.turnPerIp.name}:${ip}`, windowStart, RULES.turnPerIp.limit).run();
+    const res = (await (await api("/ice", { headers: { "CF-Connecting-IP": ip } }, phone.token)).json()) as IceBody;
+    expect(hasTurn(res)).toBe(false);
+    expect(res.ice_servers.length).toBeGreaterThan(0);
+  });
+
+  it("gives an unpaired device STUN only, even with TURN configured (F-07)", async () => {
     const d = await loggedIn();
-    const res = (await (await api("/ice", {}, d.token)).json()) as { ice_servers: Array<{ urls: string[] }>; force_relay: boolean };
+    const res = await getIce(d);
     expect(res.ice_servers).toEqual([{ urls: ["stun:stun.cloudflare.com:3478"] }]);
     expect(res.force_relay).toBe(false);
+  });
+
+  it("mints short-lived TURN only for paired hosts and clients, and stops after revoke", async () => {
+    const host = await loggedIn("Mac", "PLATFORM_MACOS");
+    const phone = await loggedIn("Phone");
+    await pair(host, phone);
+    for (const d of [host, phone]) {
+      const res = await getIce(d);
+      expect(hasTurn(res)).toBe(true);
+      expect(res.ttl_seconds).toBe(TURN_TTL_SECONDS);
+      expect(res.ttl_seconds).toBeLessThanOrEqual(600);
+    }
+    expect((await api(`/pairings/${phone.id}`, { method: "DELETE" }, host.token)).status).toBe(200);
+    expect(hasTurn(await getIce(phone))).toBe(false);
+    expect(hasTurn(await getIce(host))).toBe(false);
+  });
+
+  it("rate-limits /ice per device", async () => {
+    const d = await loggedIn();
+    for (let i = 0; i < 10; i++) expect((await api("/ice", {}, d.token)).status).toBe(200);
+    const res = await api("/ice", {}, d.token);
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
+  });
+
+  it("clamps the TURN TTL override", () => {
+    expect(turnTtl({ ...baseEnv, TURN_TTL_SECONDS: undefined })).toBe(TURN_TTL_SECONDS);
+    expect(turnTtl({ ...baseEnv, TURN_TTL_SECONDS: "garbage" })).toBe(TURN_TTL_SECONDS);
+    expect(turnTtl({ ...baseEnv, TURN_TTL_SECONDS: "5" })).toBe(MIN_TURN_TTL_SECONDS);
+    expect(turnTtl({ ...baseEnv, TURN_TTL_SECONDS: "999999" })).toBe(MAX_TURN_TTL_SECONDS);
+    expect(turnTtl({ ...baseEnv, TURN_TTL_SECONDS: "300" })).toBe(300);
   });
 
   it("honors force_relay query flag", async () => {
@@ -23,7 +79,7 @@ describe("ICE servers", () => {
   });
 
   it("mints TURN credentials and drops port 53", async () => {
-    const { servers, ttl } = await iceServers({ ...baseEnv, TURN_KEY_ID: "kid", TURN_KEY_API_TOKEN: "turn-token", FORCE_RELAY: "true" });
+    const { servers, ttl } = await iceServers({ ...baseEnv, TURN_KEY_ID: "kid", TURN_KEY_API_TOKEN: "turn-token", FORCE_RELAY: "true" }, true);
     expect(ttl).toBeGreaterThan(0);
     expect(servers).toEqual([
       { urls: ["stun:stun.cloudflare.com:3478"] },
@@ -32,7 +88,13 @@ describe("ICE servers", () => {
   });
 
   it("falls back to STUN if the TURN API refuses", async () => {
-    const { servers } = await iceServers({ ...baseEnv, TURN_KEY_ID: "kid", TURN_KEY_API_TOKEN: "wrong" });
+    const { servers } = await iceServers({ ...baseEnv, TURN_KEY_ID: "kid", TURN_KEY_API_TOKEN: "wrong" }, true);
+    expect(servers).toEqual([{ urls: ["stun:stun.cloudflare.com:3478"] }]);
+  });
+
+  it("skips the TURN API entirely when TURN is not allowed", async () => {
+    // "wrong" would make the mock refuse; with allowTurn=false no request is made at all.
+    const { servers } = await iceServers({ ...baseEnv, TURN_KEY_ID: "kid", TURN_KEY_API_TOKEN: "turn-token" }, false);
     expect(servers).toEqual([{ urls: ["stun:stun.cloudflare.com:3478"] }]);
   });
 });
@@ -75,16 +137,69 @@ describe("Sign in with Apple token verification", () => {
   });
 });
 
+function expectBaselineHeaders(res: Response) {
+  expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
+  expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+}
+
 describe("pages", () => {
   it("serves the pairing landing page without needing the fragment", async () => {
     const res = await raw("https://farhand.pmnotes.ai/pair");
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("Pair with Farhand");
   });
-  it("serves apple-app-site-association", async () => {
+
+  it("/pair runs no script, never hands off to farhand://, and locks down with CSP (F-04, F-36)", async () => {
+    const res = await raw("https://farhand.pmnotes.ai/pair#v=1&h=00&s=secret");
+    const html = await res.text();
+    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toContain("farhand://");
+    expect(html).not.toContain("location");
+    expectBaselineHeaders(res);
+    const csp = res.headers.get("Content-Security-Policy")!;
+    expect(csp).toMatch(/^default-src 'none';/);
+    expect(csp).not.toContain("script-src");
+    expect(csp).not.toContain("unsafe-inline");
+    // The style-src hash must match the inline <style>, or the page renders unstyled.
+    const style = html.match(/<style>([\s\S]*?)<\/style>/)![1]!;
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(style)));
+    expect(csp).toContain(`style-src 'sha256-${btoa(String.fromCharCode(...digest))}'`);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("public pages accept only GET and HEAD", async () => {
+    for (const path of ["/pair", "/.well-known/apple-app-site-association", "/appcast.xml"]) {
+      const post = await raw(`https://farhand.pmnotes.ai${path}`, { method: "POST", body: "x" });
+      expect(post.status).toBe(405);
+      expect(post.headers.get("Allow")).toBe("GET, HEAD");
+      expectBaselineHeaders(post);
+    }
+    const head = await raw("https://farhand.pmnotes.ai/pair", { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+  });
+
+  it("API routes answer 405 for a wrong method before checking auth", async () => {
+    const res = await api("/me", { method: "DELETE" });
+    expect(res.status).toBe(405);
+    expect(res.headers.get("Allow")).toBe("GET");
+    expect((await api("/auth/challenge")).status).toBe(405);
+    expect((await api("/pairings", { method: "PUT", body: "{}" })).headers.get("Allow")).toBe("GET, POST");
+  });
+
+  it("API responses carry the baseline security headers", async () => {
+    expectBaselineHeaders(await api("/health"));
+    expectBaselineHeaders(await api("/nope"));
+  });
+
+  it("serves apple-app-site-association covering /pair*", async () => {
     const res = await raw("https://farhand.pmnotes.ai/.well-known/apple-app-site-association");
-    const body = (await res.json()) as { applinks: { details: Array<{ appIDs: string[] }> } };
+    const body = (await res.json()) as { applinks: { details: Array<{ appIDs: string[]; components: Array<Record<string, string>> }> } };
     expect(body.applinks.details[0]!.appIDs[0]).toMatch(/ai\.pmnotes\.farhand\.ios$/);
+    expect(body.applinks.details[0]!.appIDs[0]).not.toMatch(/^TEAMID\./);
+    expect(body.applinks.details[0]!.components).toContainEqual({ "/": "/pair*" });
+    expectBaselineHeaders(res);
   });
   it("serves the Sparkle appcast and downloads from R2, nothing else", async () => {
     const bucket = (baseEnv as Env).UPDATES!;
@@ -96,6 +211,7 @@ describe("pages", () => {
     expect(await feed.text()).toContain("0.1.0");
     const zip = await raw("https://farhand.pmnotes.ai/downloads/Farhand-0.1.0.zip");
     expect(zip.headers.get("content-type")).toBe("application/zip");
+    expect(zip.headers.get("x-content-type-options")).toBe("nosniff");
     expect(new Uint8Array(await zip.arrayBuffer())[0]).toBe(0x50);
     expect((await raw("https://farhand.pmnotes.ai/downloads/missing.zip")).status).toBe(404);
     expect((await raw("https://farhand.pmnotes.ai/downloads/../appcast.xml")).status).not.toBe(500);

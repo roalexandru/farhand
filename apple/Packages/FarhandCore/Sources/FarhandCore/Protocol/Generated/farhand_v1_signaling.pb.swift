@@ -331,12 +331,18 @@ public nonisolated struct FHPairingRelay: Sendable {
 
 /// Host opens (or closes, with ttl_seconds = 0) the pairing window.
 /// Server caps ttl at 600 s.
+/// window_token (16 bytes, derived from the invite secret, protocol README §4): when
+/// set, the server admits a pairing guest only if its join request carries the same
+/// token in the X-Farhand-Window header (lowercase hex). Sockets that don't know the
+/// invite can't take the room's guest slots.
 public nonisolated struct FHPairingWindow: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
   public var ttlSeconds: UInt32 = 0
+
+  public var windowToken: Data = Data()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -759,7 +765,7 @@ nonisolated extension FHPairingRelay: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 nonisolated extension FHPairingWindow: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PairingWindow"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}ttl_seconds\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}ttl_seconds\0\u{3}window_token\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -768,6 +774,7 @@ nonisolated extension FHPairingWindow: SwiftProtobuf.Message, SwiftProtobuf._Mes
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularUInt32Field(value: &self.ttlSeconds) }()
+      case 2: try { try decoder.decodeSingularBytesField(value: &self.windowToken) }()
       default: break
       }
     }
@@ -777,11 +784,15 @@ nonisolated extension FHPairingWindow: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if self.ttlSeconds != 0 {
       try visitor.visitSingularUInt32Field(value: self.ttlSeconds, fieldNumber: 1)
     }
+    if !self.windowToken.isEmpty {
+      try visitor.visitSingularBytesField(value: self.windowToken, fieldNumber: 2)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: FHPairingWindow, rhs: FHPairingWindow) -> Bool {
     if lhs.ttlSeconds != rhs.ttlSeconds {return false}
+    if lhs.windowToken != rhs.windowToken {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

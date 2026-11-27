@@ -138,3 +138,128 @@ public enum HID {
         return (m & 0x66) | (bit(0x01) << 3) | bit(0x08) | (bit(0x10) << 7) | (bit(0x80) << 4)
     }
 }
+
+/// Upper bounds for peer-supplied values (security review F-15, F-29). Anything
+/// a paired peer sends is checked against these before it reaches CGEvent or
+/// libwebrtc, so one malformed message can't trap or stall the host.
+public enum ChannelLimits {
+    /// Largest data-channel message accepted (clipboard is the biggest legitimate one).
+    public static let maxMessageBytes = 1 << 20
+    /// TextInput is typed as synthetic key events under the injector lock; keep it bounded.
+    public static let maxTextUTF16 = 4096
+    /// Clipboard text (UTF-16 units). 256 Ki units is at most 768 KiB of UTF-8, under maxMessageBytes.
+    public static let maxClipboardUTF16 = 256 * 1024
+    /// Per-event scroll delta in points; real trackpads stay far below this.
+    public static let maxScrollDelta: Float = 10_000
+    /// macOS only distinguishes single, double and triple clicks.
+    public static let maxClickCount: UInt32 = 3
+    /// ICE candidate limits: a bundled Farhand session has two m-lines.
+    public static let maxMLineIndex: UInt32 = 63
+    public static let maxCandidateLength = 2048
+    public static let maxPendingCandidates = 128
+}
+
+/// One validation step for input arriving from the controlling client
+/// (security review F-15 / F-29). Returns the message with values normalized
+/// into range, or nil when it must be dropped.
+public enum ChannelValidator {
+    public static func validate(_ msg: FHChannelMessage) -> FHChannelMessage? {
+        var out = msg
+        switch msg.kind {
+        case .pointerMove(let m)?:
+            guard m.x.isFinite, m.y.isFinite else { return nil }
+        case .pointerButton(var b)?:
+            guard b.x.isFinite, b.y.isFinite, isKnown(b.button) else { return nil }
+            b.clickCount = min(max(b.clickCount, 1), ChannelLimits.maxClickCount)
+            out.pointerButton = b
+        case .scroll(var s)?:
+            guard s.dx.isFinite, s.dy.isFinite, isKnown(s.phase) else { return nil }
+            s.dx = clampScroll(s.dx)
+            s.dy = clampScroll(s.dy)
+            out.scroll = s
+        case .key(var k)?:
+            k.modifiers &= 0xFF
+            out.key = k
+        case .text(var t)?:
+            guard !t.text.isEmpty else { return nil }
+            t.text = truncateUTF16(t.text, max: ChannelLimits.maxTextUTF16)
+            out.text = t
+        case .clipboard(let c)?:
+            // A truncated clipboard would paste something the user never copied: drop it.
+            guard c.text.utf16.count <= ChannelLimits.maxClipboardUTF16 else { return nil }
+        default:
+            break
+        }
+        return out
+    }
+
+    public static func isKnown(_ b: FHMouseButton) -> Bool {
+        if case .UNRECOGNIZED = b { return false }
+        return true
+    }
+
+    public static func isKnown(_ p: FHScrollPhase) -> Bool {
+        if case .UNRECOGNIZED = p { return false }
+        return true
+    }
+
+    public static func clampScroll(_ v: Float) -> Float {
+        guard v.isFinite else { return 0 }
+        return min(ChannelLimits.maxScrollDelta, max(-ChannelLimits.maxScrollDelta, v))
+    }
+
+    /// Cuts `s` to at most `max` UTF-16 units on a Character boundary (never splits a surrogate pair).
+    public static func truncateUTF16(_ s: String, max: Int) -> String {
+        guard s.utf16.count > max else { return s }
+        var out = ""
+        var used = 0
+        for ch in s {
+            let n = ch.utf16.count
+            if used + n > max { break }
+            out.append(ch)
+            used += n
+        }
+        return out
+    }
+
+    /// The m-line index as libwebrtc wants it, or nil if out of range (a plain
+    /// `Int32(_:)` would trap on values above Int32.max).
+    public static func mLineIndex(_ v: UInt32) -> Int32? {
+        guard v <= ChannelLimits.maxMLineIndex else { return nil }
+        return Int32(exactly: v)
+    }
+}
+
+/// Peer-chosen device names are shown in security prompts and menus
+/// (security review F-03): strip control and bidi/format characters, collapse
+/// whitespace and cap the length so a name can't spoof or hide UI text.
+public enum PeerName {
+    public static let maxLength = 40
+    public static let fallback = "Unnamed device"
+
+    public static func sanitize(_ raw: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        var lastWasSpace = true // drops leading whitespace
+        for u in raw.unicodeScalars {
+            let cat = u.properties.generalCategory
+            if u.properties.isWhitespace || cat == .lineSeparator || cat == .paragraphSeparator || cat == .control {
+                if !lastWasSpace { scalars.append(" ") }
+                lastWasSpace = true
+                continue
+            }
+            // Format (bidi overrides, zero-width), private-use, unassigned and surrogate code points.
+            // ZWJ stays so emoji sequences render as one symbol; it can't reorder text.
+            switch cat {
+            case .format where u.value != 0x200D: continue
+            case .privateUse, .unassigned, .surrogate: continue
+            default: break
+            }
+            scalars.append(u)
+            lastWasSpace = false
+        }
+        // Drop "Zalgo" clusters: one Character stacked with dozens of combining marks.
+        var s = String(String(scalars).filter { $0.unicodeScalars.count <= 10 }).trimmingCharacters(in: .whitespaces)
+        if s.count > maxLength { s = String(s.prefix(maxLength - 1)).trimmingCharacters(in: .whitespaces) + "…" }
+        return s.isEmpty ? fallback : s
+    }
+}

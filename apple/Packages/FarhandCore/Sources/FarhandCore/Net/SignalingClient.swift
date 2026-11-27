@@ -20,6 +20,9 @@ public protocol SignalingTransportDelegate: AnyObject {
 public protocol SignalingTransport: AnyObject {
     var transportDelegate: SignalingTransportDelegate? { get set }
     var state: SignalingState { get }
+    /// Pairing-window token presented when joining as a pairing guest (see
+    /// `PairingInvite.windowToken`); nil for hosts and paired clients. Set before `start()`.
+    var windowToken: Data? { get set }
     func start()
     func stop()
     func reconnectNow()
@@ -45,10 +48,13 @@ public extension SignalingTransport {
         send(f)
     }
 
-    func setPairingWindow(ttlSeconds: UInt32) {
+    /// Opens (ttl > 0) or closes the pairing window. `windowToken` is the open invite's
+    /// `PairingInvite.windowToken`: the server then admits only guests that present it.
+    func setPairingWindow(ttlSeconds: UInt32, windowToken: Data = Data()) {
         var f = FHSignalingFrame()
         var w = FHPairingWindow()
         w.ttlSeconds = ttlSeconds
+        w.windowToken = ttlSeconds > 0 ? windowToken : Data()
         f.pairingWindow = w
         send(f)
     }
@@ -60,6 +66,7 @@ public final class SignalingClient: NSObject, @unchecked Sendable, URLSessionWeb
     public let hostID: String
     public weak var transportDelegate: SignalingTransportDelegate?
     public let queue: DispatchQueue
+    public var windowToken: Data?
     private let api: APIClient
     private var session: URLSession!
     private var task: URLSessionWebSocketTask?
@@ -67,6 +74,9 @@ public final class SignalingClient: NSObject, @unchecked Sendable, URLSessionWeb
     private var attempt = 0
     private var stopped = true
     private var generation = 0
+    /// Frames sent while the socket is down (a network switch). Without this, the
+    /// ICE-restart offer sent on a path change is lost and recovery waits for a retry.
+    private var outbox = OutboundBuffer()
     public private(set) var state: SignalingState = .idle {
         didSet { if state != oldValue { transportDelegate?.transport(self, didChange: state) } }
     }
@@ -97,6 +107,7 @@ public final class SignalingClient: NSObject, @unchecked Sendable, URLSessionWeb
         queue.async {
             self.stopped = true
             self.generation += 1
+            _ = self.outbox.drain()
             self.pingTimer?.cancel()
             self.pingTimer = nil
             self.task?.cancel(with: .normalClosure, reason: nil)
@@ -120,10 +131,18 @@ public final class SignalingClient: NSObject, @unchecked Sendable, URLSessionWeb
     public func send(_ frame: FHSignalingFrame) {
         guard let data: Data = try? frame.serializedBytes() else { return }
         queue.async {
-            let log = self.log
-            self.task?.send(.data(data)) { err in
-                if let err { log.error("send failed: \(err.localizedDescription, privacy: .public)") }
+            guard case .connected = self.state, let t = self.task else {
+                self.outbox.append(data)   // flushed on the next welcome
+                return
             }
+            self.write(data, on: t)
+        }
+    }
+
+    private func write(_ data: Data, on t: URLSessionWebSocketTask) {
+        let log = self.log
+        t.send(.data(data)) { err in
+            if let err { log.error("send failed: \(err.localizedDescription, privacy: .public)") }
         }
     }
 
@@ -136,7 +155,7 @@ public final class SignalingClient: NSObject, @unchecked Sendable, URLSessionWeb
         let gen = generation
         Task {
             do {
-                let req = try await api.roomRequest(hostID: hostID)
+                let req = try await api.roomRequest(hostID: hostID, windowToken: windowToken)
                 queue.async { self.open(req, gen: gen) }
             } catch {
                 queue.async { self.scheduleReconnect(gen: gen, error: error) }
@@ -178,6 +197,7 @@ public final class SignalingClient: NSObject, @unchecked Sendable, URLSessionWeb
             attempt = 0
             state = .connected(role: w.role)
             startPing()
+            if let t = task { for data in outbox.drain() { write(data, on: t) } }
         }
         if case .kick(let k)? = frame.kind {
             // Any kick is final for this client: revoked, replaced by a newer
@@ -199,18 +219,30 @@ public final class SignalingClient: NSObject, @unchecked Sendable, URLSessionWeb
             return
         }
         if status == 401 { Task { await api.invalidateToken() } }
-        scheduleReconnect(gen: gen, error: error)
+        // 429 room_full (and the 4008 flood close, see urlSession(_:webSocketTask:didCloseWith:))
+        // are transient but mean "slow down": don't use the sub-second first retries.
+        scheduleReconnect(gen: gen, error: error, minDelay: status == 429 ? Self.throttledDelay : 0)
     }
 
-    private func scheduleReconnect(gen: Int, error: Error) {
+    /// Close code the Worker uses for a socket that kept flooding (protocol README §3).
+    static let floodCloseCode = 4008
+
+    /// Minimum wait before reconnecting after the server throttled us (429 / close 4008).
+    static let throttledDelay: TimeInterval = 5
+
+    /// 0.25 s, 0.5 s, 1 s, 2 s ... capped at 10 s, never below `minDelay`.
+    static func reconnectDelay(attempt: Int, minDelay: TimeInterval = 0) -> TimeInterval {
+        max(minDelay, min(10.0, 0.25 * pow(2.0, Double(min(attempt - 1, 6)))))
+    }
+
+    private func scheduleReconnect(gen: Int, error: Error, minDelay: TimeInterval = 0) {
         guard gen == generation, !stopped else { return }
         pingTimer?.cancel()
         pingTimer = nil
         task = nil
         attempt += 1
         state = .reconnecting(attempt: attempt)
-        // 0.25 s, 0.5 s, 1 s, 2 s ... capped at 10 s.
-        let delay = min(10.0, 0.25 * pow(2.0, Double(min(attempt - 1, 6))))
+        let delay = Self.reconnectDelay(attempt: attempt, minDelay: minDelay)
         log.info("reconnect in \(delay, privacy: .public)s: \(error.localizedDescription, privacy: .public)")
         queue.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, gen == self.generation, !self.stopped else { return }
@@ -230,7 +262,30 @@ public final class SignalingClient: NSObject, @unchecked Sendable, URLSessionWeb
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         queue.async {
             guard webSocketTask === self.task else { return }
-            self.scheduleReconnect(gen: self.generation, error: URLError(.networkConnectionLost))
+            let throttled = closeCode.rawValue == Self.floodCloseCode
+            self.scheduleReconnect(gen: self.generation, error: URLError(.networkConnectionLost),
+                                   minDelay: throttled ? Self.throttledDelay : 0)
         }
     }
+}
+
+/// Short-lived, bounded queue of outgoing frames for while the socket reconnects.
+/// Frames older than `maxAge` are dropped on drain: peer messages carry a signed
+/// timestamp and a stale offer or candidate is worse than none.
+struct OutboundBuffer {
+    var maxCount = 64
+    var maxAge: TimeInterval = 10
+    private var items: [(data: Data, at: Date)] = []
+
+    mutating func append(_ data: Data, now: Date = Date()) {
+        items.append((data, now))
+        if items.count > maxCount { items.removeFirst(items.count - maxCount) }
+    }
+
+    mutating func drain(now: Date = Date()) -> [Data] {
+        defer { items.removeAll() }
+        return items.filter { now.timeIntervalSince($0.at) <= maxAge }.map(\.data)
+    }
+
+    var count: Int { items.count }
 }

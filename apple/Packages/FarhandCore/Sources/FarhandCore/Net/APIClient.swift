@@ -4,6 +4,8 @@ public struct APIError: Error, CustomStringConvertible, Sendable {
     public let status: Int
     public let code: String
     public let message: String
+    /// Seconds from a 429 `Retry-After` header: callers must not retry sooner.
+    public var retryAfter: TimeInterval? = nil
     public var description: String { "\(status) \(code): \(message)" }
 }
 
@@ -100,6 +102,15 @@ public actor APIClient {
 
     public func validToken() async throws -> String {
         if let token, tokenExpiry.timeIntervalSinceNow > 60 { return token }
+        do {
+            return try await authenticate()
+        } catch let e as APIError where e.status == 401 && e.code == "challenge_used" {
+            // Challenges are single-use (protocol README §2); fetch a fresh one once.
+            return try await authenticate()
+        }
+    }
+
+    private func authenticate() async throws -> String {
         struct Challenge: Decodable { let challenge: String }
         let ch: Challenge = try await request("POST", "/auth/challenge", body: [String: String](), auth: false)
         let sig = try identity.sign(Domain.separated(Domain.auth, Data(ch.challenge.utf8)))
@@ -160,12 +171,15 @@ public actor APIClient {
     }
 
     /// WebSocket request for a room, with the bearer token attached.
-    public func roomRequest(hostID: String) async throws -> URLRequest {
+    public func roomRequest(hostID: String, windowToken: Data? = nil) async throws -> URLRequest {
         let t = try await validToken()
         var comps = URLComponents(url: baseURL.appendingPathComponent("rooms/\(hostID)/ws"), resolvingAgainstBaseURL: false)!
         comps.scheme = comps.scheme == "http" ? "ws" : "wss"
         var req = URLRequest(url: comps.url!)
         req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
+        if let windowToken, !windowToken.isEmpty {
+            req.setValue(windowToken.map { String(format: "%02x", $0) }.joined(), forHTTPHeaderField: "X-Farhand-Window")
+        }
         req.timeoutInterval = 10
         return req
     }
@@ -188,6 +202,17 @@ public actor APIClient {
         if auth { req.setValue("Bearer \(try await validToken())", forHTTPHeaderField: "Authorization") }
         let (data, resp) = try await session.data(for: req)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 429 {
+            // Rate limited: honour Retry-After. A short wait is absorbed here once; a long one is
+            // returned to the caller (which polls on its own schedule) instead of retrying in a loop.
+            let wait = Self.retryAfter((resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After"))
+            if !retried, wait <= Self.maxInlineRetryWait {
+                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                return try await request(method, path, body: body, auth: auth, retried: true)
+            }
+            let e = try? JSONDecoder().decode(APIErrorBody.self, from: data)
+            throw APIError(status: status, code: e?.error ?? "rate_limited", message: e?.message ?? "", retryAfter: wait)
+        }
         if status == 401 && auth && !retried {
             token = nil
             return try await request(method, path, body: body, auth: auth, retried: true)
@@ -197,5 +222,15 @@ public actor APIClient {
             throw APIError(status: status, code: e?.error ?? "http_\(status)", message: e?.message ?? "")
         }
         return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// Longest 429 wait absorbed inside one call; longer ones are thrown with `retryAfter`.
+    static let maxInlineRetryWait: TimeInterval = 5
+
+    /// Seconds from a `Retry-After` header (delta-seconds form); 1 s if missing or unparsable,
+    /// capped at one hour so a hostile value can't park a caller forever.
+    static func retryAfter(_ header: String?) -> TimeInterval {
+        guard let header, let v = Double(header.trimmingCharacters(in: .whitespaces)), v.isFinite, v >= 0 else { return 1 }
+        return min(v, 3600)
     }
 }

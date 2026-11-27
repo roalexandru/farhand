@@ -31,12 +31,68 @@ public enum HostSessionPhase: Equatable, Sendable {
     case live(peer: TrustedPeer, since: Date)
 }
 
+/// A verified pairing request waiting for the user to type the code shown on
+/// the other device. The code itself is deliberately not part of this value:
+/// the host UI can't display it, so approval proves the user read it off the
+/// requesting device (security review F-03).
+public struct PendingPairing: Equatable, Sendable {
+    /// Sanitized (see `PeerName`); safe to show.
+    public var clientName: String
+    public var clientID: String
+    /// Human-readable platform, e.g. "iPhone or iPad".
+    public var platform: String
+    /// Short key fingerprint (first 16 hex digits of the device ID, grouped).
+    public var fingerprint: String
+    public var attemptsLeft: Int
+    /// The last typed code didn't match.
+    public var lastAttemptWrong: Bool
+
+    public init(clientName: String, clientID: String, platform: String, fingerprint: String,
+                attemptsLeft: Int, lastAttemptWrong: Bool = false) {
+        self.clientName = clientName
+        self.clientID = clientID
+        self.platform = platform
+        self.fingerprint = fingerprint
+        self.attemptsLeft = attemptsLeft
+        self.lastAttemptWrong = lastAttemptWrong
+    }
+
+    public static func fingerprint(deviceID: String) -> String {
+        let hex = Array(deviceID.prefix(16))
+        return stride(from: 0, to: hex.count, by: 4).map { String(hex[$0..<min($0 + 4, hex.count)]) }.joined(separator: " ")
+    }
+
+    public static func platformName(_ p: FHPlatform) -> String {
+        switch p {
+        case .ios: "iPhone or iPad"
+        case .macos: "Mac"
+        case .windows: "Windows PC"
+        case .web: "Web browser"
+        default: "Unknown device type"
+        }
+    }
+}
+
 public enum HostPairingPhase: Equatable, Sendable {
     case closed
     case showingCode(invite: PairingInvite, expires: Date)
-    case confirming(clientName: String, clientID: String, sas: String)
+    case confirming(PendingPairing)
     case finished(clientName: String)
     case failed(String)
+}
+
+public enum HostServiceError: Error, LocalizedError, Equatable {
+    /// The device was removed from memory, but the change couldn't be saved, so it
+    /// would be trusted again after a restart (it is re-applied once the store can
+    /// write again, see `TrustStore.reloadIfKeyUnavailable()`).
+    case revokeNotSaved
+
+    public var errorDescription: String? {
+        switch self {
+        case .revokeNotSaved:
+            "The device was removed, but Farhand couldn't save the change. It's blocked until Farhand quits; remove it again after unlocking your keychain."
+        }
+    }
 }
 
 public protocol HostServiceDelegate: AnyObject {
@@ -60,7 +116,14 @@ public final class HostService: NSObject, @unchecked Sendable {
     public var delegateQueue: DispatchQueue = .main
     public var hostName: String
     public var apiBaseForInvites: String = ""
-    public var paused = false
+    /// Refuses new sessions while set. Read on the session queue at every async
+    /// step of session setup, written from the app's main thread.
+    public var paused: Bool {
+        get { pausedLock.withLock { _paused } }
+        set { pausedLock.withLock { _paused = newValue } }
+    }
+    private let pausedLock = NSLock()
+    private var _paused = false
 
     private let api: APIClient?
     private let transport: SignalingTransport
@@ -78,6 +141,37 @@ public final class HostService: NSObject, @unchecked Sendable {
     private var lastMoveSeq: UInt32?
     private var pendingRemoteCandidates: [FHIceCandidate] = []
     private var failTimer: DispatchWorkItem?
+    /// Tears down a session that isn't live within `connectTimeout` (F-28).
+    private var connectTimer: DispatchWorkItem?
+    /// Bumped by every new offer and every teardown. A setup task carries the
+    /// value it started with and gives up at its next step once it changes, so
+    /// End, Pause, the hotkey and Revoke also stop a session that is still
+    /// connecting (F-05).
+    private var generation: UInt64 = 0
+    /// Generation whose setup task last started screen capture. A superseded task
+    /// only stops capture if no newer session has started its own (F-29).
+    private var videoGeneration: UInt64?
+    /// Capture starts run one after another so a superseded start can't finish
+    /// after (and overwrite) a newer one.
+    private var videoStartChain: Task<Void, Never>?
+    /// Setup (offer accepted -> answer sent: /ice, capture start, SDP) must finish within
+    /// this, or the session is torn down. Separate from `connectTimeout` so a slow
+    /// /ice call or first capture start doesn't eat the time ICE needs.
+    public static var setupTimeout: TimeInterval = 30
+    /// A session that isn't live this long after the answer was sent is torn down (F-28).
+    public static var connectTimeout: TimeInterval = 15
+    /// Longest a session may spend recovering (link failed/disconnected, ICE restarts)
+    /// before it ends. Counted from the first sign of trouble; further restart offers
+    /// don't extend it, so a peer can't keep a dead session (capture, overlay) alive
+    /// by sending restarts.
+    public static var recoveryTimeout: TimeInterval = 45
+    /// Set while the link is recovering; cleared once it is connected again.
+    private var recoveryStartedAt: Date?
+    /// Per-peer limits on signed offers (F-29): each new-session offer fetches /ice and
+    /// starts capture, so a paired peer must not be able to loop them.
+    private var sessionOfferThrottle = OfferThrottle(maxPerWindow: 6, minInterval: 1)
+    private var restartOfferThrottle = OfferThrottle(maxPerWindow: 12, minInterval: 1)
+    private var trustObserver: NSObjectProtocol?
     /// When the last data-channel message arrived. Clients send a ping every second,
     /// so a long silence means the client is gone even if ICE hasn't noticed yet
     /// (a killed app sends no DTLS close, and ICE can take 30 s+ to call it failed).
@@ -91,7 +185,20 @@ public final class HostService: NSObject, @unchecked Sendable {
     private var inviteSecret: Data?
     private var pairingExpiry: Date?
     private var pendingClient: FHDeviceInfo?
+    private var pendingClientNonce: Data?
+    private var pendingSAS: String?
+    private var codeAttemptsLeft = 0
+    /// Approval was accepted and the server registration is in flight.
+    private var approving = false
     private var pairingTimer: DispatchWorkItem?
+    /// Wrong codes allowed before the pairing attempt is abandoned.
+    public static let maxCodeAttempts = 3
+    /// How long a pairing invite (QR / link) stays valid (F-03, F-04). Short, because
+    /// anyone who sees the code in that time can request pairing.
+    public static var inviteTTLSeconds: UInt32 = 120
+    /// A request that arrives late in the invite's life gets at least this long for
+    /// the user to type the code; the server window stays open so the result arrives.
+    public static var confirmationTTLSeconds: UInt32 = 120
 
     public private(set) var sessionPhase: HostSessionPhase = .idle {
         didSet {
@@ -124,6 +231,14 @@ public final class HostService: NSObject, @unchecked Sendable {
         super.init()
         queue.setSpecific(key: queueKey, value: true)
         transport.transportDelegate = self
+        // However a peer leaves the trust list, its session (live or connecting) ends.
+        trustObserver = NotificationCenter.default.addObserver(forName: TrustStore.didChange, object: trust, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.enforceTrustLocked() }
+        }
+    }
+
+    deinit {
+        if let trustObserver { NotificationCenter.default.removeObserver(trustObserver) }
     }
 
     public func start() { transport.start() }
@@ -140,22 +255,52 @@ public final class HostService: NSObject, @unchecked Sendable {
     // MARK: - Pairing
 
     /// Shows a fresh QR invite and opens the server-side pairing window.
-    public func openPairing(ttlSeconds: UInt32 = 300) {
+    public func openPairing(ttlSeconds: UInt32 = HostService.inviteTTLSeconds) {
+        queue.async { self.openPairingLocked(ttlSeconds: ttlSeconds) }
+    }
+
+    /// Must run on `queue`. Callers already on the queue use this directly, so a
+    /// `closePairing()` queued right behind them can't be overtaken by a reopen.
+    private func openPairingLocked(ttlSeconds: UInt32 = HostService.inviteTTLSeconds) {
+        clearPendingLocked()
+        issueInviteLocked(ttlSeconds: ttlSeconds)
+    }
+
+    /// New secret, fresh window and timer, and a `.showingCode` phase for it.
+    @discardableResult
+    private func issueInviteLocked(ttlSeconds: UInt32) -> PairingInvite {
+        let secret = Data.random(16)
+        inviteSecret = secret
+        let invite = PairingInvite(hostDeviceID: identity.deviceID, hostEd25519: identity.ed25519Public,
+                                   hostX25519: identity.x25519Public, inviteSecret: secret, hostName: hostName,
+                                   apiBase: apiBaseForInvites)
+        let expiry = Date().addingTimeInterval(TimeInterval(ttlSeconds))
+        setWindowLocked(expiry: expiry)
+        pairingPhase = .showingCode(invite: invite, expires: expiry)
+        return invite
+    }
+
+    /// Opens (or extends) the server window until `expiry` for the current secret, and
+    /// arms the local timer that ends the attempt then.
+    private func setWindowLocked(expiry: Date) {
+        pairingExpiry = expiry
+        let ttl = UInt32(max(1, expiry.timeIntervalSinceNow.rounded(.up)))
+        transport.setPairingWindow(ttlSeconds: ttl, windowToken: inviteSecret.map(PairingInvite.windowToken(for:)) ?? Data())
+        pairingTimer?.cancel()
+        let t = DispatchWorkItem { [weak self] in self?.expirePairingLocked() }
+        pairingTimer = t
+        queue.asyncAfter(deadline: .now() + .seconds(Int(ttl)), execute: t)
+    }
+
+    /// Replaces the invite on screen with a new one and hands it to `completion` (on
+    /// the delegate queue). Used by "Copy link" (security review F-04): the copied link
+    /// is then the only valid one, a photo of the earlier QR is useless, and the copy
+    /// expires with the fresh window. Does nothing unless an invite is showing.
+    public func rotateInvite(_ completion: @escaping @Sendable (PairingInvite) -> Void) {
         queue.async {
-            let secret = Data.random(16)
-            self.inviteSecret = secret
-            self.pendingClient = nil
-            let expiry = Date().addingTimeInterval(TimeInterval(ttlSeconds))
-            self.pairingExpiry = expiry
-            self.transport.setPairingWindow(ttlSeconds: ttlSeconds)
-            let invite = PairingInvite(hostDeviceID: self.identity.deviceID, hostEd25519: self.identity.ed25519Public,
-                                       hostX25519: self.identity.x25519Public, inviteSecret: secret, hostName: self.hostName,
-                                       apiBase: self.apiBaseForInvites)
-            self.pairingPhase = .showingCode(invite: invite, expires: expiry)
-            self.pairingTimer?.cancel()
-            let t = DispatchWorkItem { self.closePairingLocked() }
-            self.pairingTimer = t
-            self.queue.asyncAfter(deadline: .now() + .seconds(Int(ttlSeconds)), execute: t)
+            guard case .showingCode = self.pairingPhase else { return }
+            let invite = self.issueInviteLocked(ttlSeconds: Self.inviteTTLSeconds)
+            self.delegateQueue.async { completion(invite) }
         }
     }
 
@@ -163,38 +308,97 @@ public final class HostService: NSObject, @unchecked Sendable {
         queue.async { self.closePairingLocked() }
     }
 
+    /// The invite (or a pending confirmation) ran out of time: tell the waiting
+    /// device no, and say so instead of silently going back to "closed".
+    private func expirePairingLocked() {
+        let expired: Bool
+        switch pairingPhase {
+        case .showingCode, .confirming: expired = true
+        default: expired = false
+        }
+        // Approval already accepted and the server call is in flight: its result decides.
+        if approving { return }
+        if let client = pendingClient { sendPairResult(to: client, approved: false) }
+        closePairingLocked()
+        if expired { pairingPhase = .failed("The pairing code expired. Start again with a new code.") }
+    }
+
     private func closePairingLocked() {
         pairingTimer?.cancel()
         inviteSecret = nil
-        pendingClient = nil
+        clearPendingLocked()
         transport.setPairingWindow(ttlSeconds: 0)
         if case .finished = pairingPhase { return }
         pairingPhase = .closed
     }
 
-    /// User clicked Approve for the code shown on both screens.
-    public func approvePairing() {
+    private func clearPendingLocked() {
+        pendingClient = nil
+        pendingClientNonce = nil
+        pendingSAS = nil
+        codeAttemptsLeft = 0
+        approving = false
+    }
+
+    /// The user typed the code shown on the requesting device. Pairing is
+    /// approved only if it matches the SAS this host derived for that request;
+    /// there is no way to approve without it (security review F-03). After
+    /// `maxCodeAttempts` wrong codes the attempt is abandoned.
+    public func approvePairing(code: String) {
         queue.async {
-            guard let client = self.pendingClient else { return }
+            guard let client = self.pendingClient, let sas = self.pendingSAS, !self.approving,
+                  case .confirming(var pending) = self.pairingPhase else { return }
+            guard Self.codesMatch(code, sas) else {
+                self.codeAttemptsLeft -= 1
+                if self.codeAttemptsLeft <= 0 {
+                    self.abortPairingLocked(client: client, message: "The code was entered incorrectly too many times, so pairing was cancelled. Start again with a new code.")
+                } else {
+                    pending.attemptsLeft = self.codeAttemptsLeft
+                    pending.lastAttemptWrong = true
+                    self.pairingPhase = .confirming(pending)
+                }
+                return
+            }
+            self.approving = true
             Task {
                 do {
                     try await self.api?.addPairing(client: client)
-                    self.queue.async { self.finishPairing(client: client, approved: true) }
+                    self.queue.async {
+                        // Aborted (second request, window closed) while the server call ran.
+                        guard self.approving, self.pendingClient?.deviceID == client.deviceID else {
+                            Task { try? await self.api?.revokePairing(clientID: client.deviceID) }
+                            return
+                        }
+                        self.finishPairing(client: client, approved: true)
+                    }
                 } catch {
-                    self.queue.async { self.pairingPhase = .failed("Couldn't register the pairing: \(error.localizedDescription)") }
+                    self.queue.async {
+                        guard self.approving, self.pendingClient?.deviceID == client.deviceID else { return }
+                        self.abortPairingLocked(client: client, message: "Couldn't register the pairing: \(error.localizedDescription)")
+                    }
                 }
             }
         }
     }
 
+    /// Typed code vs SAS: digits only (spaces and dashes ignored), compared in constant time.
+    static func codesMatch(_ typed: String, _ sas: String) -> Bool {
+        let a = Array(typed.unicodeScalars.filter { ("0"..."9").contains($0) }.map { UInt8($0.value) })
+        let b = Array(sas.utf8)
+        guard a.count == b.count, !b.isEmpty else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<a.count { diff |= a[i] ^ b[i] }
+        return diff == 0
+    }
+
     public func rejectPairing() {
         queue.async {
-            guard let client = self.pendingClient else { return }
+            guard let client = self.pendingClient, !self.approving else { return }
             self.finishPairing(client: client, approved: false)
         }
     }
 
-    private func finishPairing(client: FHDeviceInfo, approved: Bool) {
+    private func sendPairResult(to client: FHDeviceInfo, approved: Bool) {
         var body = FHPairResultBody()
         body.hostDeviceID = identity.deviceID
         body.clientDeviceID = client.deviceID
@@ -205,26 +409,63 @@ public final class HostService: NSObject, @unchecked Sendable {
             m.result = result
             transport.sendPairing(to: client.deviceID, m)
         }
-        pendingClient = nil
+    }
+
+    /// Must run on `queue`.
+    private func finishPairing(client: FHDeviceInfo, approved: Bool) {
         if approved {
-            trust.add(TrustedPeer(deviceID: client.deviceID, ed25519: client.keys.ed25519, x25519: client.keys.x25519,
-                                  name: client.name, platform: client.platform.rawValue))
+            let name = PeerName.sanitize(client.name)
+            // Trust first: if the store refuses (keychain locked, write failed) the device
+            // must not be told it's paired, and the server pairing is undone best-effort.
+            guard trust.add(TrustedPeer(deviceID: client.deviceID, ed25519: client.keys.ed25519, x25519: client.keys.x25519,
+                                        name: name, platform: client.platform.rawValue)) else {
+                Task { try? await self.api?.revokePairing(clientID: client.deviceID) }
+                abortPairingLocked(client: client, message: trust.problem?.message
+                                   ?? "Couldn't save the paired device, so pairing was cancelled. Start again with a new code.")
+                return
+            }
+            sendPairResult(to: client, approved: true)
+            clearPendingLocked()
             // One invite, one pairing: the secret is rotated by closing the window.
             pairingTimer?.cancel()
             inviteSecret = nil
             transport.setPairingWindow(ttlSeconds: 0)
-            pairingPhase = .finished(clientName: client.name)
+            pairingPhase = .finished(clientName: name)
         } else {
-            openPairing()
+            sendPairResult(to: client, approved: false)
+            // Synchronously, not via openPairing(): a closePairing() already queued behind
+            // us (the window being dismissed) must win, or a fresh invite and server window
+            // would reopen with no UI showing them.
+            openPairingLocked()
         }
+    }
+
+    /// Ends the attempt without trusting anyone: the pending device is told no,
+    /// the invite secret is destroyed and the window closes, so the user has to
+    /// start over with a fresh code.
+    private func abortPairingLocked(client: FHDeviceInfo, message: String) {
+        sendPairResult(to: client, approved: false)
+        pairingTimer?.cancel()
+        inviteSecret = nil
+        clearPendingLocked()
+        transport.setPairingWindow(ttlSeconds: 0)
+        pairingPhase = .failed(message)
     }
 
     private func handlePairing(_ relay: FHPairingRelay) {
         guard case .request(let req)? = relay.message.kind, let secret = inviteSecret else { return }
-        guard pendingClient == nil else { return } // one at a time
         do {
             let body = try PairingCrypto.verifyRequest(req, inviteSecret: secret, hostDeviceID: identity.deviceID)
             guard body.client.deviceID == relay.fromDeviceID else { throw PairingError.deviceIDMismatch }
+            if let pending = pendingClient {
+                // The same request delivered twice is harmless.
+                if pending.deviceID == body.client.deviceID, pendingClientNonce == body.clientNonce { return }
+                // Two valid requests for one invite: someone else holds the secret. Don't
+                // let either one own the confirmation dialog (security review F-03).
+                log.error("second pairing request during confirmation; aborting")
+                abortPairingLocked(client: pending, message: "Another device tried to pair with this code at the same time, so pairing was cancelled. If you only scanned the code with one device, someone else may have seen it. Start again with a new code.")
+                return
+            }
             let hostNonce = Data.random(16)
             var cb = FHPairChallengeBody()
             cb.hostDeviceID = identity.deviceID
@@ -237,7 +478,17 @@ public final class HostService: NSObject, @unchecked Sendable {
             let sas = PairingCrypto.sas(sharedSecret: shared, inviteSecret: secret, hostEd25519: identity.ed25519Public,
                                         clientEd25519: body.client.keys.ed25519, hostNonce: hostNonce, clientNonce: body.clientNonce)
             pendingClient = body.client
-            pairingPhase = .confirming(clientName: body.client.name, clientID: body.client.deviceID, sas: sas)
+            pendingClientNonce = body.clientNonce
+            pendingSAS = sas
+            codeAttemptsLeft = Self.maxCodeAttempts
+            // A request late in the invite's life still gets time for the user to type the
+            // code, and the server window stays open so the result reaches the device.
+            let minimum = Date().addingTimeInterval(TimeInterval(Self.confirmationTTLSeconds))
+            if (pairingExpiry ?? .distantPast) < minimum { setWindowLocked(expiry: minimum) }
+            pairingPhase = .confirming(PendingPairing(clientName: PeerName.sanitize(body.client.name), clientID: body.client.deviceID,
+                                                      platform: PendingPairing.platformName(body.client.platform),
+                                                      fingerprint: PendingPairing.fingerprint(deviceID: body.client.deviceID),
+                                                      attemptsLeft: Self.maxCodeAttempts))
         } catch {
             log.error("pair request rejected: \(String(describing: error), privacy: .public)")
         }
@@ -246,12 +497,18 @@ public final class HostService: NSObject, @unchecked Sendable {
     // MARK: - Revocation
 
     /// Removes a paired client locally and on the server, ending its session if live.
+    /// Throws `HostServiceError.revokeNotSaved` if the local removal couldn't be saved
+    /// (it still applies in memory and the server call is still made), else the
+    /// server's error, if any.
     public func revoke(_ deviceID: String) async throws {
-        trust.remove(deviceID)
+        let saved = trust.remove(deviceID)
         queue.async {
             if self.sessionPeer?.deviceID == deviceID { self.endSessionLocked(reason: .revoked) }
         }
-        try await api?.revokePairing(clientID: deviceID)
+        var serverError: Error?
+        do { try await api?.revokePairing(clientID: deviceID) } catch { serverError = error }
+        if !saved { throw HostServiceError.revokeNotSaved }
+        if let serverError { throw serverError }
     }
 
     // MARK: - Sessions
@@ -271,23 +528,110 @@ public final class HostService: NSObject, @unchecked Sendable {
     }
 
 
-    private func endSessionLocked(reason: FHEndReason) {
-        guard let ps = peerSession else { return }
+    /// Ends the current session, live or still connecting. Every stop path
+    /// (End, hotkey, Pause, Revoke, stop(), timeouts) comes through here, so it
+    /// must work before a PeerSession exists too (security review F-05).
+    /// `notify: false` when the peer was already sent a reject for this session.
+    private func endSessionLocked(reason: FHEndReason, notify: Bool = true) {
+        // Invalidate any setup task still in flight, even if nothing else is set yet.
+        generation &+= 1
         failTimer?.cancel()
         failTimer = nil
+        recoveryStartedAt = nil
+        connectTimer?.cancel()
+        connectTimer = nil
         statsTimer?.cancel()
         statsTimer = nil
-        ps.send(Channel.end(reason))
-        if let peer = sessionPeer { sendSigned(to: peer.deviceID, .end(Self.end(reason))) }
-        ps.close()
+        pendingRemoteCandidates.removeAll()
+        guard peerSession != nil || sessionPeer != nil || !sessionID.isEmpty else { return }
+        if let ps = peerSession {
+            if notify { ps.send(Channel.end(reason)) }
+            ps.close()
+        }
+        if notify, let peer = sessionPeer { sendSigned(to: peer.deviceID, .end(Self.end(reason))) }
         peerSession = nil
         media?.releaseAllInput()
+        // Also stops a capture whose start already finished; one still starting
+        // is stopped by its setup task when it sees the generation changed.
         media?.stopVideo()
         sessionPeer = nil
         sessionID = ""
         lastMoveSeq = nil
         heartbeatSeen = false
         sessionPhase = .idle
+    }
+
+    /// Why a session for `deviceID` may not run right now, or nil if it may.
+    private func admissionBlockLocked(_ deviceID: String) -> FHRejectReason? {
+        if trust.peer(deviceID) == nil { return .notPaired }
+        if paused { return .hostPaused }
+        return media?.hostingBlockedReason()
+    }
+
+    /// Checked at every async step of session setup: false if the setup task for
+    /// `gen` must stop. A superseded task cleans up the capture it started; a
+    /// current one that is no longer allowed (revoked, paused, permissions) is
+    /// rejected and torn down.
+    private func setupMayContinueLocked(_ gen: UInt64, peer: TrustedPeer) -> Bool {
+        guard generation == gen else {
+            if videoGeneration == gen {
+                media?.stopVideo()
+                videoGeneration = nil
+            }
+            return false
+        }
+        if let block = admissionBlockLocked(peer.deviceID) {
+            reject(peer.deviceID, session: sessionID, block)
+            endSessionLocked(reason: block == .notPaired ? .revoked : block == .hostPaused ? .hostPaused : .error, notify: false)
+            return false
+        }
+        return true
+    }
+
+    /// Ends the session if its peer has been removed from the trust store.
+    private func enforceTrustLocked() {
+        guard let peer = sessionPeer, trust.peer(peer.deviceID) == nil else { return }
+        endSessionLocked(reason: .revoked)
+    }
+
+    /// Ends the session for `gen` unless it is live `seconds` from now. Armed with
+    /// `setupTimeout` when the offer is accepted and re-armed with `connectTimeout`
+    /// when the answer goes out.
+    private func armConnectDeadline(_ gen: UInt64, seconds: TimeInterval) {
+        connectTimer?.cancel()
+        let t = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == gen else { return }
+            if case .live = self.sessionPhase { return }
+            self.log.error("session not live in time (\(seconds, privacy: .public) s); ending")
+            self.endSessionLocked(reason: .error)
+        }
+        connectTimer = t
+        queue.asyncAfter(deadline: .now() + seconds, execute: t)
+    }
+
+    /// Starts (or continues) the recovery window and arms the timer that ends the
+    /// session at its end, unless the link is connected by then. The deadline is fixed
+    /// by the first sign of trouble; calling this again never pushes it out.
+    private func armRecoveryDeadline(_ ps: PeerSession) {
+        let now = Date()
+        let started = recoveryStartedAt ?? now
+        recoveryStartedAt = started
+        let gen = generation
+        failTimer?.cancel()
+        let t = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == gen, self.peerSession === ps else { return }
+            self.failTimer = nil
+            if ps.isConnected {
+                // Never actually lost (e.g. a restart over a working link). Liveness takes over again.
+                self.recoveryStartedAt = nil
+                return
+            }
+            self.log.info("link not recovered within \(Self.recoveryTimeout, privacy: .public) s; ending session")
+            self.endSessionLocked(reason: .error)
+        }
+        failTimer = t
+        let remaining = max(0, started.addingTimeInterval(Self.recoveryTimeout).timeIntervalSince(now))
+        queue.asyncAfter(deadline: .now() + remaining, execute: t)
     }
 
     private static func end(_ r: FHEndReason) -> FHSessionEnd {
@@ -330,7 +674,8 @@ public final class HostService: NSObject, @unchecked Sendable {
         case .ice(let c)?:
             guard body.sessionID == sessionID, sessionPeer?.deviceID == peer.deviceID else { return }
             // Candidates can arrive while the peer connection is still being built.
-            if let ps = peerSession { ps.addRemoteCandidate(c) } else { pendingRemoteCandidates.append(c) }
+            if let ps = peerSession { ps.addRemoteCandidate(c) }
+            else if pendingRemoteCandidates.count < ChannelLimits.maxPendingCandidates { pendingRemoteCandidates.append(c) }
         case .end?:
             if body.sessionID == sessionID { endSessionLocked(reason: .user) }
         default:
@@ -341,14 +686,22 @@ public final class HostService: NSObject, @unchecked Sendable {
     private func handleOffer(_ offer: FHSessionOffer, body: FHPeerMessageBody, peer: TrustedPeer) {
         // ICE restart for the current session: renegotiate on the same connection.
         if offer.iceRestart, body.sessionID == sessionID, sessionPeer?.deviceID == peer.deviceID, let ps = peerSession {
-            failTimer?.cancel()
-            failTimer = nil
-            lastInbound = Date()
+            // Rate-limited per peer (F-29); an excess restart is simply ignored.
+            guard restartOfferThrottle.allow(peer.deviceID) else {
+                log.error("ice restart offer from \(peer.deviceID, privacy: .public) throttled")
+                return
+            }
             let sid = sessionID
+            let gen = generation
+            // The restart must complete inside the recovery window, which a restart
+            // never extends (F-28): repeated restarts can't keep a dead session alive,
+            // and `lastInbound` is not refreshed, so liveness still applies afterwards.
+            armRecoveryDeadline(ps)
             Task {
                 do {
                     let sdp = try await ps.answer(offerSDP: offer.sdp)
                     self.queue.async {
+                        guard self.setupMayContinueLocked(gen, peer: peer) else { return }
                         var a = FHSessionAnswer()
                         a.sdp = sdp
                         self.sendSigned(to: peer.deviceID, .answer(a), session: sid)
@@ -359,25 +712,46 @@ public final class HostService: NSObject, @unchecked Sendable {
             }
             return
         }
-        if paused { return reject(peer.deviceID, session: body.sessionID, .hostPaused) }
-        if let reason = media?.hostingBlockedReason() { return reject(peer.deviceID, session: body.sessionID, reason) }
-        if peerSession != nil { endSessionLocked(reason: .replaced) }
+        if let block = admissionBlockLocked(peer.deviceID) { return reject(peer.deviceID, session: body.sessionID, block) }
+        // Each new-session offer costs an /ice call and a capture start: rate-limited per peer (F-29).
+        guard sessionOfferThrottle.allow(peer.deviceID) else {
+            log.error("session offer from \(peer.deviceID, privacy: .public) throttled")
+            return reject(peer.deviceID, session: body.sessionID, .busy, "Too many connection attempts. Try again in a minute.")
+        }
+        if peerSession != nil || sessionPeer != nil || !sessionID.isEmpty { endSessionLocked(reason: .replaced) }
 
+        generation &+= 1
+        let gen = generation
         sessionID = body.sessionID
         sessionPeer = peer
         pendingRemoteCandidates.removeAll()
         sessionOptions = offer.options
         clientIsPhone = peer.platform == FHPlatform.ios.rawValue
         sessionPhase = .connecting(peer: peer)
+        armConnectDeadline(gen, seconds: Self.setupTimeout)
         let sid = sessionID
+        let isPhone = clientIsPhone
         Task {
             do {
                 var ice = try await self.iceProvider()
                 if offer.options.forceRelay { ice.forceRelay = true }
-                guard let media = self.media else { throw PeerSessionError.noPeerConnection }
-                let video = try await media.startVideo(quality: offer.options.quality, clientIsPhone: self.clientIsPhone)
+                // Step 1: still wanted, still trusted, not paused? Then queue the capture start.
+                let start: Task<HostVideo, Error>? = self.queue.sync {
+                    guard self.setupMayContinueLocked(gen, peer: peer), let media = self.media else { return nil }
+                    let previous = self.videoStartChain
+                    self.videoGeneration = gen
+                    let start = Task<HostVideo, Error> {
+                        await previous?.value
+                        return try await media.startVideo(quality: offer.options.quality, clientIsPhone: isPhone)
+                    }
+                    self.videoStartChain = Task { _ = try? await start.value }
+                    return start
+                }
+                guard let start else { return }
+                let video = try await start.value
+                // Step 2: re-check before building the peer connection.
                 let ready: PeerSession? = self.queue.sync {
-                    guard self.sessionID == sid else { return nil }
+                    guard self.setupMayContinueLocked(gen, peer: peer) else { return nil }
                     let ps = PeerSession(role: .host, ice: ice, queue: self.queue, delegate: self)
                     ps.addVideoTrack(video.track, maxBitrateBps: video.profile.maxBitrateBps, maxFps: video.profile.fps)
                     self.peerSession = ps
@@ -387,34 +761,48 @@ public final class HostService: NSObject, @unchecked Sendable {
                     self.pendingRemoteCandidates.removeAll()
                     return ps
                 }
-                guard let ps = ready else { media.stopVideo(); return }
+                guard let ps = ready else { return }
                 let sdp = try await ps.answer(offerSDP: offer.sdp)
+                // Step 3: and once more before the answer lets the client in.
                 self.queue.async {
-                    guard self.sessionID == sid else { return }
+                    guard self.setupMayContinueLocked(gen, peer: peer) else { return }
                     var a = FHSessionAnswer()
                     a.sdp = sdp
                     a.display = video.display
                     self.sendSigned(to: peer.deviceID, .answer(a), session: sid)
+                    // From here on ICE and DTLS get the full connect deadline (F-28).
+                    self.armConnectDeadline(gen, seconds: Self.connectTimeout)
                 }
             } catch {
                 self.queue.async {
                     self.log.error("offer failed: \(error.localizedDescription, privacy: .public)")
-                    guard self.sessionID == sid else { return }
+                    guard self.generation == gen else {
+                        if self.videoGeneration == gen { self.media?.stopVideo(); self.videoGeneration = nil }
+                        return
+                    }
                     self.reject(peer.deviceID, session: sid, .unspecified, error.localizedDescription)
-                    self.endSessionLocked(reason: .error)
-                    if self.peerSession == nil { self.media?.stopVideo(); self.sessionPhase = .idle; self.sessionID = "" }
+                    self.endSessionLocked(reason: .error, notify: false)
                 }
             }
         }
     }
 
-    private func handleChannel(_ msg: FHChannelMessage) {
+    private func handleChannel(_ raw: FHChannelMessage) {
+        // One validation step before anything reaches CGEvent (F-15, F-29).
+        guard let msg = ChannelValidator.validate(raw) else {
+            log.error("dropped invalid channel message")
+            return
+        }
         switch msg.kind {
         case .pointerMove(let m)?:
             if let last = lastMoveSeq, !Seq.isNewer(m.seq, than: last) { return }
+            guard !paused else { return }
             lastMoveSeq = m.seq
             media?.handle(input: msg, options: sessionOptions)
-        case .pointerButton?, .scroll?, .key?, .text?, .releaseAll?, .clipboard?:
+        case .pointerButton?, .scroll?, .key?, .text?, .clipboard?:
+            guard !paused else { return }
+            media?.handle(input: msg, options: sessionOptions)
+        case .releaseAll?:
             media?.handle(input: msg, options: sessionOptions)
         case .ping(let p)?:
             var pong = FHLatencyPong()
@@ -446,7 +834,8 @@ public final class HostService: NSObject, @unchecked Sendable {
         t.schedule(deadline: .now() + 1, repeating: 1)
         t.setEventHandler { [weak self] in
             guard let self, let ps = self.peerSession else { return }
-            if self.heartbeatSeen, Date().timeIntervalSince(self.lastInbound) > Self.livenessTimeout {
+            // While the link is recovering the recovery deadline decides, not liveness.
+            if self.heartbeatSeen, self.recoveryStartedAt == nil, Date().timeIntervalSince(self.lastInbound) > Self.livenessTimeout {
                 self.log.info("client silent for \(Self.livenessTimeout, privacy: .public) s; ending session")
                 self.endSessionLocked(reason: .error)
                 return
@@ -461,9 +850,12 @@ public final class HostService: NSObject, @unchecked Sendable {
 extension HostService: SignalingTransportDelegate {
     public func transport(_ transport: SignalingTransport, didChange state: SignalingState) {
         delegateQueue.async { self.delegate?.hostService(self, signalingDidChange: state) }
-        if case .connected = state, let expiry = pairingExpiry, expiry > Date(), inviteSecret != nil {
-            // Re-open the pairing window after a reconnect.
-            self.transport.setPairingWindow(ttlSeconds: UInt32(max(1, expiry.timeIntervalSinceNow)))
+        guard case .connected = state else { return }
+        queue.async {
+            // Re-open the pairing window (same token) after a reconnect.
+            guard let expiry = self.pairingExpiry, expiry > Date(), let secret = self.inviteSecret else { return }
+            self.transport.setPairingWindow(ttlSeconds: UInt32(max(1, expiry.timeIntervalSinceNow.rounded(.up))),
+                                            windowToken: PairingInvite.windowToken(for: secret))
         }
     }
 
@@ -490,15 +882,21 @@ extension HostService: PeerSessionDelegate {
         case .connected:
             failTimer?.cancel()
             failTimer = nil
+            if recoveryStartedAt != nil {
+                // Back after a network change: silence during the outage doesn't count.
+                recoveryStartedAt = nil
+                lastInbound = Date()
+            }
+            connectTimer?.cancel()
+            connectTimer = nil
             if case .live = sessionPhase {} else { sessionPhase = .live(peer: peer, since: Date()) }
             startStats()
         case .failed, .disconnected:
-            // Give the client up to 30 s to ICE-restart (network switch) before ending.
-            // disconnected -> failed must not restart the clock.
-            guard failTimer == nil else { break }
-            let t = DispatchWorkItem { [weak self] in self?.endSessionLocked(reason: .error) }
-            failTimer = t
-            queue.asyncAfter(deadline: .now() + 30, execute: t)
+            // Give the client time to ICE-restart (network switch) before ending. The
+            // window starts at the first sign of trouble; disconnected -> failed and
+            // later restarts don't restart the clock.
+            guard recoveryStartedAt == nil else { break }
+            armRecoveryDeadline(session)
         case .closed:
             endSessionLocked(reason: .user)
         default:
@@ -508,6 +906,8 @@ extension HostService: PeerSessionDelegate {
 
     public func peer(_ session: PeerSession, didReceive message: FHChannelMessage) {
         guard session === peerSession else { return }
+        // Input is only accepted from a peer that is still trusted (F-05).
+        guard let peer = sessionPeer, trust.peer(peer.deviceID) != nil else { return endSessionLocked(reason: .revoked) }
         lastInbound = Date()
         if case .ping? = message.kind { heartbeatSeen = true }
         handleChannel(message)
@@ -522,5 +922,30 @@ extension HostService: PeerSessionDelegate {
         var c = FHChannelMessage()
         c.hostStatus = status
         session.send(c)
+    }
+}
+
+/// Sliding-window limit on signed offers per peer (security review F-29): at most
+/// `maxPerWindow` per `window`, and none closer than `minInterval` to the last one
+/// allowed. Only trusted peers reach it, so the map stays small.
+struct OfferThrottle {
+    var window: TimeInterval = 60
+    var maxPerWindow: Int
+    var minInterval: TimeInterval
+    private var times: [String: [Date]] = [:]
+
+    init(window: TimeInterval = 60, maxPerWindow: Int, minInterval: TimeInterval) {
+        self.window = window
+        self.maxPerWindow = maxPerWindow
+        self.minInterval = minInterval
+    }
+
+    mutating func allow(_ peer: String, now: Date = Date()) -> Bool {
+        var recent = (times[peer] ?? []).filter { now.timeIntervalSince($0) < window }
+        defer { times[peer] = recent }
+        if let last = recent.last, now.timeIntervalSince(last) < minInterval { return false }
+        guard recent.count < maxPerWindow else { return false }
+        recent.append(now)
+        return true
     }
 }

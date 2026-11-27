@@ -30,6 +30,16 @@ echo "3/5 Tests"
 npx vitest run --reporter=dot
 
 echo "4/5 Deploy"
+# Once a Sparkle feed is live, deploying a config without the UPDATES bucket would 404
+# the feed: updates break, and release-mac.sh would mistake it for a first release.
+if ! grep -Eq '^[[:space:]]*"r2_buckets"' wrangler.jsonc; then
+  feed=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://farhand.pmnotes.ai/appcast.xml || echo 000)
+  if [ "$feed" = 200 ]; then
+    echo "    The live Worker serves /appcast.xml, but r2_buckets is commented out in wrangler.jsonc."
+    echo "    Deploying would break Mac updates. Uncomment it (docs/setup.md §2b) and re-run."
+    exit 1
+  fi
+fi
 $WR deploy
 
 echo "5/5 Secrets"

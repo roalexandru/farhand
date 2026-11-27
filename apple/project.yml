@@ -15,13 +15,19 @@ packages:
     path: Packages/FarhandClient
   FarhandHost:
     path: Packages/FarhandHost
+  # Exact pin (F-14). The app-level pins (Sparkle + FarhandCore's transitive packages) are
+  # committed in apple/Package.resolved; build-apps.sh and release-mac.sh copy it into the
+  # generated (gitignored) Farhand.xcodeproj and build with -onlyUsePackageVersionsFromResolvedFile.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    from: 2.10.1
+    exactVersion: 2.10.1
 
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    # Version keys (F-13). Both Info.plists read these via $(MARKETING_VERSION) and
+    # $(CURRENT_PROJECT_VERSION). Local/dev builds keep build number 1; release-mac.sh
+    # overrides it with a monotonic number (git commit count) and checks the built bundle.
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     # Set your team in Local.xcconfig or with DEVELOPMENT_TEAM=... on the xcodebuild command line (docs/setup.md).
@@ -49,6 +55,8 @@ targets:
       properties:
         CFBundleDisplayName: Farhand
         CFBundleName: Farhand
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true
         LSApplicationCategoryType: public.app-category.utilities
         LSMinimumSystemVersion: "14.0"
@@ -82,13 +90,13 @@ targets:
       properties:
         CFBundleDisplayName: Farhand
         CFBundleName: Farhand
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSCameraUsageDescription: Farhand uses the camera to scan the pairing code shown on your Mac.
         NSLocalNetworkUsageDescription: Farhand connects directly to your Mac when it's on the same network.
         ITSAppUsesNonExemptEncryption: false
-        # farhand://pair#… fallback link on the /pair landing page.
-        CFBundleURLTypes:
-          - CFBundleURLName: ai.pmnotes.farhand.pair
-            CFBundleURLSchemes: [farhand]
+        # No custom URL scheme: pairing links arrive only as https universal links
+        # (security review F-04). Debug builds still parse farhand:// if you register it locally.
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIApplicationSupportsIndirectInputEvents: true
@@ -99,6 +107,11 @@ targets:
           - UIInterfaceOrientationLandscapeRight
     entitlements:
       path: Apps/iOS/Farhand.entitlements
+      # XcodeGen writes the file from these properties. The App ID needs the Associated
+      # Domains capability and the AASA needs the real team ID (docs/setup.md §2a, F-04).
+      properties:
+        com.apple.developer.associated-domains:
+          - applinks:farhand.pmnotes.ai
     settings:
       base:
         PRODUCT_NAME: Farhand

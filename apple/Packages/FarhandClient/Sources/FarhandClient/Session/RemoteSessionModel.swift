@@ -214,10 +214,11 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         SessionMetricsLog.record("stats", SessionMetricsLog.fields(s))
     }
 
+    /// Stores a downscaled, blurred copy of the last frame (SnapshotStore) and uses that
+    /// same obscured copy as the placeholder, so no sharp frame outlives the session.
     public func saveSnapshot() {
-        if let img = videoView.snapshot() {
-            SnapshotStore.save(img, hostID: host.deviceID)
-            placeholder = img
+        if let img = videoView.snapshot(), let stored = SnapshotStore.save(img, hostID: host.deviceID) {
+            placeholder = stored
         }
     }
 

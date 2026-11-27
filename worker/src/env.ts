@@ -6,6 +6,8 @@ export interface Env {
   /** Cloudflare Realtime TURN key id + API token (wrangler secrets). Optional: without them only STUN is returned. */
   TURN_KEY_ID?: string;
   TURN_KEY_API_TOKEN?: string;
+  /** TURN credential lifetime in seconds (default 600, clamped to 60..3600). */
+  TURN_TTL_SECONDS?: string;
   /** "true" forces every session through TURN (testing). */
   FORCE_RELAY?: string;
   /** Comma-separated bundle ids / service ids accepted as Sign in with Apple audiences. */

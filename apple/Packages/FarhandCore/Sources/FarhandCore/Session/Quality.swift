@@ -12,6 +12,9 @@ public struct QualityProfile: Equatable, Sendable {
         self.maxBitrateBps = maxBitrateBps
     }
 
+    /// Upper bound for a client-requested bitrate (50 Mbit/s, well above the High preset).
+    public static let maxBitrateKbps: UInt32 = 50_000
+
     public static func resolve(_ q: FHVideoQuality, nativeWidth: Int, clientIsPhone: Bool) -> QualityProfile {
         var p: QualityProfile
         switch q.preset {
@@ -28,7 +31,8 @@ public struct QualityProfile: Equatable, Sendable {
                 : QualityProfile(maxWidth: min(nativeWidth, 2560), fps: 60, maxBitrateBps: 14_000_000)
         }
         if q.maxFps > 0 { p.fps = Int(min(q.maxFps, 60)) }
-        if q.maxBitrateKbps > 0 { p.maxBitrateBps = Int(q.maxBitrateKbps) * 1000 }
+        // Peer-supplied: bound it so a client can't make the host encode at an absurd rate (F-29).
+        if q.maxBitrateKbps > 0 { p.maxBitrateBps = Int(min(q.maxBitrateKbps, Self.maxBitrateKbps)) * 1000 }
         return p
     }
 

@@ -1,10 +1,12 @@
-// Device authentication: stateless HMAC challenge -> Ed25519 signature -> HMAC bearer token.
+// Device authentication: HMAC challenge -> Ed25519 signature -> HMAC bearer token.
+// Challenges are stateless until redeemed; each one can be redeemed once (F-08).
 import type { Env } from "./env";
 import { HttpError, str } from "./http";
 import {
   DEVICE_ID_RE, b64url, deviceIdFor, domainSeparated, ed25519Verify, hmacSign, hmacVerify, randomBytes, unb64url, utf8,
 } from "./crypto";
-import { upsertDevice } from "./db";
+import { consumeChallenge, getDevice, upsertDevice } from "./db";
+import { RULES, rateLimit } from "./ratelimit";
 
 export const CHALLENGE_TTL_MS = 2 * 60 * 1000;
 export const TOKEN_TTL_MS = 60 * 60 * 1000;
@@ -23,12 +25,15 @@ export async function issueChallenge(env: Env, now = Date.now()) {
   return { challenge: `${body}.${mac}`, expires_at_ms: exp };
 }
 
-async function checkChallenge(env: Env, challenge: string, now: number) {
+/** Verifies MAC and expiry; returns the challenge's random id and expiry for single-use tracking. */
+async function checkChallenge(env: Env, challenge: string, now: number): Promise<{ id: string; exp: number }> {
   const parts = challenge.split(".");
   if (parts.length !== 3) throw new HttpError(400, "bad_challenge");
   const [expStr, rand, mac] = parts as [string, string, string];
   if (!(await hmacVerify(secret(env), `challenge|${expStr}.${rand}`, mac))) throw new HttpError(401, "bad_challenge");
-  if (!(Number(expStr) > now)) throw new HttpError(401, "challenge_expired");
+  const exp = Number(expStr);
+  if (!(exp > now)) throw new HttpError(401, "challenge_expired");
+  return { id: rand, exp };
 }
 
 export interface TokenRequest {
@@ -41,9 +46,10 @@ export interface TokenRequest {
   app_version?: unknown;
 }
 
-export async function issueToken(env: Env, req: TokenRequest, now = Date.now()) {
+/** `ip` is the caller's rate-limit identity (see clientIp); new registrations are limited per IP. */
+export async function issueToken(env: Env, req: TokenRequest, now = Date.now(), ip = "unknown") {
   const challenge = str(req.challenge, "challenge", 200);
-  await checkChallenge(env, challenge, now);
+  const ch = await checkChallenge(env, challenge, now);
   let ed: Uint8Array, x: Uint8Array, sig: Uint8Array;
   try {
     ed = unb64url(str(req.ed25519_public, "ed25519_public"));
@@ -60,6 +66,10 @@ export async function issueToken(env: Env, req: TokenRequest, now = Date.now()) 
   if (!(PLATFORMS as readonly string[]).includes(platform)) throw new HttpError(400, "bad_request", "unknown platform");
   const appVersion = req.app_version === undefined ? "" : str(req.app_version, "app_version", 32);
   const deviceId = await deviceIdFor(ed);
+  // Redeem only after every check passed, so a malformed request doesn't use the challenge
+  // up; replaying an accepted request (or reusing its challenge for another key) fails here.
+  if (!(await consumeChallenge(env.DB, ch.id, ch.exp))) throw new HttpError(401, "challenge_used");
+  if (!(await getDevice(env.DB, deviceId))) await rateLimit(env, RULES.registerPerIp, ip, now);
   await upsertDevice(env.DB, { id: deviceId, ed25519: b64url(ed), x25519: b64url(x), name, platform, appVersion, now });
   const exp = now + TOKEN_TTL_MS;
   const payload = b64url(utf8(JSON.stringify({ d: deviceId, e: exp })));

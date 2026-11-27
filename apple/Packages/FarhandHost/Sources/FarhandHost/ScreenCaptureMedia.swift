@@ -46,6 +46,9 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     private var cursorInVideo = true
     private var profile = QualityProfile(maxWidth: 1920, fps: 60, maxBitrateBps: 8_000_000)
     public private(set) var framesCaptured = 0
+    /// Test hook: runs while `startVideo` is about to await `startCapture()`, the
+    /// window in which a teardown can race the start.
+    var willStartCapture: (() -> Void)?
 
     public init(injector: InputInjector = InputInjector(), permissions: @escaping () -> PermissionsSnapshot = { Permissions.snapshot() }) {
         self.injector = injector
@@ -88,8 +91,22 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         install(source: source, capturer: capturer, stream: stream)
 
         injector.displayBounds = CGDisplayBounds(display.displayID)
-        try await stream.startCapture()
-        startTimers()
+        willStartCapture?()
+        do {
+            try await stream.startCapture()
+        } catch {
+            lock.withLock { if self.stream === stream { self.stream = nil; self.source = nil; self.capturer = nil } }
+            throw error
+        }
+        // A teardown (stopVideo) may have run during the await: it saw this stream
+        // already installed, cleared it and asked it to stop before capture was even
+        // running. Don't leave a running SCStream (and the recording indicator) with
+        // nobody holding it, and don't start timers for it.
+        guard startTimers(for: stream) else {
+            try? await stream.stopCapture()
+            log.info("capture start superseded by a stop; stopped it again")
+            throw CancellationError()
+        }
 
         var info = FHDisplayInfo()
         info.displayID = display.displayID
@@ -185,20 +202,30 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
 
     // MARK: timers
 
-    private func startTimers() {
+    /// Starts the repeat and cursor timers if `stream` is still the current one (checked
+    /// and installed under one lock, so a concurrent stopVideo can't slip in between).
+    /// Returns false, starting nothing, if it was stopped meanwhile.
+    private func startTimers(for stream: SCStream) -> Bool {
         let t = DispatchSource.makeTimerSource(queue: captureQueue)
         t.schedule(deadline: .now() + 0.2, repeating: 0.2)
         t.setEventHandler { [weak self] in self?.repeatIfIdle() }
-        t.resume()
         let c = DispatchSource.makeTimerSource(queue: .main)
         c.schedule(deadline: .now() + 0.1, repeating: 0.1)
         c.setEventHandler { [weak self] in self?.checkCursor() }
+        let current: Bool = lock.withLock {
+            guard self.stream === stream else { return false }
+            repeatTimer = t
+            cursorTimer = c
+            return true
+        }
+        guard current else { return false }
+        t.resume()
         c.resume()
-        lock.lock()
-        repeatTimer = t
-        cursorTimer = c
-        lock.unlock()
+        return true
     }
+
+    /// True while a stream or its timers exist (tests).
+    var isCapturing: Bool { lock.withLock { stream != nil || repeatTimer != nil || cursorTimer != nil } }
 
     /// Re-send the last frame when the screen is static (5 fps), so a new
     /// client or a keyframe request after loss always gets a picture.

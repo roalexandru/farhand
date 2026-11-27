@@ -22,6 +22,10 @@ struct HomeView: View {
                                 Button("Forget", role: .destructive) { directory.forget(row.peer) }
                             }
                     }
+                    if let p = directory.trustProblem {
+                        Text(p).font(Theme.body(12)).foregroundStyle(Theme.danger)
+                            .accessibilityIdentifier("trust-problem")
+                    }
                     if let e = directory.refreshError {
                         Text(e).font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
                     }
@@ -61,10 +65,11 @@ struct HomeView: View {
         }
     }
 
-    /// Show the code sheet when pairing started from a universal link.
+    /// Show the confirm/code sheet when pairing started from a universal link.
     private var pairingSheetVisible: Binding<Bool> {
         Binding(get: {
             guard !scanning else { return false }
+            if directory.pendingInvite != nil { return true }
             switch directory.pairing {
             case .connecting, .waitingForHost, .showCode: return true
             default: return false
@@ -99,8 +104,11 @@ struct HostCard: View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack {
                 Theme.surfaceRaised
+                // Stored already downscaled and blurred (SnapshotStore); blur again here so a
+                // snapshot from an older build is never shown sharp (F-12).
                 if let img = SnapshotStore.load(hostID: row.peer.deviceID) {
                     Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                        .blur(radius: 8, opaque: true)
                 } else {
                     Image(systemName: "desktopcomputer").font(.system(size: 40)).foregroundStyle(Theme.textTertiary)
                 }

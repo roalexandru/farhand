@@ -5,9 +5,16 @@ import { b64url, deviceIdFor, domainSeparated, utf8 } from "../src/crypto";
 
 const worker = (exports as unknown as { default: { fetch(req: Request): Promise<Response> } }).default;
 
+/** A random client IP, so per-IP rate limits don't couple unrelated tests. */
+export function randomIp(): string {
+  const b = crypto.getRandomValues(new Uint8Array(3));
+  return `10.${b[0]}.${b[1]}.${b[2]}`;
+}
+
 export function api(path: string, init: RequestInit = {}, token?: string): Promise<Response> {
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (!headers.has("CF-Connecting-IP")) headers.set("CF-Connecting-IP", randomIp());
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   return worker.fetch(new Request(`https://farhand.test/api/v1${path}`, { ...init, headers }));
 }
@@ -119,14 +126,14 @@ export class Socket {
   }
 }
 
-export async function connect(d: TestDevice, hostId: string): Promise<{ status: number; socket?: Socket; body?: string }> {
-  const res = await api(`/rooms/${hostId}/ws`, { headers: { Upgrade: "websocket" } }, d.token);
+export async function connect(d: TestDevice, hostId: string, headers: Record<string, string> = {}): Promise<{ status: number; socket?: Socket; body?: string }> {
+  const res = await api(`/rooms/${hostId}/ws`, { headers: { Upgrade: "websocket", ...headers } }, d.token);
   if (res.status !== 101 || !res.webSocket) return { status: res.status, body: await res.text() };
   return { status: 101, socket: new Socket(res.webSocket) };
 }
 
-export async function mustConnect(d: TestDevice, hostId: string): Promise<Socket> {
-  const r = await connect(d, hostId);
+export async function mustConnect(d: TestDevice, hostId: string, headers: Record<string, string> = {}): Promise<Socket> {
+  const r = await connect(d, hostId, headers);
   if (!r.socket) throw new Error(`connect failed ${r.status} ${r.body}`);
   return r.socket;
 }

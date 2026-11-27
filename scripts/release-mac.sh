@@ -3,22 +3,308 @@
 # Needs (docs/setup.md): DEVELOPMENT_TEAM, a "Developer ID Application" certificate in
 # the login keychain, a notarytool keychain profile named "farhand-notary", and the
 # Sparkle EdDSA key in the keychain (generate_keys). Nothing secret lives in the repo.
+#
+#   VERSION=0.1.0 DEVELOPMENT_TEAM=... SPARKLE_PUBLIC_KEY=... ./scripts/release-mac.sh
+#   ./scripts/release-mac.sh --preflight   # only the checks that need no signing
+#   ./scripts/release-mac.sh --self-test   # unit tests for the check helpers (no network)
+#
+# Optional env:
+#   BUILD              CFBundleVersion. Default: git commit count of HEAD (monotonic on main).
+#   PREVIOUS_APPCAST   Path or URL of the currently published appcast. Default: SUFeedURL.
+#                      The new BUILD must be greater than every sparkle:version in it (F-13).
+#   ALLOW_DIRTY=1      Allow a release from a working tree with uncommitted changes.
+#   ALLOW_NO_PREVIOUS_APPCAST=1  Continue when the previous appcast can't be fetched.
+#   FIRST_RELEASE=1    Accept HTTP 404 from the feed as "nothing published yet". Without it a
+#                      404 is an error: after launch it means the Worker lost its UPDATES
+#                      bucket binding, and treating it as a first release would silently skip
+#                      the monotonic-build check (F-13).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-: "${DEVELOPMENT_TEAM:?set DEVELOPMENT_TEAM to your Apple team id}"
-: "${SPARKLE_PUBLIC_KEY:?set SPARKLE_PUBLIC_KEY (from Sparkle generate_keys)}"
+
+BUNDLE_ID="ai.pmnotes.farhand.mac"
+FEED_URL="https://farhand.pmnotes.ai/appcast.xml"
+# SHA-256 of the prebuilt binary artifacts, as declared by each package's manifest at the
+# pinned revision (SwiftPM verifies the download against the manifest; we pin the manifest
+# value here so a re-tagged or swapped release can't slip through). Update together with
+# apple/Package.resolved and apple/Packages/FarhandCore/Package.swift (F-14).
+WEBRTC_XCFRAMEWORK_SHA256="dd26ba28fb9c8dbc82f4be3085e8d112a4e2a4e654e1786a9977a748c24c4912"
+SPARKLE_XCFRAMEWORK_SHA256="4c2e48a3e50ebcc2c88a58a4c7264a1a99c3c31857ce754357afb9cdb323022a"
+
+die() { echo "release-mac: error: $*" >&2; exit 1; }
+step() { printf '\n==> %s\n' "$*"; }
+
+# ---------------------------------------------------------------------------
+# Check helpers. Pure functions over files/strings so --self-test can cover them.
+# ---------------------------------------------------------------------------
+
+is_semver() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+is_build_number() { [[ "$1" =~ ^[1-9][0-9]{0,9}$ ]]; }
+
+# Highest sparkle:version (CFBundleVersion) in an appcast, either as the enclosure
+# attribute or the <sparkle:version> element. Prints nothing when there is none.
+max_appcast_build() { # appcast-file
+  { grep -oE 'sparkle:version="[0-9]+"|<sparkle:version>[0-9]+</sparkle:version>' "$1" || true; } \
+    | grep -oE '[0-9]+' | sort -n | tail -1
+}
+
+# Fails unless build > every build already published in the appcast (Sparkle orders by
+# CFBundleVersion; an equal or lower number loops or allows rollback, F-13).
+check_build_increases() { # build appcast-file
+  local prev
+  prev=$(max_appcast_build "$2")
+  [ -z "$prev" ] && return 0
+  [ "$1" -gt "$prev" ] || { echo "build $1 is not greater than published build $prev" >&2; return 1; }
+}
+
+# Checks `codesign -dv --verbose=4` output: Developer ID leaf, expected team, hardened runtime.
+check_codesign_details() { # details-text team-id
+  grep -qx "TeamIdentifier=$2" <<<"$1" || { echo "TeamIdentifier is not $2" >&2; return 1; }
+  # The flags sit on the CodeDirectory line, e.g. "CodeDirectory v=20500 size=640 flags=0x10000(runtime) ...".
+  grep -qE '^CodeDirectory .* flags=0x[0-9a-f]+\([^)]*runtime[^)]*\)' <<<"$1" || { echo "hardened runtime flag missing" >&2; return 1; }
+  grep -q '^Authority=Developer ID Application: ' <<<"$1" || { echo "not signed with a Developer ID Application certificate" >&2; return 1; }
+}
+
+# Release builds must not carry get-task-allow (debuggable; notarization rejects it anyway).
+check_entitlements() { # entitlements-xml-text
+  if grep -A1 'com.apple.security.get-task-allow' <<<"$1" | grep -q '<true/>'; then
+    echo "entitlements contain get-task-allow" >&2; return 1
+  fi
+}
+
+plist_value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null; } # plist key
+
+# Fails unless the plist's key equals the expected value.
+check_plist_value() { # plist key expected
+  local got
+  got=$(plist_value "$1" "$2") || { echo "$2 missing in $1" >&2; return 1; }
+  [ "$got" = "$3" ] || { echo "$2 is '$got', expected '$3'" >&2; return 1; }
+}
+
+# Prints "identity revision" per pin of a Package.resolved (v2/v3 JSON).
+resolved_pins() { # Package.resolved
+  local n i
+  n=$(plutil -extract pins raw -o - "$1") || return 1
+  for ((i = 0; i < n; i++)); do
+    printf '%s %s\n' "$(plutil -extract "pins.$i.identity" raw -o - "$1")" \
+      "$(plutil -extract "pins.$i.state.revision" raw -o - "$1")"
+  done
+}
+
+# Checks every checked-out package sits at its pinned revision and that the binary
+# artifact checksums declared by WebRTC and Sparkle are the ones recorded above.
+check_source_packages() { # Package.resolved source-packages-dir
+  local id rev head dir
+  while read -r id rev; do
+    dir=$(find "$2/checkouts" -maxdepth 1 -iname "$id" -type d | head -1)
+    [ -n "$dir" ] || { echo "package $id not checked out in $2" >&2; return 1; }
+    head=$(git -C "$dir" rev-parse HEAD) || return 1
+    [ "$head" = "$rev" ] || { echo "$id is at $head, pinned $rev" >&2; return 1; }
+  done < <(resolved_pins "$1")
+  grep -q "checksum: \"$WEBRTC_XCFRAMEWORK_SHA256\"" "$2/checkouts/WebRTC/Package.swift" \
+    || { echo "WebRTC xcframework checksum differs from the recorded one" >&2; return 1; }
+  grep -q "let checksum = \"$SPARKLE_XCFRAMEWORK_SHA256\"" "$2/checkouts/Sparkle/Package.swift" \
+    || { echo "Sparkle xcframework checksum differs from the recorded one" >&2; return 1; }
+}
+
+# Copies the committed app-level pins into the generated (gitignored) project (F-14).
+install_resolved() {
+  local dest="$ROOT/apple/Farhand.xcodeproj/project.xcworkspace/xcshareddata/swiftpm"
+  mkdir -p "$dest"
+  cp "$ROOT/apple/Package.resolved" "$dest/Package.resolved"
+}
+
+# Decides what an HTTP status from the feed means. 200: use the body. 404: an empty
+# feed, but only when FIRST_RELEASE=1 (otherwise the bucket binding is probably missing).
+# Anything else: fail.
+feed_status_ok() { # http-code dest
+  case "$1" in
+    200) ;;
+    404)
+      if [ "${FIRST_RELEASE:-}" = 1 ]; then
+        : > "$2"; echo "no published appcast (FIRST_RELEASE=1)"
+      else
+        echo "the feed returned HTTP 404. If nothing was ever published, set FIRST_RELEASE=1." >&2
+        echo "Otherwise the Worker isn't serving the UPDATES bucket (is r2_buckets commented out in worker/wrangler.jsonc?)." >&2
+        return 1
+      fi ;;
+    *) echo "fetching the feed returned HTTP $1" >&2; return 1 ;;
+  esac
+}
+
+# Downloads (or copies) the previous appcast into $2 (see feed_status_ok for 404).
+fetch_previous_appcast() { # path-or-url dest
+  case "$1" in
+    http://*|https://*)
+      local code
+      code=$(curl -sS -o "$2" -w '%{http_code}' --max-time 30 "$1") || return 1
+      feed_status_ok "$code" "$2" ;;
+    *) cp "$1" "$2" ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# --self-test
+# ---------------------------------------------------------------------------
+self_test() {
+  local t fails=0
+  t=$(mktemp -d "${TMPDIR:-/tmp}/farhand-release-selftest.XXXXXX")
+  trap 'rm -rf "$t"' RETURN
+  # Print only the helper name and short args; fixtures can be multi-line.
+  label() { printf '%s' "$*" | head -1 | cut -c1-70 | sed "s|$t/||g"; }
+  ok() { if "$@" 2>/dev/null; then echo "  ok: $(label "$@")"; else echo "  FAIL (expected success): $(label "$@")"; fails=$((fails + 1)); fi; }
+  no() { if "$@" 2>/dev/null; then echo "  FAIL (expected failure): $(label "$@")"; fails=$((fails + 1)); else echo "  ok (rejected): $(label "$@")"; fi; }
+  eq() { if [ "$1" = "$2" ]; then echo "  ok: '$1' = '$2'"; else echo "  FAIL: '$1' != '$2'"; fails=$((fails + 1)); fi; }
+
+  echo "version / build number formats"
+  ok is_semver 0.1.0; no is_semver 1.0; no is_semver "0.1.0 "; no is_semver v1.2.3
+  ok is_build_number 1; ok is_build_number 412; no is_build_number 0; no is_build_number 01
+  no is_build_number 1.2; no is_build_number ""; no is_build_number 12345678901
+
+  echo "appcast build comparison"
+  cat > "$t/attr.xml" <<'XML'
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>
+<item><enclosure url="a.zip" sparkle:version="9" sparkle:shortVersionString="0.1.0"/></item>
+<item><enclosure url="b.zip" sparkle:version="41" sparkle:shortVersionString="0.2.0"/></item>
+</channel></rss>
+XML
+  cat > "$t/elem.xml" <<'XML'
+<rss><channel><item><sparkle:version>120</sparkle:version><sparkle:shortVersionString>1.0.0</sparkle:shortVersionString></item>
+<item><sparkle:version>7</sparkle:version></item></channel></rss>
+XML
+  : > "$t/empty.xml"
+  eq "$(max_appcast_build "$t/attr.xml")" 41
+  eq "$(max_appcast_build "$t/elem.xml")" 120
+  eq "$(max_appcast_build "$t/empty.xml")" ""
+  ok check_build_increases 42 "$t/attr.xml"
+  no check_build_increases 41 "$t/attr.xml"
+  no check_build_increases 1 "$t/attr.xml"
+  no check_build_increases 120 "$t/elem.xml"
+  ok check_build_increases 1 "$t/empty.xml"
+  ok fetch_previous_appcast "$t/attr.xml" "$t/copy.xml"; eq "$(max_appcast_build "$t/copy.xml")" 41
+
+  echo "feed status handling"
+  ok feed_status_ok 200 "$t/feed.xml"
+  no feed_status_ok 404 "$t/feed.xml"
+  no feed_status_ok 500 "$t/feed.xml"
+  FIRST_RELEASE=1 ok feed_status_ok 404 "$t/feed.xml"; eq "$(wc -c < "$t/feed.xml" | tr -d ' ')" 0
+
+  echo "codesign details"
+  local good="Executable=/x/Farhand.app/Contents/MacOS/Farhand
+Identifier=ai.pmnotes.farhand.mac
+CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1+7 location=embedded
+Authority=Developer ID Application: Example (ABCDE12345)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+TeamIdentifier=ABCDE12345"
+  ok check_codesign_details "$good" ABCDE12345
+  ok check_codesign_details "$(sed 's/(runtime)/(library-validation,runtime)/' <<<"$good")" ABCDE12345
+  no check_codesign_details "$good" ZZZZZ99999
+  no check_codesign_details "$(sed 's/flags=0x10000(runtime)/flags=0x0(none)/' <<<"$good")" ABCDE12345
+  no check_codesign_details "$(sed 's/flags=0x10000(runtime)/flags=0x2(adhoc)/;s/^Authority=.*//' <<<"$good")" ABCDE12345
+  no check_codesign_details "$(sed 's/Developer ID Application/Apple Development/' <<<"$good")" ABCDE12345
+  no check_codesign_details "$(sed 's/^TeamIdentifier=.*/TeamIdentifier=not set/' <<<"$good")" ABCDE12345
+  # "Executable Segment flags=..." must not satisfy the runtime check.
+  no check_codesign_details "$(sed 's/flags=0x10000(runtime)/flags=0x0(none)/;s/^Identifier=.*/Executable Segment flags=0x1(runtime)/' <<<"$good")" ABCDE12345
+
+  echo "entitlements"
+  ok check_entitlements '<dict><key>com.apple.security.network.client</key><true/></dict>'
+  ok check_entitlements '<dict><key>com.apple.security.get-task-allow</key><false/></dict>'
+  no check_entitlements '<dict><key>com.apple.security.get-task-allow</key>
+<true/></dict>'
+
+  echo "Info.plist read-back"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string 42" -c "Add :CFBundleShortVersionString string 0.2.0" "$t/Info.plist" >/dev/null
+  ok check_plist_value "$t/Info.plist" CFBundleVersion 42
+  no check_plist_value "$t/Info.plist" CFBundleVersion 1
+  no check_plist_value "$t/Info.plist" SUPublicEDKey abc
+
+  echo "Package.resolved pins"
+  eq "$(resolved_pins "$ROOT/apple/Package.resolved" | awk '{print $1}' | sort | tr '\n' ' ')" "sparkle swift-protobuf webrtc "
+  # Fake SourcePackages dir: checkouts at the pinned revisions with the recorded checksums.
+  local sp="$t/sp" id rev d
+  while read -r id rev; do
+    d="$sp/checkouts/$id"; mkdir -p "$d"
+    git -C "$d" init -q && git -C "$d" -c user.email=t@t -c user.name=t commit -q --allow-empty -m pin
+    rev=$(git -C "$d" rev-parse HEAD)
+    printf '{"identity":"%s","state":{"revision":"%s"}}\n' "$id" "$rev" >> "$t/pins.ndjson"
+  done < <(resolved_pins "$ROOT/apple/Package.resolved")
+  mv "$sp/checkouts/webrtc" "$sp/checkouts/WebRTC"; mv "$sp/checkouts/sparkle" "$sp/checkouts/Sparkle"
+  { printf '{"pins":['; paste -sd, "$t/pins.ndjson"; printf '],"version":3}\n'; } > "$t/Package.resolved"
+  printf '  checksum: "%s"\n' "$WEBRTC_XCFRAMEWORK_SHA256" > "$sp/checkouts/WebRTC/Package.swift"
+  printf 'let checksum = "%s"\n' "$SPARKLE_XCFRAMEWORK_SHA256" > "$sp/checkouts/Sparkle/Package.swift"
+  ok check_source_packages "$t/Package.resolved" "$sp"
+  printf '  checksum: "%s"\n' "0000" > "$sp/checkouts/WebRTC/Package.swift"
+  no check_source_packages "$t/Package.resolved" "$sp"
+  printf '  checksum: "%s"\n' "$WEBRTC_XCFRAMEWORK_SHA256" > "$sp/checkouts/WebRTC/Package.swift"
+  git -C "$sp/checkouts/WebRTC" -c user.email=t@t -c user.name=t commit -q --allow-empty -m moved
+  no check_source_packages "$t/Package.resolved" "$sp"
+
+  if [ "$fails" -ne 0 ]; then echo "release-mac self-test: $fails failure(s)"; return 1; fi
+  echo "release-mac self-test: all passed"
+}
+
+if [ "${1:-}" = "--self-test" ]; then self_test; exit $?; fi
+
+# ---------------------------------------------------------------------------
+# Preflight: inputs, clean tree, monotonic build number.
+# ---------------------------------------------------------------------------
+MODE="${1:-release}"
+case "$MODE" in release|--preflight) ;; *) die "unknown argument: $MODE" ;; esac
+
+step "Preflight"
 VERSION="${VERSION:?set VERSION, e.g. 0.1.0}"
-BUILD="${BUILD:-$(date +%Y%m%d%H%M)}"
-OUT="$ROOT/apple/.build/release/$VERSION"
+is_semver "$VERSION" || die "VERSION must look like 1.2.3 (got '$VERSION')"
+if [ "$MODE" = release ]; then
+  : "${DEVELOPMENT_TEAM:?set DEVELOPMENT_TEAM to your Apple team id}"
+  : "${SPARKLE_PUBLIC_KEY:?set SPARKLE_PUBLIC_KEY (from Sparkle generate_keys)}"
+  [[ "$DEVELOPMENT_TEAM" =~ ^[A-Z0-9]{10}$ ]] || die "DEVELOPMENT_TEAM must be a 10-character team id"
+fi
+git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || die "not a git checkout; releases are built from a commit"
+COMMIT=$(git -C "$ROOT" rev-parse HEAD)
+if [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
+  # XcodeGen globs source folders, so even untracked files end up in the build.
+  [ "${ALLOW_DIRTY:-}" = 1 ] || die "working tree has uncommitted or untracked changes (ALLOW_DIRTY=1 to override)"
+  echo "warning: releasing from a dirty working tree"
+  COMMIT="$COMMIT-dirty"
+fi
+# Monotonic build number: commits reachable from HEAD. Release from main only, never
+# rewrite its history, and keep BUILD greater than the published appcast (checked below).
+BUILD="${BUILD:-$(git -C "$ROOT" rev-list --count HEAD)}"
+is_build_number "$BUILD" || die "BUILD must be a positive integer (got '$BUILD')"
+
+OUT="$ROOT/apple/.build/release/$VERSION-$BUILD"
+rm -rf "$OUT"
 mkdir -p "$OUT"
+if fetch_previous_appcast "${PREVIOUS_APPCAST:-$FEED_URL}" "$OUT/previous-appcast.xml"; then
+  check_build_increases "$BUILD" "$OUT/previous-appcast.xml" || die "CFBundleVersion must increase (F-13)"
+  echo "build $BUILD > published $(max_appcast_build "$OUT/previous-appcast.xml" || true)"
+else
+  [ "${ALLOW_NO_PREVIOUS_APPCAST:-}" = 1 ] || die "could not read the previous appcast (ALLOW_NO_PREVIOUS_APPCAST=1 to skip the check)"
+  echo "warning: previous appcast unavailable; build-number check skipped"
+fi
+echo "version $VERSION, build $BUILD, commit $COMMIT"
+[ "$MODE" = --preflight ] && { echo "Preflight OK"; exit 0; }
+
+# ---------------------------------------------------------------------------
+# Archive with pinned dependencies only.
+# ---------------------------------------------------------------------------
+step "Archive"
 cd "$ROOT/apple"
 xcodegen generate --quiet
-
+install_resolved
+SP="$OUT/SourcePackages"
 xcodebuild -project Farhand.xcodeproj -scheme FarhandMac -configuration Release \
-  -archivePath "$OUT/Farhand.xcarchive" archive \
+  -archivePath "$OUT/Farhand.xcarchive" -derivedDataPath "$OUT/DerivedData" \
+  -clonedSourcePackagesDirPath "$SP" -onlyUsePackageVersionsFromResolvedFile archive \
   DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" SPARKLE_PUBLIC_KEY="$SPARKLE_PUBLIC_KEY" \
   OTHER_CODE_SIGN_FLAGS="--timestamp --options=runtime"
+
+step "Verify dependency pins"
+cmp -s "$ROOT/apple/Package.resolved" Farhand.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved \
+  || die "the build changed Package.resolved; dependency pins were not honoured"
+check_source_packages "$ROOT/apple/Package.resolved" "$SP" || die "dependency check failed (F-14)"
+echo "pins and binary checksums match"
 
 cat > "$OUT/export.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -29,17 +315,90 @@ cat > "$OUT/export.plist" <<PLIST
   <key>signingStyle</key><string>manual</string>
 </dict></plist>
 PLIST
+step "Export"
 xcodebuild -exportArchive -archivePath "$OUT/Farhand.xcarchive" -exportOptionsPlist "$OUT/export.plist" -exportPath "$OUT/export"
 
 APP="$OUT/export/Farhand.app"
 ZIP="$OUT/Farhand-$VERSION.zip"
+
+# Everything that must hold for the shipped bundle (F-38). Run on the export and again on
+# the app unpacked from the final ZIP.
+verify_app() { # app
+  local app="$1" plist="$1/Contents/Info.plist"
+  codesign --verify --deep --strict --verbose=2 "$app" || die "codesign verification failed: $app"
+  check_codesign_details "$(codesign -dv --verbose=4 "$app" 2>&1)" "$DEVELOPMENT_TEAM" || die "signature check failed: $app"
+  check_entitlements "$(codesign -d --entitlements - --xml "$app" 2>/dev/null)" || die "entitlement check failed: $app"
+  check_plist_value "$plist" CFBundleIdentifier "$BUNDLE_ID" || die "Info.plist check failed"
+  check_plist_value "$plist" CFBundleShortVersionString "$VERSION" || die "Info.plist check failed"
+  check_plist_value "$plist" CFBundleVersion "$BUILD" || die "Info.plist check failed (F-13)"
+  check_plist_value "$plist" SUPublicEDKey "$SPARKLE_PUBLIC_KEY" || die "Info.plist check failed"
+  check_plist_value "$plist" SUFeedURL "$FEED_URL" || die "Info.plist check failed"
+}
+
+step "Verify export"
+verify_app "$APP"
+
+step "Notarize"
 ditto -c -k --keepParent "$APP" "$ZIP"
 xcrun notarytool submit "$ZIP" --keychain-profile farhand-notary --wait
 xcrun stapler staple "$APP"
+xcrun stapler validate "$APP"
 rm "$ZIP" && ditto -c -k --keepParent "$APP" "$ZIP"
-spctl --assess --type execute -v "$APP"
+SPCTL=$(spctl --assess --type execute -vv "$APP" 2>&1) || die "Gatekeeper rejected the app: $SPCTL"
+echo "$SPCTL"
+grep -q 'source=Notarized Developer ID' <<<"$SPCTL" || die "Gatekeeper does not report a notarized Developer ID app"
 
-# Sparkle: sign the update and print the appcast item (upload ZIP + appcast.xml to farhand.pmnotes.ai).
-SPARKLE_BIN=$(find "$ROOT/apple/.build/DerivedData" ~/Library/Developer/Xcode/DerivedData -path '*Sparkle*/bin/sign_update' -type f 2>/dev/null | head -1)
-[ -n "$SPARKLE_BIN" ] && "$SPARKLE_BIN" "$ZIP" || echo "sign_update not found; run it from Sparkle's release tools"
+step "Verify ZIP contents"
+rm -rf "$OUT/zipcheck" && mkdir "$OUT/zipcheck"
+ditto -x -k "$ZIP" "$OUT/zipcheck"
+verify_app "$OUT/zipcheck/Farhand.app"
+xcrun stapler validate "$OUT/zipcheck/Farhand.app"
+
+# ---------------------------------------------------------------------------
+# Sparkle signature. Tools come from this build's own, checksum-verified Sparkle artifact,
+# never from a glob over other DerivedData folders (F-38).
+# ---------------------------------------------------------------------------
+step "Sparkle signature"
+SPARKLE_BIN="$SP/artifacts/sparkle/Sparkle/bin"
+for tool in sign_update generate_keys; do
+  [ -x "$SPARKLE_BIN/$tool" ] || die "$SPARKLE_BIN/$tool not found"
+  codesign --verify --strict "$SPARKLE_BIN/$tool" || die "$tool code signature is invalid"
+done
+KEYCHAIN_PUBLIC_KEY=$("$SPARKLE_BIN/generate_keys" -p) || die "generate_keys -p failed; is the Sparkle key in the keychain?"
+[ "$KEYCHAIN_PUBLIC_KEY" = "$SPARKLE_PUBLIC_KEY" ] \
+  || die "the keychain's Sparkle key does not match SPARKLE_PUBLIC_KEY; hosts would reject this update"
+if ! ED_ATTRS=$("$SPARKLE_BIN/sign_update" "$ZIP"); then
+  die "sign_update failed; nothing was released"
+fi
+ED_SIG=$(grep -oE 'sparkle:edSignature="[^"]+"' <<<"$ED_ATTRS" | cut -d'"' -f2)
+[ -n "$ED_SIG" ] || die "sign_update printed no signature: $ED_ATTRS"
+"$SPARKLE_BIN/sign_update" --verify "$ZIP" "$ED_SIG" || die "Sparkle signature does not verify"
+
+step "Manifest"
+ZIP_SHA=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
+{
+  echo "version=$VERSION"
+  echo "build=$BUILD"
+  echo "commit=$COMMIT"
+  echo "zip=$(basename "$ZIP")"
+  echo "zip_sha256=$ZIP_SHA"
+  echo "sign_update_sha256=$(shasum -a 256 "$SPARKLE_BIN/sign_update" | cut -d' ' -f1)"
+  echo "webrtc_xcframework_sha256=$WEBRTC_XCFRAMEWORK_SHA256"
+  echo "sparkle_xcframework_sha256=$SPARKLE_XCFRAMEWORK_SHA256"
+  echo "pins:"; resolved_pins "$ROOT/apple/Package.resolved" | sed 's/^/  /'
+  echo "entitlements:"; codesign -d --entitlements - --xml "$APP" 2>/dev/null | plutil -convert xml1 -o - - | sed 's/^/  /'
+} > "$OUT/release-manifest.txt"
+cat "$OUT/release-manifest.txt"
+
+cat <<ITEM
+
+Appcast item (upload the ZIP and appcast.xml to farhand.pmnotes.ai, docs/setup.md 2b):
+    <item>
+      <title>$VERSION</title>
+      <enclosure url="https://farhand.pmnotes.ai/downloads/$(basename "$ZIP")"
+                 sparkle:version="$BUILD" sparkle:shortVersionString="$VERSION"
+                 $ED_ATTRS type="application/octet-stream"/>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+    </item>
+ITEM
 echo "Release ready: $ZIP"

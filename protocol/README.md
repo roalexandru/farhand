@@ -55,25 +55,33 @@ JSON over HTTPS. Errors are `{ "error": "<code>", "message": "..." }` with an HT
 | `POST /auth/apple` | Bearer | `{ identity_token }` → `{ user_id }`. Links this device to the Apple account. Optional. |
 | `GET /hosts` | Bearer (client) | → `{ hosts: [{ device_id, name, platform, online, last_seen_ms, ed25519_public }] }` for hosts paired with this device |
 | `GET /pairings` | Bearer (host) | → `{ clients: [{ device_id, name, platform, paired_at_ms, last_seen_ms }] }` |
-| `POST /pairings` | Bearer (host) | `{ client_device_id, client_ed25519_public, client_name, client_platform }` → `{ ok }`. Call this after the user approves a pairing. |
+| `POST /pairings` | Bearer (host) | `{ client_device_id, client_ed25519_public, client_name, client_platform }` → `{ ok }`. Call this after the user approves a pairing. `client_ed25519_public` is required and must be the key the server registered for that device (400 if missing, 409 on mismatch). |
 | `DELETE /pairings/{client_device_id}` | Bearer (host) | → `{ ok }`. Revokes the pairing and drops the client's live socket immediately. |
 | `GET /ice` | Bearer | → `{ ice_servers: [{ urls, username?, credential? }], force_relay, ttl_seconds }` |
 | `GET /rooms/{host_device_id}/ws` | Bearer | WebSocket upgrade (§3) |
 
 `signature` in `/auth/token` is `Ed25519(device, "farhand/v1/auth" || 0x00 || utf8(challenge))` (vector: `auth.json`). Tokens last 1 hour. Re-authenticate when you get a 401. Browsers can't set headers on WebSockets, so for `/ws` they send the subprotocols `["farhand.v1", "bearer.<token>"]`.
 
-`GET /ice` returns short-lived Cloudflare TURN credentials plus `stun:stun.cloudflare.com:3478`. When `force_relay` is true, both peers must set `iceTransportPolicy = "relay"`.
+`GET /ice` returns `stun:stun.cloudflare.com:3478` plus, **only for a device that holds at least one active pairing** (as host or client), short-lived Cloudflare TURN credentials. An unpaired or fully revoked device gets STUN only. TURN credentials are also capped per client IP (60/hour); past the cap the answer is STUN only, not an error. `ttl_seconds` defaults to 600 (10 minutes). When `force_relay` is true, both peers must set `iceTransportPolicy = "relay"`.
+
+**Challenges are single-use.** Each `challenge` can be redeemed once. A reuse returns 401 `challenge_used`: fetch a new challenge and sign that. A request rejected for another reason does not use up its challenge.
+
+**Methods.** A known path called with the wrong method returns 405 with an `Allow` header, before any auth check. Public pages (`/pair`, the AASA, `/appcast.xml`, downloads) accept only `GET` and `HEAD`. Unknown paths return 404.
+
+**Rate limits.** Any route can return 429 `rate_limited` with a `Retry-After` header (seconds). Clients must wait at least that long and must not retry in a tight loop. Current limits (fixed one-minute or one-hour windows): auth calls 30/min per IP; new device registrations 10/hour per IP; authenticated calls 600/min per IP and 120/min per device (the token is verified first; a bad token is a plain 401); `GET /ice` 10/min per device; `POST /pairings` 60/hour per host.
 
 ## 3. Signaling room
 
-Each host Mac has one room, keyed by its device ID. Every binary WebSocket message carries exactly one `SignalingFrame`. Clients send the text message `ping` every 20 s, and the server answers `pong` without processing anything. The server drops sockets that stay silent for more than 60 s.
+Each host Mac has one room, keyed by its device ID. Every binary WebSocket message carries exactly one `SignalingFrame`. Clients send the text message `ping` every 20 s, and the server answers `pong` without processing anything. Any other text message closes the socket with code 1003. The server drops sockets that stay silent for more than 60 s.
 
 When you connect, the server sends `Welcome` with your role:
 
 - `ROLE_HOST`: your device ID equals the room ID.
 - `ROLE_CLIENT`: you hold an active pairing with the host.
-- `ROLE_PAIRING_GUEST`: you are unpaired, and the host currently has a pairing window open. Guests may only send `PairingRelay`.
+- `ROLE_PAIRING_GUEST`: you are unpaired, the host currently has a pairing window open, and (if the host set a window token) your join request carries it in the `X-Farhand-Window` header as lowercase hex (§4). Guests may only send `PairingRelay`. A wrong or missing token gets the same 403 as a closed window.
 - Anyone else is rejected with HTTP 403.
+
+**Limits.** A room accepts at most 4 concurrent pairing guests and 32 sockets in all; further joins get HTTP 429 `room_full` (the host can always join its own room, and a device reconnecting doesn't count against itself). Each socket may send binary frames at a burst of 100, refilled at 20 per second. A frame over the limit is dropped and answered with an error (code 429); after more than 50 dropped frames the socket is closed with code 4008 (one dropped frame is forgiven every 6 s, so occasional bursts never add up to a close). The bucket and the drop count belong to the device, not the socket: reconnecting does not reset them. Per pairing window, a guest device may join at most 6 times (further joins get HTTP 429 `rate_limited`) and send at most 8 pairing frames in total, across reconnects, before it is closed with 4008. A new window (new token) resets these allowances and closes guests admitted under the previous token. Clients should treat 429 `room_full` and close code 4008 as transient and reconnect with backoff.
 
 `Presence` frames report devices joining and leaving. `Relay{to_device_id, payload}` forwards an opaque `SignedPeerMessage`, and the server stamps `from_device_id` with your authenticated identity. The server never inspects `payload`.
 
@@ -82,13 +90,13 @@ When you connect, the server sends `Welcome` with your role:
 ```
 Host                                   Server                         Client
  | shows QR (invite URL)                                                |
- |-- PairingWindow{ttl 300} ----------->|                               |
- |                                      |<--- WS join (guest) ---------| scans QR
+ |-- PairingWindow{ttl 120, token} ---->|                               |
+ |                                      |<--- WS join (guest, token) --| scans QR
  |<---------------- PairingRelay{PairRequest} -------------------------|
  | verify MAC (secret from QR) + client signature + device id          |
  |----------------- PairingRelay{PairChallenge(host_nonce)} ---------->|
- | both compute SAS from X25519 + nonces, show "123 456"                |
- | user clicks Approve                                                  |
+ | both compute SAS from X25519 + nonces; client shows "123 456"        |
+ | user types the client's code on the host; host compares with its SAS |
  |-- POST /pairings ------------------->|                               |
  |----------------- PairingRelay{PairResult(approved)} --------------->|
  | rotate invite secret, close window                                   | store host keys
@@ -108,6 +116,8 @@ The client must check that `deviceId(k) == h`. The host must check all of the fo
 - `host_device_id` is its own ID.
 - The nonce is 16 bytes.
 
+**Window token.** `window_token = SHA-256(utf8("farhand/v1/pairing-window") || 0x00 || invite_secret)[0..16]`. The host sends it in `PairingWindow`; a guest derives it from the scanned invite and sends it, hex-encoded, in the `X-Farhand-Window` header when joining. Devices that don't hold the invite therefore can't occupy the room's guest slots. The token reveals nothing usable about the secret (one-way, 128-bit secret). The invite (and its window) lasts 120 s; a pending confirmation extends the window by up to 120 s so the result can still be delivered.
+
 **SAS (short authentication string):**
 
 ```
@@ -118,6 +128,8 @@ code = uint32_be(HKDF-SHA256(ikm, salt, info, 4)) mod 1_000_000   → 6 digits, 
 ```
 
 The client verifies `PairChallenge` and `PairResult` against the host Ed25519 key from the QR, not one supplied by the server. Vectors: `pairing.json` (expected code `475344`).
+
+**Confirmation ceremony (enforced on the host).** The host never displays its SAS. The user types the 6 digits shown on the client into the host, and the host approves only if they equal its own SAS (constant-time compare). There is no default "Approve" button. After 3 wrong codes, or if a second valid `PairRequest` from a different device (or with a different nonce) arrives while one is pending, the host sends a signed rejection, destroys the invite secret and closes the window; the user must start over with a new code. A byte-identical duplicate request is ignored. Client names are sanitized (control, bidi and zero-width characters stripped, at most 40 characters) before they are shown or stored. A client app may additionally hold a host-signed approval until its own user confirms on the client.
 
 ## 5. Sessions (signed SDP)
 

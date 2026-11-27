@@ -7,17 +7,35 @@ export interface IceServer {
   credential?: string;
 }
 
-export const TURN_TTL_SECONDS = 4 * 60 * 60;
+/**
+ * Default TURN credential lifetime (F-07): long enough to set up a session, short enough
+ * that a leaked or scraped credential is worth little. `/ice` is fetched once per session.
+ * Override with the TURN_TTL_SECONDS var, clamped to [MIN, MAX].
+ */
+export const TURN_TTL_SECONDS = 10 * 60;
+export const MIN_TURN_TTL_SECONDS = 60;
+export const MAX_TURN_TTL_SECONDS = 60 * 60;
 export const CLOUDFLARE_STUN = "stun:stun.cloudflare.com:3478";
 
-export async function iceServers(env: Env): Promise<{ servers: IceServer[]; ttl: number }> {
+export function turnTtl(env: Env): number {
+  const v = Number(env.TURN_TTL_SECONDS);
+  if (!env.TURN_TTL_SECONDS || !Number.isFinite(v)) return TURN_TTL_SECONDS;
+  return Math.min(MAX_TURN_TTL_SECONDS, Math.max(MIN_TURN_TTL_SECONDS, Math.floor(v)));
+}
+
+/**
+ * ICE servers for one session. TURN credentials are minted only when `allowTurn` is set
+ * (the caller has checked the device has an active pairing); otherwise STUN only.
+ */
+export async function iceServers(env: Env, allowTurn: boolean): Promise<{ servers: IceServer[]; ttl: number }> {
   const servers: IceServer[] = [];
-  if (env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN) {
+  const ttl = turnTtl(env);
+  if (allowTurn && env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN) {
     const base = env.TURN_API_BASE ?? "https://rtc.live.cloudflare.com";
     const res = await fetch(`${base}/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, {
       method: "POST",
       headers: { Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ ttl: TURN_TTL_SECONDS }),
+      body: JSON.stringify({ ttl }),
     });
     if (res.ok) {
       const body = (await res.json()) as { iceServers?: unknown };
@@ -36,5 +54,5 @@ export async function iceServers(env: Env): Promise<{ servers: IceServer[]; ttl:
     }
   }
   if (!servers.some((s) => s.urls.some((u) => u.startsWith("stun:")))) servers.unshift({ urls: [CLOUDFLARE_STUN] });
-  return { servers, ttl: TURN_TTL_SECONDS };
+  return { servers, ttl };
 }

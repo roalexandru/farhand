@@ -40,15 +40,29 @@ public final class DeviceIdentity: @unchecked Sendable {
         try agreementKey.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: peerX25519))
     }
 
-    /// Loads the identity from the key store, creating and saving a new one on first run.
+    /// Loads the identity from the key store, creating and saving a new one only when
+    /// the store says definitively that no key exists. Store errors and a malformed
+    /// blob throw instead of silently replacing the identity (security review F-30).
     public static func loadOrCreate(store: KeyStore = DefaultKeyStore.make()) throws -> DeviceIdentity {
-        if let data = try store.load(), data.count == 64 {
-            return try DeviceIdentity(ed25519Seed: data.prefix(32), x25519Private: data.suffix(32))
+        try loadOrCreateReporting(store: store).identity
+    }
+
+    /// `loadOrCreate`, also saying whether a new identity was generated (so the app can
+    /// explain why existing pairings stopped working, e.g. after the F-02 upgrade).
+    public static func loadOrCreateReporting(store: KeyStore = DefaultKeyStore.make()) throws -> (identity: DeviceIdentity, created: Bool) {
+        if let data = try store.load() {
+            guard data.count == 64 else { throw DeviceIdentityError.malformedKey(byteCount: data.count) }
+            return (try DeviceIdentity(ed25519Seed: data.prefix(32), x25519Private: data.suffix(32)), false)
         }
         let id = generate()
         var blob = id.signingKey.rawRepresentation
         blob.append(id.agreementKey.rawRepresentation)
         try store.save(blob)
-        return id
+        return (id, true)
     }
+}
+
+public enum DeviceIdentityError: Error, Equatable {
+    /// The stored key blob isn't the expected 64 bytes; refuse rather than overwrite it.
+    case malformedKey(byteCount: Int)
 }

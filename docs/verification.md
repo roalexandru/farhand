@@ -99,13 +99,13 @@ The test runs real ScreenCaptureKit → VideoToolbox → WebRTC → decode in on
 
 ## Headless host for driving a real client (Simulator or a second Mac)
 
-This needs **Screen Recording** for the terminal. It starts a host with real capture against a Worker, writes the invite link, approves pairing automatically, and logs events:
+This needs **Screen Recording** for the terminal. It starts a host with real capture against a Worker, writes the invite link to `<dir>/invite.txt`, and logs events. The host never shows its own code: to approve, write the six digits the client shows to `<dir>/code.txt` (for example `echo 123456 > /tmp/fh/code.txt`).
 
 ```bash
 cd apple/Packages/FarhandHost && FARHAND_MANUAL_HOST=/tmp/fh FARHAND_WORKER_URL=https://farhand.pmnotes.ai/api/v1 swift test --filter ManualHostTests
 ```
 
-Open the link in the iOS Simulator with `xcrun simctl openurl booted "$(sed 's#^https://farhand.pmnotes.ai/pair#farhand://pair#' /tmp/fh/invite.txt)"`. On a second Mac, paste it into **Connect to a Mac… → Pair with link**. Then run `touch /tmp/fh/stop` to end the host. Input goes to a recording sink, so the host's mouse never moves.
+Open the link in the iOS Simulator with `xcrun simctl openurl booted "$(cat /tmp/fh/invite.txt)"` once Associated Domains is provisioned (setup.md §2a). In a Debug build you can also use the dev scheme: `xcrun simctl openurl booted "$(sed 's#^https://farhand.pmnotes.ai/pair#farhand://pair#' /tmp/fh/invite.txt)"`; `farhand://` is accepted only by Debug builds and is no longer registered in `Info.plist`, so this works only if you register it locally. On a second Mac, paste it into **Connect to a Mac… → Pair with link**. Then run `touch /tmp/fh/stop` to end the host. Input goes to a recording sink, so the host's mouse never moves.
 
 ## Reading results off a real iPhone
 

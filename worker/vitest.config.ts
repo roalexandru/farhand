@@ -12,6 +12,9 @@ export default defineConfig(async () => {
             TEST_MIGRATIONS: migrations,
             TOKEN_SECRET: "test-secret-test-secret-test-secret-0123456789",
             TURN_API_BASE: "https://turn.mock",
+            // TURN is "configured" so the /ice pairing gate is exercised end to end.
+            TURN_KEY_ID: "kid",
+            TURN_KEY_API_TOKEN: "turn-token",
           },
           r2Buckets: ["UPDATES"],
           // Mock outbound calls (Cloudflare TURN API).

@@ -17,8 +17,22 @@ public enum PointerAction: Equatable {
 /// 2-finger drag = scroll, double-tap-and-hold = drag, pinch = zoom around the cursor.
 /// Touch mode: the remote cursor jumps to the finger; tap = click, drag = drag,
 /// long-press = right click, 2-finger scroll and pinch as above.
+/// Pan mode (hand tool): look around without touching the Mac. 1- or 2-finger drag
+/// pans the view, pinch zooms around the fingers, double-tap zooms in there (or back
+/// to fit). Nothing is sent to the host.
 public struct TrackpadInterpreter {
-    public enum Mode: String, Sendable, CaseIterable { case trackpad, touch }
+    public enum Mode: String, Sendable, CaseIterable {
+        case trackpad, touch, pan
+
+        /// Toolbar order: trackpad -> touch -> pan -> trackpad.
+        public var next: Mode {
+            switch self {
+            case .trackpad: .touch
+            case .touch: .pan
+            case .pan: .trackpad
+            }
+        }
+    }
 
     public struct Tuning: Sendable {
         public var tapMaxDuration: TimeInterval = 0.25
@@ -29,6 +43,7 @@ public struct TrackpadInterpreter {
         public var scrollThreshold: CGFloat = 6
         public var pointsPerPixel: CGFloat = 0.5   // base: 1 pt of finger ≈ 2 remote px
         public var scrollGain: CGFloat = 1.6
+        public var doubleTapZoom: CGFloat = 2.5   // pan mode
         public init() {}
     }
 
@@ -66,6 +81,8 @@ public struct TrackpadInterpreter {
         let c = Self.centroid(points)
         let spread = Self.spread(points)
         var out: [PointerAction] = []
+
+        if mode == .pan { return panTouches(points, c, spread, t) }
 
         if gesture == .none {
             begin(points.count, c, spread, t)
@@ -148,6 +165,8 @@ public struct TrackpadInterpreter {
                 setCursor(viewport.remotePoint(fromView: c))
                 out.append(.move(cursor))
             }
+        case .pan:
+            break   // handled by panTouches before we get here
         }
         return out
     }
@@ -177,6 +196,7 @@ public struct TrackpadInterpreter {
     /// All fingers lifted.
     public mutating func end(time t: TimeInterval) -> [PointerAction] {
         defer { gesture = .none; fingers = 0; maxFingers = 0 }
+        if mode == .pan { return panEnd(time: t) }
         let duration = t - startTime
         let isTap = duration <= tuning.tapMaxDuration && travelled <= tuning.tapSlop
         switch gesture {
@@ -198,6 +218,57 @@ public struct TrackpadInterpreter {
         default:
             return []
         }
+    }
+
+    // MARK: - pan mode
+
+    /// Pan mode never emits pointer, button or scroll actions: only viewport changes.
+    private mutating func panTouches(_ points: [CGPoint], _ c: CGPoint, _ spread: CGFloat, _ t: TimeInterval) -> [PointerAction] {
+        if gesture == .none {
+            begin(points.count, c, spread, t)
+            return []
+        }
+        if points.count != fingers {   // rebase on finger-count change
+            fingers = points.count
+            maxFingers = max(maxFingers, fingers)
+            lastCentroid = c
+            startSpread = spread
+            lastSpread = spread
+            lastTime = t
+            return []
+        }
+        let d = CGVector(dx: c.x - lastCentroid.x, dy: c.y - lastCentroid.y)
+        travelled += hypot(d.dx, d.dy)
+        defer { lastCentroid = c; lastTime = t; lastSpread = spread }
+        let before = viewport
+        if fingers >= 2, lastSpread > 0, startSpread > 0 {
+            if gesture != .pinching, abs(spread / startSpread - 1) > tuning.pinchThreshold { gesture = .pinching }
+            if gesture == .pinching { viewport.zoom(by: spread / lastSpread, anchor: c) }
+        }
+        if gesture == .pending, travelled > tuning.tapSlop { gesture = .moving }
+        if gesture == .moving || gesture == .pinching { viewport.pan(by: d) }
+        return viewport != before ? [.viewportChanged] : []
+    }
+
+    private mutating func panEnd(time t: TimeInterval) -> [PointerAction] {
+        let isTap = t - startTime <= tuning.tapMaxDuration && travelled <= tuning.tapSlop && maxFingers == 1
+        guard gesture == .pending, isTap else { return [] }
+        let double = t - lastTapEnd <= tuning.doubleTapWindow + tuning.tapMaxDuration
+            && hypot(lastTapPoint.x - startCentroid.x, lastTapPoint.y - startCentroid.y) < 40
+        if !double {
+            lastTapEnd = t
+            lastTapPoint = startCentroid
+            return []
+        }
+        lastTapEnd = -10
+        if viewport.zoom > 1.01 {
+            viewport.zoom = 1
+            viewport.center = CGPoint(x: 0.5, y: 0.5)
+            viewport.clampCenter()
+        } else {
+            viewport.zoom(by: tuning.doubleTapZoom, anchor: startCentroid)
+        }
+        return [.viewportChanged]
     }
 
     // MARK: - helpers

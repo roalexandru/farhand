@@ -108,3 +108,48 @@ export async function devicesForUser(db: D1Database, userId: string) {
     .all<Pick<DeviceRow, "id" | "name" | "platform" | "online" | "last_seen_at">>();
   return r.results;
 }
+
+/** True if the device has at least one active pairing, as host or as client (gates TURN, F-07). */
+export async function hasActivePairing(db: D1Database, deviceId: string): Promise<boolean> {
+  const row = await db
+    .prepare(`SELECT 1 AS ok FROM pairings WHERE (host_id = ?1 OR client_id = ?1) AND revoked_at IS NULL LIMIT 1`)
+    .bind(deviceId)
+    .first<{ ok: number }>();
+  return !!row;
+}
+
+/**
+ * Fixed-window counters: bumps each key in the window starting at its `windowStart`
+ * and returns the counts including this hit, in one D1 round trip. A row from an
+ * older window is reset in place. (In SQLite's UPDATE every SET expression sees the
+ * old row, so `count` is computed against the old `window_start`.)
+ */
+export async function bumpRateLimits(db: D1Database, items: ReadonlyArray<{ key: string; windowStart: number }>): Promise<number[]> {
+  if (items.length === 0) return [];
+  const stmt = db.prepare(
+    `INSERT INTO rate_limits (key, window_start, count) VALUES (?1, ?2, 1)
+     ON CONFLICT(key) DO UPDATE SET
+       count = CASE WHEN window_start = ?2 THEN count + 1 ELSE 1 END,
+       window_start = ?2
+     RETURNING count`,
+  );
+  const results = await db.batch<{ count: number }>(items.map((it) => stmt.bind(it.key, it.windowStart)));
+  return results.map((r) => r.results[0]?.count ?? 1);
+}
+
+/** Marks an auth challenge as redeemed. Returns false if it was already used. */
+export async function consumeChallenge(db: D1Database, id: string, expiresAt: number): Promise<boolean> {
+  const r = await db
+    .prepare(`INSERT INTO used_challenges (id, expires_at) VALUES (?1, ?2) ON CONFLICT(id) DO NOTHING`)
+    .bind(id, expiresAt)
+    .run();
+  return (r.meta.changes ?? 0) > 0;
+}
+
+/** Drops expired challenge ids and rate-limit rows whose window ended before `cutoff`. */
+export async function purgeAbuseState(db: D1Database, now: number, cutoff: number) {
+  await db.batch([
+    db.prepare(`DELETE FROM used_challenges WHERE expires_at <= ?1`).bind(now),
+    db.prepare(`DELETE FROM rate_limits WHERE window_start < ?1`).bind(cutoff),
+  ]);
+}

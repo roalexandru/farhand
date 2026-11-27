@@ -36,6 +36,9 @@ for _ in $(seq 1 60); do curl -fsS -X POST "http://127.0.0.1:$PORT/api/v1/auth/c
   && pass "pair + SAS + signed session + video + revoke: $(grep -o 'METRIC.*' "$LOG/live.log" | tr '\n' ' ')" \
   || fail "live worker test" "$LOG/live.log"
 
+echo "Release checks"
+"$ROOT/scripts/release-mac.sh" --self-test > "$LOG/release-selftest.log" 2>&1 && pass "release-mac self-test" || fail "release-mac self-test" "$LOG/release-selftest.log"
+
 echo "Apps (unsigned, zero warnings)"
 "$ROOT/scripts/build-apps.sh" > "$LOG/apps.log" 2>&1 && pass "FarhandMac + FarhandiOS built with 0 warnings" || fail "app builds" "$LOG/apps.log"
 echo "All checks passed."

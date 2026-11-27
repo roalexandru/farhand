@@ -222,12 +222,19 @@ public final class PeerSession: NSObject, @unchecked Sendable {
 
     public func addRemoteCandidate(_ c: FHIceCandidate) {
         guard !c.candidate.isEmpty else { return }
+        // Peer-supplied: bound the size and the m-line index before libwebrtc sees it
+        // (a plain Int32(_:) traps above Int32.max; security review F-15).
+        guard c.candidate.utf8.count <= ChannelLimits.maxCandidateLength, c.sdpMid.utf8.count <= 64,
+              let mLine = ChannelValidator.mLineIndex(c.sdpMlineIndex) else {
+            log.error("dropped malformed remote ICE candidate")
+            return
+        }
         debugLog("\(role) remote candidate \(c.candidate)")
-        let cand = RTCIceCandidate(sdp: c.candidate, sdpMLineIndex: Int32(c.sdpMlineIndex), sdpMid: c.sdpMid.isEmpty ? nil : c.sdpMid)
+        let cand = RTCIceCandidate(sdp: c.candidate, sdpMLineIndex: mLine, sdpMid: c.sdpMid.isEmpty ? nil : c.sdpMid)
         queue.async {
             if self.hasRemoteDescription {
                 self.pc?.add(cand) { err in if let err { self.log.error("addIceCandidate: \(err.localizedDescription, privacy: .public)") } }
-            } else {
+            } else if self.pendingCandidates.count < ChannelLimits.maxPendingCandidates {
                 self.pendingCandidates.append(cand)
             }
         }
@@ -358,13 +365,29 @@ extension PeerSession: RTCPeerConnectionDelegate {
     }
 
     public func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {
-        // Host side: channels created by the client.
+        // Host side: channels created by the client. Only the two expected labels,
+        // and only the first of each, are accepted; anything else is closed without
+        // ever becoming a message source (security review F-29).
         queue.async {
+            guard self.acceptRemoteChannel(dataChannel) else {
+                self.log.error("closed unexpected data channel")
+                dataChannel.close()
+                return
+            }
             dataChannel.delegate = self
-            if dataChannel.label == ChannelLabel.unreliable { self.unreliable = dataChannel }
-            if dataChannel.label == ChannelLabel.reliable { self.reliable = dataChannel }
             self.checkChannelsOpen()
         }
+    }
+
+    /// Records `ch` as one of Farhand's two channels if it is a legitimate one (queue).
+    func acceptRemoteChannel(_ ch: RTCDataChannel) -> Bool {
+        guard role == .host else { return false }
+        switch ch.label {
+        case ChannelLabel.unreliable where unreliable == nil: unreliable = ch
+        case ChannelLabel.reliable where reliable == nil: reliable = ch
+        default: return false
+        }
+        return true
     }
 
     public func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCPeerConnectionState) {
@@ -396,7 +419,12 @@ extension PeerSession: RTCDataChannelDelegate {
     }
 
     public func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
-        guard let msg = try? FHChannelMessage(serializedBytes: buffer.data) else { return }
-        queue.async { self.delegate?.peer(self, didReceive: msg) }
+        guard buffer.data.count <= ChannelLimits.maxMessageBytes,
+              let msg = try? FHChannelMessage(serializedBytes: buffer.data) else { return }
+        queue.async {
+            // Only messages from our own two channels count.
+            guard dataChannel === self.reliable || dataChannel === self.unreliable else { return }
+            self.delegate?.peer(self, didReceive: msg)
+        }
     }
 }

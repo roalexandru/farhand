@@ -15,6 +15,10 @@ final class FakeMedia: HostMediaProvider, @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private(set) var framesPushed = 0
     let width: Int, height: Int
+    /// Simulates a slow ScreenCaptureKit start.
+    var startDelay: TimeInterval = 0
+    /// True while the synthetic capture is running.
+    var capturing: Bool { lock.lock(); defer { lock.unlock() }; return timer != nil }
 
     init(width: Int = 1920, height: Int = 1080) {
         self.width = width
@@ -24,6 +28,8 @@ final class FakeMedia: HostMediaProvider, @unchecked Sendable {
     func hostingBlockedReason() -> FHRejectReason? { blocked }
 
     func startVideo(quality: FHVideoQuality, clientIsPhone: Bool) async throws -> HostVideo {
+        if startDelay > 0 { try await Task.sleep(nanoseconds: UInt64(startDelay * 1e9)) }
+        stopVideo() // like ScreenCaptureMedia: a start replaces any running capture
         let factory = WebRTCEngine.factory
         let source = factory.videoSource(forScreenCast: true)
         let capturer = RTCVideoCapturer(delegate: source)
@@ -34,7 +40,7 @@ final class FakeMedia: HostMediaProvider, @unchecked Sendable {
         t.schedule(deadline: .now(), repeating: 1.0 / 60)
         t.setEventHandler { [weak self] in self?.push() }
         t.resume()
-        timer = t
+        lock.withLock { timer = t }
         var d = FHDisplayInfo()
         d.widthPx = UInt32(width); d.heightPx = UInt32(height); d.widthPt = UInt32(width); d.heightPt = UInt32(height)
         return HostVideo(track: track, display: d, profile: QualityProfile(maxWidth: width, fps: 60, maxBitrateBps: 8_000_000))
@@ -64,8 +70,10 @@ final class FakeMedia: HostMediaProvider, @unchecked Sendable {
     func updateVideo(quality: FHVideoQuality, clientIsPhone: Bool) -> QualityProfile? { nil }
 
     func stopVideo() {
+        lock.lock()
         timer?.cancel()
         timer = nil
+        lock.unlock()
         source = nil
         capturer = nil
     }
@@ -162,7 +170,8 @@ final class LoopbackTests: XCTestCase {
         TrustStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("trust-\(UUID().uuidString).json"))
     }
 
-    func makeRig(pairedOnHost: Bool = true, pairedOnServer: Bool = true) -> Rig {
+    func makeRig(pairedOnHost: Bool = true, pairedOnServer: Bool = true,
+                 ice: @escaping () async throws -> IceConfig = { IceConfig(servers: [], forceRelay: false) }) -> Rig {
         let hostID = DeviceIdentity.generate(), clientID = DeviceIdentity.generate()
         let room = InMemoryRoom(hostID: hostID.deviceID)
         if pairedOnServer { room.pairedClients = [clientID.deviceID] }
@@ -171,7 +180,6 @@ final class LoopbackTests: XCTestCase {
         let hostPeer = TrustedPeer(deviceID: hostID.deviceID, ed25519: hostID.ed25519Public, x25519: hostID.x25519Public, name: "Host", platform: FHPlatform.macos.rawValue)
         if pairedOnHost { hostTrust.add(clientPeer) }
         clientTrust.add(hostPeer)
-        let ice: () async throws -> IceConfig = { IceConfig(servers: [], forceRelay: false) }
         let host = HostService(identity: hostID, trust: hostTrust, transport: room.endpoint(deviceID: hostID.deviceID, name: "Host"),
                                api: nil, hostName: "Host", iceProvider: ice)
         let media = ProcessInfo.processInfo.environment["FAKE_720"] == "1" ? FakeMedia(width: 1280, height: 720) : FakeMedia()
@@ -180,7 +188,7 @@ final class LoopbackTests: XCTestCase {
         host.delegate = hostRec
         host.delegateQueue = DispatchQueue(label: "host.delegate")
         host.start()
-        let client = ClientSession(host: hostPeer, identity: clientID, transport: room.endpoint(deviceID: clientID.deviceID, name: "Client"), iceProvider: ice)
+        let client = ClientSession(host: hostPeer, identity: clientID, transport: room.endpoint(deviceID: clientID.deviceID, name: "Client"), iceProvider: { IceConfig(servers: [], forceRelay: false) })
         let clientRec = ClientRecorder()
         clientRec.session = client
         client.delegate = clientRec

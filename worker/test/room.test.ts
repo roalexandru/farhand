@@ -4,7 +4,10 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { api, connect, loggedIn, mustConnect, type TestDevice } from "./helpers";
 import { KickReason, Role } from "../src/gen/farhand/v1/signaling_pb";
 import { b64url } from "../src/crypto";
-import type { HostRoom } from "../src/room";
+import {
+  CLOSE_RATE_LIMITED, CLOSE_UNSUPPORTED_DATA, FRAME_BURST, MAX_GUEST_JOINS, MAX_GUEST_PAIRING_FRAMES, MAX_GUESTS, MAX_RATE_VIOLATIONS,
+  MAX_SOCKETS, VIOLATION_DECAY_MS, WINDOW_HEADER, decayViolations, type HostRoom,
+} from "../src/room";
 
 const ROOMS = (env as unknown as { ROOMS: DurableObjectNamespace<HostRoom> }).ROOMS;
 
@@ -243,7 +246,193 @@ describe("host room", () => {
       body: JSON.stringify({ client_device_id: phone.id, client_ed25519_public: b64url(other.pub) }),
     }, host.token);
     expect(res.status).toBe(409);
-    const unknown = await api("/pairings", { method: "POST", body: JSON.stringify({ client_device_id: "a".repeat(32) }) }, host.token);
+    // The key is mandatory (F-23): a caller that never saw the client's key can't pair it.
+    const keyless = await api("/pairings", { method: "POST", body: JSON.stringify({ client_device_id: phone.id }) }, host.token);
+    expect(keyless.status).toBe(400);
+    const unknown = await api("/pairings", { method: "POST", body: JSON.stringify({ client_device_id: "a".repeat(32), client_ed25519_public: b64url(other.pub) }) }, host.token);
     expect(unknown.status).toBe(404);
+  });
+});
+
+describe("room abuse limits (F-09)", () => {
+  async function hostWithWindow() {
+    const host = await loggedIn("Mac", "PLATFORM_MACOS");
+    const hostWs = await mustConnect(host, host.id);
+    await hostWs.nextOf("welcome");
+    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 300 } });
+    await new Promise((r) => setTimeout(r, 50));
+    return { host, hostWs };
+  }
+
+  it("caps concurrent pairing guests; a guest reconnecting doesn't count against itself", async () => {
+    const { host, hostWs } = await hostWithWindow();
+    const guests = [];
+    for (let i = 0; i < MAX_GUESTS; i++) {
+      const g = await loggedIn(`Guest ${i}`);
+      guests.push({ g, ws: await mustConnect(g, host.id) });
+    }
+    const extra = await connect(await loggedIn("One too many"), host.id);
+    expect(extra.status).toBe(429);
+    expect(extra.body).toContain("room_full");
+    // Replacing an existing guest's socket is still allowed.
+    const again = await mustConnect(guests[0]!.g, host.id);
+    expect((await again.nextOf("welcome")).role).toBe(Role.PAIRING_GUEST);
+    again.close();
+    for (const { ws } of guests) ws.close();
+    hostWs.close();
+  });
+
+  it("caps total sockets per room but never locks the host out", async () => {
+    const host = await loggedIn("Mac", "PLATFORM_MACOS");
+    const sockets = [];
+    const hostWs = await mustConnect(host, host.id);
+    for (let i = 0; i < MAX_SOCKETS - 1; i++) {
+      const c = await loggedIn(`Client ${i}`);
+      await pair(host, c);
+      sockets.push(await mustConnect(c, host.id));
+    }
+    const late = await loggedIn("Late");
+    await pair(host, late);
+    expect((await connect(late, host.id)).status).toBe(429);
+    // The host can still reconnect (replacing its own socket).
+    const hostAgain = await mustConnect(host, host.id);
+    expect((await hostAgain.nextOf("welcome")).role).toBe(Role.HOST);
+    for (const s of [...sockets, hostWs, hostAgain]) s.close();
+  });
+
+  it("rate-limits frames per socket and closes a socket that keeps flooding", async () => {
+    const host = await loggedIn("Mac", "PLATFORM_MACOS");
+    const ws = await mustConnect(host, host.id);
+    await ws.nextOf("welcome");
+    const junk = new Uint8Array([0xff, 0xff, 0xff]); // malformed: answered with error 400 while under the limit
+    for (let i = 0; i < FRAME_BURST + 10; i++) ws.ws.send(junk);
+    const codes: number[] = [];
+    for (let i = 0; i < FRAME_BURST + 10; i++) codes.push((await ws.nextOf("error")).code);
+    expect(codes.slice(0, FRAME_BURST - 10).every((c) => c === 400)).toBe(true);
+    expect(codes).toContain(429);
+    for (let i = 0; i < MAX_RATE_VIOLATIONS + 20; i++) ws.ws.send(junk);
+    expect((await ws.waitClosed()).code).toBe(CLOSE_RATE_LIMITED);
+  });
+
+  it("closes a guest that sends more pairing frames than a pairing needs", async () => {
+    const { host, hostWs } = await hostWithWindow();
+    const g = await loggedIn("Chatty guest");
+    const gws = await mustConnect(g, host.id);
+    await gws.nextOf("welcome");
+    const msg = { kind: { case: "request" as const, value: { body: new Uint8Array([1]), mac: new Uint8Array(32), signature: new Uint8Array(64) } } };
+    for (let i = 0; i < MAX_GUEST_PAIRING_FRAMES; i++) gws.send({ case: "pairing", value: { toDeviceId: "", fromDeviceId: "", message: msg } });
+    for (let i = 0; i < MAX_GUEST_PAIRING_FRAMES; i++) expect((await hostWs.nextOf("pairing")).fromDeviceId).toBe(g.id);
+    gws.send({ case: "pairing", value: { toDeviceId: "", fromDeviceId: "", message: msg } });
+    expect((await gws.waitClosed()).code).toBe(CLOSE_RATE_LIMITED);
+    hostWs.close();
+  });
+
+  it("closes a guest device that resumes the pairing-frame budget by reconnecting", async () => {
+    const { host, hostWs } = await hostWithWindow();
+    const g = await loggedIn("Reconnecting guest");
+    const msg = { kind: { case: "request" as const, value: { body: new Uint8Array([1]), mac: new Uint8Array(32), signature: new Uint8Array(64) } } };
+    const first = await mustConnect(g, host.id);
+    await first.nextOf("welcome");
+    for (let i = 0; i < MAX_GUEST_PAIRING_FRAMES; i++) first.send({ case: "pairing", value: { toDeviceId: "", fromDeviceId: "", message: msg } });
+    for (let i = 0; i < MAX_GUEST_PAIRING_FRAMES; i++) await hostWs.nextOf("pairing");
+    // A fresh socket for the same device doesn't get a fresh allowance (F-09).
+    const second = await mustConnect(g, host.id);
+    await second.nextOf("welcome");
+    second.send({ case: "pairing", value: { toDeviceId: "", fromDeviceId: "", message: msg } });
+    expect((await second.waitClosed()).code).toBe(CLOSE_RATE_LIMITED);
+    hostWs.close();
+  });
+
+  it("limits guest joins per device and window, and a new window resets the allowance", async () => {
+    const { host, hostWs } = await hostWithWindow();
+    const g = await loggedIn("Rejoiner");
+    for (let i = 0; i < MAX_GUEST_JOINS; i++) (await mustConnect(g, host.id)).close();
+    const over = await connect(g, host.id);
+    expect(over.status).toBe(429);
+    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 0 } });
+    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 300 } });
+    await new Promise((r) => setTimeout(r, 50));
+    (await mustConnect(g, host.id)).close();
+    hostWs.close();
+  });
+
+  it("closes a socket that sends text other than ping", async () => {
+    const host = await loggedIn("Mac", "PLATFORM_MACOS");
+    const ws = await mustConnect(host, host.id);
+    await ws.nextOf("welcome");
+    ws.ws.send("hello");
+    expect((await ws.waitClosed()).code).toBe(CLOSE_UNSUPPORTED_DATA);
+  });
+
+  it("carries a flooding device's rate state over to its next socket", async () => {
+    const host = await loggedIn("Mac", "PLATFORM_MACOS");
+    const ws = await mustConnect(host, host.id);
+    await ws.nextOf("welcome");
+    const junk = new Uint8Array([0xff, 0xff, 0xff]);
+    for (let i = 0; i < FRAME_BURST + 5; i++) ws.ws.send(junk);
+    for (let i = 0; i < FRAME_BURST + 5; i++) await ws.nextOf("error");
+    // Reconnecting replaces the socket but not the empty bucket: the first frame is still over the limit.
+    const again = await mustConnect(host, host.id);
+    await again.nextOf("welcome");
+    again.ws.send(junk);
+    expect((await again.nextOf("error")).code).toBe(429);
+    again.close();
+  });
+
+  it("forgives rate violations over time", () => {
+    const att = { violations: 10, violationsAt: 1_000 };
+    decayViolations(att, 1_000 + VIOLATION_DECAY_MS * 3 + 1);
+    expect(att.violations).toBe(7);
+    decayViolations(att, 1_000 + VIOLATION_DECAY_MS * 100);
+    expect(att.violations).toBe(0);
+  });
+});
+
+describe("pairing window token (F-09/F-24)", () => {
+  const token = new Uint8Array(16).map((_, i) => i + 1);
+  const hex = Array.from(token, (b) => b.toString(16).padStart(2, "0")).join("");
+
+  async function hostWithTokenWindow() {
+    const host = await loggedIn("Mac", "PLATFORM_MACOS");
+    const hostWs = await mustConnect(host, host.id);
+    await hostWs.nextOf("welcome");
+    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 300, windowToken: token } });
+    await new Promise((r) => setTimeout(r, 50));
+    return { host, hostWs };
+  }
+
+  it("admits only guests that present the window token, with the same 403 as a closed window", async () => {
+    const { host, hostWs } = await hostWithTokenWindow();
+    const stranger = await loggedIn("No invite");
+    const missing = await connect(stranger, host.id);
+    expect(missing.status).toBe(403);
+    expect(missing.body).toContain("not_paired");
+    expect((await connect(stranger, host.id, { [WINDOW_HEADER]: "00".repeat(16) })).status).toBe(403);
+    const phone = await loggedIn("Phone");
+    const ws = await mustConnect(phone, host.id, { [WINDOW_HEADER]: hex.toUpperCase() });
+    expect((await ws.nextOf("welcome")).role).toBe(Role.PAIRING_GUEST);
+    ws.close();
+    hostWs.close();
+  });
+
+  it("devices without the invite can't take the guest slots", async () => {
+    const { host, hostWs } = await hostWithTokenWindow();
+    for (let i = 0; i < MAX_GUESTS + 2; i++) expect((await connect(await loggedIn(`Squatter ${i}`), host.id)).status).toBe(403);
+    const phone = await loggedIn("Phone");
+    const ws = await mustConnect(phone, host.id, { [WINDOW_HEADER]: hex });
+    expect((await ws.nextOf("welcome")).role).toBe(Role.PAIRING_GUEST);
+    ws.close();
+    hostWs.close();
+  });
+
+  it("a new invite closes guests admitted under the old one", async () => {
+    const { host, hostWs } = await hostWithTokenWindow();
+    const phone = await loggedIn("Phone");
+    const ws = await mustConnect(phone, host.id, { [WINDOW_HEADER]: hex });
+    await ws.nextOf("welcome");
+    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 300, windowToken: new Uint8Array(16).fill(9) } });
+    expect((await ws.nextOf("kick")).reason).toBe(KickReason.PAIRING_CLOSED);
+    expect((await connect(phone, host.id, { [WINDOW_HEADER]: hex })).status).toBe(403);
+    hostWs.close();
   });
 });

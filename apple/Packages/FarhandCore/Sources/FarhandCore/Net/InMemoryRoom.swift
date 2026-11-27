@@ -12,6 +12,8 @@ public final class InMemoryRoom: @unchecked Sendable {
     /// Device ids the "server" considers paired with the host (others are refused as clients).
     public var pairedClients: Set<String> = []
     public var pairingWindowOpen = false
+    /// Token of the open window (empty: none required), like the Worker's.
+    public private(set) var windowToken = Data()
 
     public init(hostID: String) {
         self.hostID = hostID
@@ -39,7 +41,7 @@ public final class InMemoryRoom: @unchecked Sendable {
         let role: FHRole
         if ep.deviceID == hostID { role = .host }
         else if pairedClients.contains(ep.deviceID) { role = .client }
-        else if pairingWindowOpen { role = .pairingGuest }
+        else if pairingWindowOpen, windowToken.isEmpty || ep.windowToken == windowToken { role = .pairingGuest }
         else { return nil }
         lock.lock()
         let old = endpoints[ep.deviceID]
@@ -112,7 +114,10 @@ public final class InMemoryRoom: @unchecked Sendable {
                 target.deliver(frame)
             }
         case .pairingWindow(let w)?:
-            if ep.role == .host { pairingWindowOpen = w.ttlSeconds > 0 }
+            if ep.role == .host {
+                pairingWindowOpen = w.ttlSeconds > 0
+                windowToken = w.ttlSeconds > 0 ? w.windowToken : Data()
+            }
         default:
             break
         }
@@ -124,6 +129,7 @@ public final class InMemoryRoom: @unchecked Sendable {
         let deviceID: String
         let name: String
         let queue: DispatchQueue
+        var windowToken: Data?
         var role: FHRole = .unspecified
         private(set) var state: SignalingState = .idle {
             didSet { if state != oldValue { transportDelegate?.transport(self, didChange: state) } }

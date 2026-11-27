@@ -120,6 +120,54 @@ final class InputInjectorTests: XCTestCase {
         XCTAssertEqual(sink.events[0].getIntegerValueField(.keyboardEventKeycode), 0x7B)
     }
 
+    // MARK: hostile values (security review F-15 / F-29): no trap, nothing injected
+
+    func testNonFiniteScrollIsIgnored() {
+        for (dx, dy) in [(Float.nan, 1), (0, Float.infinity), (-Float.infinity, Float.nan)] as [(Float, Float)] {
+            inj.handle(Channel.scroll(dx: dx, dy: dy, phase: .changed), options: opts)
+        }
+        XCTAssertTrue(sink.events.isEmpty)
+    }
+
+    func testHugeScrollIsClamped() {
+        inj.handle(Channel.scroll(dx: -1e30, dy: 3e38, phase: .changed), options: opts)
+        let e = sink.events.last!
+        XCTAssertEqual(e.getIntegerValueField(.scrollWheelEventPointDeltaAxis1), -Int64(ChannelLimits.maxScrollDelta))
+        XCTAssertEqual(e.getIntegerValueField(.scrollWheelEventPointDeltaAxis2), Int64(ChannelLimits.maxScrollDelta))
+        XCTAssertEqual(InputInjector.wheelDelta(.nan), 0)
+        XCTAssertEqual(InputInjector.wheelDelta(-.greatestFiniteMagnitude), -Int32(ChannelLimits.maxScrollDelta))
+    }
+
+    func testUnrecognizedButtonIsIgnored() {
+        var m = Channel.button(.left, down: true, x: 0.5, y: 0.5)
+        m.pointerButton.button = .UNRECOGNIZED(-1)   // used to trap in UInt32(_:)
+        inj.handle(m, options: opts)
+        m.pointerButton.button = .UNRECOGNIZED(Int.max)
+        inj.handle(m, options: opts)
+        XCTAssertTrue(sink.events.isEmpty, "no move, no click")
+        XCTAssertTrue(inj.heldButtonsForTests.isEmpty)
+    }
+
+    func testExtraButtonsMapToCGButtonNumbers() {
+        inj.handle(Channel.button(.middle, down: true, x: 0.5, y: 0.5), options: opts)
+        inj.handle(Channel.button(.back, down: true, x: 0.5, y: 0.5), options: opts)
+        inj.handle(Channel.button(.forward, down: true, x: 0.5, y: 0.5), options: opts)
+        let downs = sink.events.filter { $0.type == .otherMouseDown }.map { $0.getIntegerValueField(.mouseEventButtonNumber) }
+        XCTAssertEqual(downs, [2, 3, 4])
+        inj.releaseAll()
+        XCTAssertTrue(inj.heldButtonsForTests.isEmpty)
+    }
+
+    func testClickCountIsClamped() {
+        inj.handle(Channel.button(.left, down: true, x: 0.1, y: 0.1, clickCount: .max), options: opts)
+        XCTAssertEqual(sink.events.last!.getIntegerValueField(.mouseEventClickState), 3)
+    }
+
+    func testOversizedTextIsBounded() {
+        inj.handle(Channel.text(String(repeating: "a", count: ChannelLimits.maxTextUTF16 * 4)), options: opts)
+        XCTAssertEqual(sink.events.count, (ChannelLimits.maxTextUTF16 + 19) / 20 * 2, "at most maxTextUTF16 units are typed")
+    }
+
     func testBlockedReason() {
         let media = ScreenCaptureMedia(injector: inj) { PermissionsSnapshot(screenRecording: true, accessibility: false, launchAtLogin: false) }
         XCTAssertEqual(media.hostingBlockedReason(), .permissionsMissing)

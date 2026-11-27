@@ -78,7 +78,7 @@ public final class InputInjector: @unchecked Sendable {
         let button: CGMouseButton
         if heldButtons.contains(FHMouseButton.left.rawValue) { type = .leftMouseDragged; button = .left }
         else if heldButtons.contains(FHMouseButton.right.rawValue) { type = .rightMouseDragged; button = .right }
-        else if let other = heldButtons.first { type = .otherMouseDragged; button = CGMouseButton(rawValue: UInt32(other)) ?? .center }
+        else if let other = heldButtons.first { type = .otherMouseDragged; button = CGMouseButton(rawValue: UInt32(clamping: other)) ?? .center }
         else { type = .mouseMoved; button = .left }
         guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button) else { return }
         e.flags = currentFlags
@@ -86,18 +86,21 @@ public final class InputInjector: @unchecked Sendable {
     }
 
     private func button(_ b: FHPointerButton) {
-        let p = point(b.x, b.y)
-        if p != lastPoint { move(to: p) }
         let raw = b.button.rawValue
         let type: CGEventType
         let cgButton: CGMouseButton
+        // Explicit mapping: an UNRECOGNIZED (possibly negative) value from the wire
+        // is ignored instead of reaching a trapping UInt32 conversion (F-15).
         switch b.button {
         case .left: type = b.down ? .leftMouseDown : .leftMouseUp; cgButton = .left
         case .right: type = b.down ? .rightMouseDown : .rightMouseUp; cgButton = .right
-        default:
-            type = b.down ? .otherMouseDown : .otherMouseUp
-            cgButton = CGMouseButton(rawValue: UInt32(raw == FHMouseButton.middle.rawValue ? 2 : raw)) ?? .center
+        case .middle: type = b.down ? .otherMouseDown : .otherMouseUp; cgButton = .center
+        case .back: type = b.down ? .otherMouseDown : .otherMouseUp; cgButton = CGMouseButton(rawValue: 3) ?? .center
+        case .forward: type = b.down ? .otherMouseDown : .otherMouseUp; cgButton = CGMouseButton(rawValue: 4) ?? .center
+        case .UNRECOGNIZED: return
         }
+        let p = point(b.x, b.y)
+        if p != lastPoint { move(to: p) }
         if b.down { heldButtons.insert(raw) } else {
             guard heldButtons.contains(raw) else { return } // ignore stray ups
             heldButtons.remove(raw)
@@ -112,7 +115,8 @@ public final class InputInjector: @unchecked Sendable {
 
     private func scroll(_ s: FHScroll) {
         // Protocol: +dy scrolls content down (see lower). CG wheel: negative = scroll down.
-        let dy = Int32((-s.dy).rounded()), dx = Int32((-s.dx).rounded())
+        guard s.dx.isFinite, s.dy.isFinite else { return }
+        let dy = Self.wheelDelta(-s.dy), dx = Self.wheelDelta(-s.dx)
         guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) else { return }
         e.flags = currentFlags
         e.location = lastPoint
@@ -128,6 +132,11 @@ public final class InputInjector: @unchecked Sendable {
             e.setIntegerValueField(CGEventField(rawValue: 99)!, value: phase) // kCGScrollWheelEventScrollPhase
         }
         sink.post(e)
+    }
+
+    /// Non-trapping Float -> wheel delta: clamped to ChannelLimits.maxScrollDelta (F-15).
+    static func wheelDelta(_ v: Float) -> Int32 {
+        Int32(ChannelValidator.clampScroll(v).rounded())
     }
 
     // MARK: - keyboard
@@ -178,7 +187,8 @@ public final class InputInjector: @unchecked Sendable {
 
     private func text(_ s: String) {
         // Unicode text without key mapping; chunks of ≤ 20 UTF-16 units per event.
-        let units = Array(s.utf16)
+        // Bounded: each chunk is two synthetic events posted under the lock (F-29).
+        let units = Array(s.utf16.prefix(ChannelLimits.maxTextUTF16))
         var i = 0
         while i < units.count {
             let chunk = Array(units[i..<min(i + 20, units.count)])
@@ -193,6 +203,7 @@ public final class InputInjector: @unchecked Sendable {
     }
 
     private func setClipboard(_ s: String) {
+        guard s.utf16.count <= ChannelLimits.maxClipboardUTF16 else { return }
         DispatchQueue.main.async {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(s, forType: .string)

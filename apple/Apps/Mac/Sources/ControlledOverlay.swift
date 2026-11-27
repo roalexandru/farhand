@@ -9,8 +9,10 @@ import SwiftUI
 final class ControlledOverlay {
     private var panel: NSPanel?
 
-    func show(deviceName: String) {
-        let view = NSHostingView(rootView: ControlledPill(deviceName: deviceName))
+    /// `hotkeyAvailable` is false when the emergency shortcut failed to register (F-11);
+    /// the pill then points at the menu bar instead of advertising a dead shortcut.
+    func show(deviceName: String, hotkeyAvailable: Bool) {
+        let view = NSHostingView(rootView: ControlledPill(deviceName: deviceName, hotkeyAvailable: hotkeyAvailable))
         view.frame.size = view.fittingSize
         let p = panel ?? NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.contentView = view
@@ -34,11 +36,14 @@ final class ControlledOverlay {
 
 struct ControlledPill: View {
     let deviceName: String
+    let hotkeyAvailable: Bool
     var body: some View {
         HStack(spacing: 8) {
             Circle().fill(Theme.background).frame(width: 7, height: 7)
             Text("Controlled from \(deviceName)").font(.system(size: 12, weight: .semibold))
-            Text("· \(GlobalHotkey.displayString) to end").font(.system(size: 12)).opacity(0.75)
+            // The hotkey ends the session and pauses hosting, hence "stop" rather than "end".
+            Text(hotkeyAvailable ? "· \(GlobalHotkey.displayString) to stop" : "· End from the menu bar")
+                .font(.system(size: 12)).opacity(0.75)
         }
         .foregroundStyle(Theme.background)
         .padding(.horizontal, 12).padding(.vertical, 6)

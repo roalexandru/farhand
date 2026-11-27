@@ -9,6 +9,7 @@ public enum Domain {
     public static let pairChallenge = "farhand/v1/pair-challenge"
     public static let pairResult = "farhand/v1/pair-result"
     public static let pairingSAS = "farhand/v1/pairing-sas"
+    public static let pairingWindow = "farhand/v1/pairing-window"
     public static let auth = "farhand/v1/auth"
 
     /// domain || 0x00 || payload

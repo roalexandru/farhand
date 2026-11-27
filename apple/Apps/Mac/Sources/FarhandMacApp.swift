@@ -17,17 +17,46 @@ final class AppServices {
     private init() {
         signal(SIGPIPE, SIG_IGN)
         let identity: DeviceIdentity
-        do { identity = try DeviceIdentity.loadOrCreate() } catch {
-            fatalError("Couldn't create the device key: \(error)")
+        let created: Bool
+        do { (identity, created) = try DeviceIdentity.loadOrCreateReporting() } catch {
+            Self.failLaunch(error)
         }
         self.identity = identity
         let name = Host.current().localizedName ?? "Mac"
+        #if DEBUG
         // Dev override: FARHAND_API_BASE env or `defaults write ai.pmnotes.farhand.mac apiBase http://localhost:8787/api/v1`.
         let override = ProcessInfo.processInfo.environment["FARHAND_API_BASE"] ?? UserDefaults.standard.string(forKey: "apiBase") ?? ""
+        #else
+        // Release builds always use the production server: an env var or a default any
+        // same-user process can write must not redirect the host (security review F-01).
+        let override = ""
+        #endif
         api = APIClient(baseURL: APIClient.base(from: override), identity: identity, deviceName: { name })
         host = HostController(identity: identity, api: api)
         host.service.apiBaseForInvites = override
         directory = ClientDirectory(identity: identity, deviceName: name)
+        // Trust a paired Mac only after the user also confirms here, not on approval alone (F-06).
+        directory.requireCodeConfirmation = true
+        // An upgrade from a build that kept the key in a plaintext file (F-02) deletes it
+        // and creates a new identity: existing pairings stop working. Say why.
+        if created && DefaultKeyStore.removedLegacyIdentityFile {
+            host.showNotice("Farhand now keeps this Mac's key in your keychain, so this Mac has a new identity. Pair your devices again, and remove the old entry on any Mac you control from here.")
+        }
+    }
+
+    /// The device key can't be loaded or created. A key item that Farhand didn't create
+    /// (planted by another app, F-01/F-02 follow-up) gets an explanation instead of a crash.
+    private static func failLaunch(_ error: Error) -> Never {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Farhand can't start"
+        if case .untrustedItem? = error as? KeyStoreError {
+            alert.informativeText = "Your login keychain contains a Farhand key that Farhand didn't create, so it can't be trusted. Open Keychain Access, delete the items whose name starts with ai.pmnotes.farhand, and open Farhand again.\n\n\(error)"
+        } else {
+            alert.informativeText = "Farhand couldn't load or create this Mac's key. Make sure your login keychain is unlocked and open Farhand again.\n\n\(error)"
+        }
+        alert.runModal()
+        exit(1)
     }
 
     func sessionModel(for hostID: String) -> RemoteSessionModel? {

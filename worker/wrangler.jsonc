@@ -20,10 +20,18 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Hourly purge of expired auth-challenge ids and stale rate-limit rows (src/index.ts scheduled).
+  "triggers": { "crons": ["17 * * * *"] },
+  // Sparkle updates: /appcast.xml and /downloads/* are served from an R2 bucket bound as
+  // UPDATES. The routes need nothing extra (the custom domain sends every path here).
+  // Left commented because `wrangler deploy` fails if the bucket doesn't exist yet.
+  // Create it first (docs/setup.md §2b step 5), then uncomment:
+  // "r2_buckets": [{ "binding": "UPDATES", "bucket_name": "farhand-updates" }],
   "vars": {
     "FORCE_RELAY": "false",
     "APPLE_AUDIENCES": "ai.pmnotes.farhand.ios,ai.pmnotes.farhand.mac",
     "APPLE_TEAM_ID": "WM5L4JJN9A"
   }
+  // Optional var: TURN_TTL_SECONDS (TURN credential lifetime, default 600, clamped 60..3600).
   // Secrets (wrangler secret put): TOKEN_SECRET, TURN_KEY_ID, TURN_KEY_API_TOKEN
 }
