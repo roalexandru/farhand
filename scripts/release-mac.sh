@@ -479,10 +479,12 @@ xcrun stapler staple "$DMG"
 xcrun stapler validate "$DMG"
 SPCTL=$(spctl --assess --type open --context context:primary-signature -vv "$DMG" 2>&1) || die "Gatekeeper rejected the DMG: $SPCTL"
 grep -q 'source=Notarized Developer ID' <<<"$SPCTL" || die "Gatekeeper does not report a notarized DMG: $SPCTL"
-mkdir -p "$OUT/dmgmount"
-hdiutil attach -nobrowse -readonly -mountpoint "$OUT/dmgmount" "$DMG" >/dev/null
-DMG_OK=1; verify_app "$OUT/dmgmount/Farhand.app" && xcrun stapler validate "$OUT/dmgmount/Farhand.app" >/dev/null || DMG_OK=0
-hdiutil detach "$OUT/dmgmount" >/dev/null
+# Mount where macOS chooses (/Volumes/...): a -mountpoint inside the build folder can be
+# refused ("Permission denied"), e.g. on external volumes.
+MNT=$(hdiutil attach -nobrowse -readonly "$DMG" | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)
+[ -d "$MNT" ] || die "could not mount the DMG"
+DMG_OK=1; verify_app "$MNT/Farhand.app" && xcrun stapler validate "$MNT/Farhand.app" >/dev/null || DMG_OK=0
+hdiutil detach "$MNT" >/dev/null
 [ "$DMG_OK" = 1 ] || die "the app inside the DMG does not verify"
 rm -rf "$OUT/dmgroot"
 echo "DMG: $DMG"
