@@ -731,9 +731,11 @@ public final class HostService: NSObject, @unchecked Sendable {
         armConnectDeadline(gen, seconds: Self.setupTimeout)
         let sid = sessionID
         let isPhone = clientIsPhone
+        debugLog("host offer accepted gen=\(gen) from \(peer.deviceID.prefix(8))")
         Task {
             do {
                 var ice = try await self.iceProvider()
+                debugLog("host gen=\(gen) ice ok (\(ice.servers.count) servers)")
                 if offer.options.forceRelay { ice.forceRelay = true }
                 // Step 1: still wanted, still trusted, not paused? Then queue the capture start.
                 let start: Task<HostVideo, Error>? = self.queue.sync {
@@ -749,6 +751,7 @@ public final class HostService: NSObject, @unchecked Sendable {
                 }
                 guard let start else { return }
                 let video = try await start.value
+                debugLog("host gen=\(gen) capture started")
                 // Step 2: re-check before building the peer connection.
                 let ready: PeerSession? = self.queue.sync {
                     guard self.setupMayContinueLocked(gen, peer: peer) else { return nil }
@@ -763,6 +766,7 @@ public final class HostService: NSObject, @unchecked Sendable {
                 }
                 guard let ps = ready else { return }
                 let sdp = try await ps.answer(offerSDP: offer.sdp)
+                debugLog("host gen=\(gen) answer created")
                 // Step 3: and once more before the answer lets the client in.
                 self.queue.async {
                     guard self.setupMayContinueLocked(gen, peer: peer) else { return }
@@ -770,6 +774,7 @@ public final class HostService: NSObject, @unchecked Sendable {
                     a.sdp = sdp
                     a.display = video.display
                     self.sendSigned(to: peer.deviceID, .answer(a), session: sid)
+                    debugLog("host gen=\(gen) answer sent")
                     // From here on ICE and DTLS get the full connect deadline (F-28).
                     self.armConnectDeadline(gen, seconds: Self.connectTimeout)
                 }

@@ -103,6 +103,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         stopVideo()
         guard permissions().screenRecording else { throw CaptureError.permissionDenied }
         DisplayPower.wake()
+        debugLog("capture: display wake requested")
         let main = CGMainDisplayID()
         // Up to ~4 s for a sleeping display to come back and be listed.
         guard let (content, display) = try await DisplayPower.waitFor(attempts: 16, interval: .milliseconds(250), {
@@ -111,6 +112,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
             guard let d = c.displays.first(where: { $0.displayID == main }) ?? c.displays.first else { return nil }
             return (c, d)
         }) else { throw CaptureError.noDisplay }
+        debugLog("capture: display \(display.displayID) listed")
         displayID = display.displayID
         cursorInVideo = clientIsPhone
         let mode = CGDisplayCopyDisplayMode(display.displayID)
@@ -134,8 +136,10 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
 
         injector.displayBounds = CGDisplayBounds(display.displayID)
         willStartCapture?()
+        debugLog("capture: starting SCStream")
         do {
             try await stream.startCapture()
+            debugLog("capture: SCStream running")
         } catch {
             lock.withLock { if self.stream === stream { self.stream = nil; self.source = nil; self.capturer = nil } }
             throw error
@@ -257,22 +261,23 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     /// and installed under one lock, so a concurrent stopVideo can't slip in between).
     /// Returns false, starting nothing, if it was stopped meanwhile.
     private func startTimers(for stream: SCStream) -> Bool {
-        let t = DispatchSource.makeTimerSource(queue: captureQueue)
-        t.schedule(deadline: .now() + 0.2, repeating: 0.2)
-        t.setEventHandler { [weak self] in self?.repeatIfIdle() }
-        let c = DispatchSource.makeTimerSource(queue: .main)
-        c.schedule(deadline: .now() + 0.1, repeating: 0.1)
-        c.setEventHandler { [weak self] in self?.checkCursor() }
-        let current: Bool = lock.withLock {
+        // Timers are created only once the stream is known to be current: releasing a
+        // dispatch source that was never resumed traps in libdispatch ("release of a
+        // suspended object"), which crashed the app when a stop won the race.
+        lock.withLock {
             guard self.stream === stream else { return false }
+            let t = DispatchSource.makeTimerSource(queue: captureQueue)
+            t.schedule(deadline: .now() + 0.2, repeating: 0.2)
+            t.setEventHandler { [weak self] in self?.repeatIfIdle() }
+            let c = DispatchSource.makeTimerSource(queue: .main)
+            c.schedule(deadline: .now() + 0.1, repeating: 0.1)
+            c.setEventHandler { [weak self] in self?.checkCursor() }
             repeatTimer = t
             cursorTimer = c
+            t.resume()
+            c.resume()
             return true
         }
-        guard current else { return false }
-        t.resume()
-        c.resume()
-        return true
     }
 
     /// True while a stream or its timers exist (tests).

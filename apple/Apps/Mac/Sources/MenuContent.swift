@@ -107,6 +107,7 @@ struct MenuContent: View {
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
         if let e = host.lastError { return e }
+        if host.paused { return "Turn off Pause to let your devices connect" }
         return host.permissions.allGranted ? "Your paired devices can connect" : "Permissions needed"
     }
 }

@@ -5,9 +5,14 @@ import SwiftProtobuf
 
 public enum PeerRole: Sendable { case host, client }
 
-/// Set FARHAND_DEBUG=1 to print WebRTC negotiation details to stdout.
+/// Set FARHAND_DEBUG=1 to print WebRTC negotiation details to stderr (unbuffered,
+/// so lines reach a redirected log file immediately).
 let farhandDebug = ProcessInfo.processInfo.environment["FARHAND_DEBUG"] == "1"
-func debugLog(_ s: @autoclosure () -> String) { if farhandDebug { print("[farhand] \(s())") } }
+public func debugLog(_ s: @autoclosure () -> String) {
+    guard farhandDebug else { return }
+    let t = String(format: "%.3f", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000))
+    FileHandle.standardError.write(Data("[farhand \(t)] \(s())\n".utf8))
+}
 
 public enum PeerLinkState: Equatable, Sendable {
     case new, connecting, connected, disconnected, failed, closed
