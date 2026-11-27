@@ -114,7 +114,7 @@ bottom tracks each acceptance check and the evidence for it.
 
 **Waiting on you** (see `docs/setup.md`, `docs/verification.md`):
 - Cloudflare login, TURN key and deploy.
-- Apple Team ID and signing, Developer ID, notarization profile, Sparkle key.
+- ~~Apple Team ID and signing, Developer ID, notarization profile, Sparkle key.~~ Done on 2026-11-27. Team WM5L4JJN9A. A Developer ID Application certificate is in the login keychain. The `farhand-notary` profile uses App Store Connect API key LMN5JAM6YT; a test submission was accepted. The Sparkle key is in the keychain, and its public key is committed. F-39 is fixed: the app requires a signed feed, and `release-mac.sh` builds `appcast.xml`, signs it with `sign_update` and verifies it.
 - Screen Recording for the real-capture test.
 - Measurements on real devices over Wi-Fi, 5G and NAT.
 

@@ -65,6 +65,10 @@ targets:
         SUFeedURL: https://farhand.pmnotes.ai/appcast.xml
         SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
         SUEnableAutomaticChecks: true
+        # F-39: only accept an appcast carrying a valid EdDSA signature from SUPublicEDKey,
+        # and verify the archive before extracting it.
+        SURequireSignedFeed: true
+        SUVerifyUpdateBeforeExtraction: true
     entitlements:
       path: Apps/Mac/Farhand.entitlements
     settings:
@@ -73,7 +77,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: ai.pmnotes.farhand.mac
         ENABLE_HARDENED_RUNTIME: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        SPARKLE_PUBLIC_KEY: ""
+        # Public half of the Sparkle EdDSA key (private half: login keychain, generate_keys).
+        SPARKLE_PUBLIC_KEY: "AmoOsnm4SSn0jAvPLnAaVLliXQfZLSyeC/Qy7+YFEQ8="
         COMBINE_HIDPI_IMAGES: YES
 
   FarhandiOS:

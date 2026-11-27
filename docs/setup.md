@@ -142,30 +142,31 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
    apple/.build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys
    ```
 
-   The command prints the public key. Use it as `SPARKLE_PUBLIC_KEY`. While that value is empty, the app turns off update checks instead of failing.
+   The command prints the public key. (Done on 2026-11-27: `AmoOsnm4SSn0jAvPLnAaVLliXQfZLSyeC/Qy7+YFEQ8=`. It is committed as `SPARKLE_PUBLIC_KEY` in `apple/project.yml` and as the default in `release-mac.sh`. If you ever rotate the key, change both. Hosts on the old key then need one manual update.) Back up the private key with `generate_keys -x sparkle-private-key.txt`, store the file offline, and delete the local copy. Without it you can't ship updates to installed hosts. The app requires a signed feed (`SURequireSignedFeed`) and verifies archives before extracting them (`SUVerifyUpdateBeforeExtraction`).
 4. **Release** from a clean checkout of `main`:
 
    ```bash
    VERSION=0.1.0 ./scripts/release-mac.sh --preflight    # optional: checks only, no signing
-   DEVELOPMENT_TEAM=ABCDE12345 SPARKLE_PUBLIC_KEY=... VERSION=0.1.0 ./scripts/release-mac.sh
+   DEVELOPMENT_TEAM=WM5L4JJN9A VERSION=0.1.0 ./scripts/release-mac.sh
    ```
 
    The script stops at the first failed check (`set -euo pipefail`, no swallowed errors). It:
    - refuses a dirty working tree (XcodeGen globs source folders, so untracked files would ship); `ALLOW_DIRTY=1` overrides;
    - sets `CFBundleShortVersionString` from `VERSION` and `CFBundleVersion` from the git commit count of `HEAD` (override with `BUILD=`), and fails unless the build number is greater than every `sparkle:version` in the published appcast (`PREVIOUS_APPCAST=<path or URL>`, default the live feed; a 404 is an error unless you pass `FIRST_RELEASE=1` for the very first release, because after launch a 404 means the Worker lost its `UPDATES` bucket binding, and `scripts/deploy-worker.sh` refuses to deploy a config without `r2_buckets` while the live feed exists). Sparkle orders updates by `CFBundleVersion`, so a number that doesn't grow loops or allows rollback;
    - archives with `-onlyUsePackageVersionsFromResolvedFile` from the committed `apple/Package.resolved`, then checks every package is at its pinned revision and that the WebRTC and Sparkle xcframework checksums match the values recorded in the script;
-   - exports with Developer ID and verifies the app: `codesign --verify --deep --strict`, Team ID, hardened runtime, Developer ID authority, no `get-task-allow`, and the bundle id, version, build, `SUPublicEDKey` and feed URL in `Info.plist`;
+   - exports with Developer ID and verifies the app: `codesign --verify --deep --strict`, Team ID, hardened runtime, Developer ID authority, no `get-task-allow`, and the bundle id, version, build, `SUPublicEDKey`, feed URL, `SURequireSignedFeed` and `SUVerifyUpdateBeforeExtraction` in `Info.plist`;
    - notarizes, staples, checks `stapler validate` and that `spctl` reports a notarized Developer ID app, then re-verifies the app unpacked from the final ZIP;
    - signs the ZIP with this build's own `sign_update` (from the checksum-verified Sparkle artifact), checks the keychain key matches `SPARKLE_PUBLIC_KEY`, and verifies the signature;
-   - writes `release-manifest.txt` (commit, ZIP SHA-256, pins, entitlements) and prints the appcast `<item>`.
+   - builds `appcast.xml`: the published feed's items plus this release first, with any duplicate build rejected. It embeds the feed's EdDSA signature with `sign_update`, then verifies the signature;
+   - writes `release-manifest.txt` (commit, ZIP and appcast SHA-256, pins, entitlements).
 
    Output goes to `apple/.build/release/<version>-<build>/`. `./scripts/release-mac.sh --self-test` runs the unit tests for the checks (no network, no signing).
-5. **🔑 you: publish.** Upload `Farhand-<version>.zip` and an `appcast.xml` that contains the printed `sparkle:edSignature` to `https://farhand.pmnotes.ai/appcast.xml`. The Worker serves `/appcast.xml` and `/downloads/*` from the optional R2 bucket bound as `UPDATES`:
+5. **🔑 you: publish.** Upload `Farhand-<version>.zip` and the generated, already-signed `apple/.build/release/<version>-<build>/appcast.xml` as-is. **Do not edit `appcast.xml` after signing.** Hosts reject a feed whose signature doesn't match, so any change means running `sign_update appcast.xml` again. The Worker serves `/appcast.xml` and `/downloads/*` from the optional R2 bucket bound as `UPDATES`:
 
    ```bash
    npx wrangler r2 bucket create farhand-updates   # once; harmless if §1 step 5 already did it
    # Uncomment the "r2_buckets" line in worker/wrangler.jsonc (see §1 step 5) and deploy again; no extra routes are needed.
-   npx wrangler r2 object put farhand-updates/appcast.xml --file appcast.xml --remote
+   npx wrangler r2 object put farhand-updates/appcast.xml --file apple/.build/release/0.1.0-<build>/appcast.xml --remote
    npx wrangler r2 object put farhand-updates/downloads/Farhand-0.1.0.zip --file apple/.build/release/0.1.0-<build>/Farhand-0.1.0.zip --remote
    ```
 

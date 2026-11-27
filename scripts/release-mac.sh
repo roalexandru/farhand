@@ -4,7 +4,10 @@
 # the login keychain, a notarytool keychain profile named "farhand-notary", and the
 # Sparkle EdDSA key in the keychain (generate_keys). Nothing secret lives in the repo.
 #
-#   VERSION=0.1.0 DEVELOPMENT_TEAM=... SPARKLE_PUBLIC_KEY=... ./scripts/release-mac.sh
+#   VERSION=0.1.0 DEVELOPMENT_TEAM=... ./scripts/release-mac.sh
+#
+# Output: the notarized ZIP and a signed appcast.xml (previous items + this release, with
+# the EdDSA feed signature embedded by sign_update; hosts require it, SURequireSignedFeed).
 #   ./scripts/release-mac.sh --preflight   # only the checks that need no signing
 #   ./scripts/release-mac.sh --self-test   # unit tests for the check helpers (no network)
 #
@@ -23,6 +26,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 BUNDLE_ID="ai.pmnotes.farhand.mac"
 FEED_URL="https://farhand.pmnotes.ai/appcast.xml"
+# Must match SPARKLE_PUBLIC_KEY in apple/project.yml and generate_keys -p.
+DEFAULT_SPARKLE_PUBLIC_KEY="AmoOsnm4SSn0jAvPLnAaVLliXQfZLSyeC/Qy7+YFEQ8="
+SPARKLE_PUBLIC_KEY="${SPARKLE_PUBLIC_KEY:-$DEFAULT_SPARKLE_PUBLIC_KEY}"
 # SHA-256 of the prebuilt binary artifacts, as declared by each package's manifest at the
 # pinned revision (SwiftPM verifies the download against the manifest; we pin the manifest
 # value here so a re-tagged or swapped release can't slip through). Update together with
@@ -78,6 +84,41 @@ check_plist_value() { # plist key expected
   local got
   got=$(plist_value "$1" "$2") || { echo "$2 missing in $1" >&2; return 1; }
   [ "$got" = "$3" ] || { echo "$2 is '$got', expected '$3'" >&2; return 1; }
+}
+
+# Writes a new appcast: the previous feed's items (signature comments dropped, since the
+# feed is re-signed) with the new <item> first. Fails on unparsable input, duplicate
+# builds, or a missing channel.
+compose_appcast() { # previous-appcast-or-empty item-xml-file out
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import sys, xml.etree.ElementTree as ET
+SP = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+ET.register_namespace("sparkle", SP)
+ET.register_namespace("dc", "http://purl.org/dc/elements/1.1/")
+prev, item_path, out = sys.argv[1:4]
+item = ET.fromstring(open(item_path).read())
+if item.tag != "item": sys.exit("new item must be an <item>")
+if prev and open(prev).read().strip():
+    root = ET.parse(prev).getroot()
+    channel = root.find("channel")
+    if channel is None: sys.exit("previous appcast has no <channel>")
+else:
+    root = ET.Element("rss", {"version": "2.0"})
+    channel = ET.SubElement(root, "channel")
+    ET.SubElement(channel, "title").text = "Farhand"
+def build(i):
+    e = i.find("enclosure")
+    v = e.get("{%s}version" % SP) if e is not None else None
+    return v or (i.findtext("{%s}version" % SP) or "")
+new_build = build(item)
+if not new_build: sys.exit("new item has no sparkle:version")
+if any(build(i) == new_build for i in channel.findall("item")): sys.exit("build %s already in the appcast" % new_build)
+items = channel.findall("item")
+pos = list(channel).index(items[0]) if items else len(channel)
+channel.insert(pos, item)
+ET.indent(root)
+ET.ElementTree(root).write(out, encoding="utf-8", xml_declaration=True)
+PY
 }
 
 # Prints "identity revision" per pin of a Package.resolved (v2/v3 JSON).
@@ -239,6 +280,21 @@ TeamIdentifier=ABCDE12345"
   git -C "$sp/checkouts/WebRTC" -c user.email=t@t -c user.name=t commit -q --allow-empty -m moved
   no check_source_packages "$t/Package.resolved" "$sp"
 
+  echo "appcast composition (F-39)"
+  cat > "$t/item.xml" <<'XML'
+<item xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><title>0.3.0</title>
+<enclosure url="c.zip" sparkle:version="50" sparkle:shortVersionString="0.3.0" sparkle:edSignature="x" length="1"/></item>
+XML
+  ok compose_appcast "$t/attr.xml" "$t/item.xml" "$t/new.xml"
+  eq "$(grep -c '<item>' "$t/new.xml")" 3
+  eq "$(grep -oE 'url="[a-z]\.zip"' "$t/new.xml" | head -1)" 'url="c.zip"'
+  eq "$(max_appcast_build "$t/new.xml")" 50
+  ok compose_appcast "" "$t/item.xml" "$t/first.xml"
+  eq "$(grep -c '<item>' "$t/first.xml")" 1
+  no compose_appcast "$t/new.xml" "$t/item.xml" "$t/dup.xml"
+  printf '<rss><channel>' > "$t/broken.xml"
+  no compose_appcast "$t/broken.xml" "$t/item.xml" "$t/bad.xml"
+
   if [ "$fails" -ne 0 ]; then echo "release-mac self-test: $fails failure(s)"; return 1; fi
   echo "release-mac self-test: all passed"
 }
@@ -256,7 +312,6 @@ VERSION="${VERSION:?set VERSION, e.g. 0.1.0}"
 is_semver "$VERSION" || die "VERSION must look like 1.2.3 (got '$VERSION')"
 if [ "$MODE" = release ]; then
   : "${DEVELOPMENT_TEAM:?set DEVELOPMENT_TEAM to your Apple team id}"
-  : "${SPARKLE_PUBLIC_KEY:?set SPARKLE_PUBLIC_KEY (from Sparkle generate_keys)}"
   [[ "$DEVELOPMENT_TEAM" =~ ^[A-Z0-9]{10}$ ]] || die "DEVELOPMENT_TEAM must be a 10-character team id"
 fi
 git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || die "not a git checkout; releases are built from a commit"
@@ -333,6 +388,8 @@ verify_app() { # app
   check_plist_value "$plist" CFBundleVersion "$BUILD" || die "Info.plist check failed (F-13)"
   check_plist_value "$plist" SUPublicEDKey "$SPARKLE_PUBLIC_KEY" || die "Info.plist check failed"
   check_plist_value "$plist" SUFeedURL "$FEED_URL" || die "Info.plist check failed"
+  check_plist_value "$plist" SURequireSignedFeed true || die "Info.plist check failed (F-39)"
+  check_plist_value "$plist" SUVerifyUpdateBeforeExtraction true || die "Info.plist check failed (F-39)"
 }
 
 step "Verify export"
@@ -390,15 +447,30 @@ ZIP_SHA=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
 } > "$OUT/release-manifest.txt"
 cat "$OUT/release-manifest.txt"
 
-cat <<ITEM
-
-Appcast item (upload the ZIP and appcast.xml to farhand.pmnotes.ai, docs/setup.md 2b):
-    <item>
-      <title>$VERSION</title>
-      <enclosure url="https://farhand.pmnotes.ai/downloads/$(basename "$ZIP")"
-                 sparkle:version="$BUILD" sparkle:shortVersionString="$VERSION"
-                 $ED_ATTRS type="application/octet-stream"/>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-    </item>
+step "Signed appcast"
+cat > "$OUT/item.xml" <<ITEM
+<item xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <title>$VERSION</title>
+  <pubDate>$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
+  <sparkle:version>$BUILD</sparkle:version>
+  <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+  <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+  <enclosure url="https://farhand.pmnotes.ai/downloads/$(basename "$ZIP")"
+             sparkle:version="$BUILD" sparkle:shortVersionString="$VERSION"
+             $ED_ATTRS type="application/octet-stream"/>
+</item>
 ITEM
+PREV_FEED=""; [ -s "$OUT/previous-appcast.xml" ] && PREV_FEED="$OUT/previous-appcast.xml"
+compose_appcast "$PREV_FEED" "$OUT/item.xml" "$OUT/appcast.xml" || die "could not build appcast.xml"
+"$SPARKLE_BIN/sign_update" "$OUT/appcast.xml" >/dev/null || die "sign_update could not sign appcast.xml"
+grep -q 'sparkle-signatures' "$OUT/appcast.xml" || die "appcast.xml has no embedded signature (F-39)"
+"$SPARKLE_BIN/sign_update" --verify "$OUT/appcast.xml" || die "appcast.xml signature does not verify (F-39)"
+[ "$(max_appcast_build "$OUT/appcast.xml")" = "$BUILD" ] || die "appcast.xml does not list build $BUILD first"
+echo "appcast_sha256=$(shasum -a 256 "$OUT/appcast.xml" | cut -d' ' -f1)" >> "$OUT/release-manifest.txt"
+
+echo
+echo "Upload both to farhand.pmnotes.ai (docs/setup.md 2b). Do not edit appcast.xml after"
+echo "signing: hosts reject a feed whose signature no longer matches."
+echo "  $ZIP -> /downloads/$(basename "$ZIP")"
+echo "  $OUT/appcast.xml -> /appcast.xml"
 echo "Release ready: $ZIP"
