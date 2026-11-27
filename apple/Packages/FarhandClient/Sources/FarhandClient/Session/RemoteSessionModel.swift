@@ -201,7 +201,9 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             SessionMetricsLog.record("first_frame", ["ms": ms.rounded(), "host": host.name])
         }
         if let ms = t.lastRecoveryMs, ms != lastRecoveryMs {
-            SessionMetricsLog.record("recovery", ["ms": ms.rounded(), "host": host.name])
+            var f: [String: Any] = ["ms": ms.rounded(), "host": host.name]
+            for (k, v) in t.lastRecoverySteps { f["at_\(k)"] = v }
+            SessionMetricsLog.record("recovery", f)
         }
         firstFrameMs = t.firstFrameMs
         lastRecoveryMs = t.lastRecoveryMs

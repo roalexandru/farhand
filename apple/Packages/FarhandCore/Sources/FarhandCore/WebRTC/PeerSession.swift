@@ -137,7 +137,9 @@ public final class PeerSession: NSObject, @unchecked Sendable {
         config.iceCandidatePoolSize = 1
         config.iceConnectionReceivingTimeout = 3000             // notice a dead path fast
         config.iceBackupCandidatePairPingInterval = 2000
-        config.shouldPruneTurnPorts = true
+        // Keep a relay allocation per network (Wi-Fi and cellular) instead of pruning to
+        // the best one, so a cellular relay pair is already there when Wi-Fi drops.
+        config.shouldPruneTurnPorts = false
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: ["DtlsSrtpKeyAgreement": "true"])
         pc = WebRTCEngine.factory.peerConnection(with: config, constraints: constraints, delegate: self)
 

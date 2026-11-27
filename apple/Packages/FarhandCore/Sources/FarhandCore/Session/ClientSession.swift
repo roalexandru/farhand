@@ -27,6 +27,15 @@ public struct ClientTimings: Sendable {
     public var firstFrame: Date?
     public var lastRecoveryStarted: Date?
     public var lastRecoveryMs: Double?
+    /// Milliseconds from the start of the current recovery to each step (answer,
+    /// connected, frame), to see which step makes a network switch slow.
+    public var recoverySteps: [String: Double] = [:]
+    public var lastRecoverySteps: [String: Double] = [:]
+
+    mutating func markRecovery(_ step: String) {
+        guard let s = lastRecoveryStarted, recoverySteps[step] == nil else { return }
+        recoverySteps[step] = (Date().timeIntervalSince(s) * 1000).rounded()
+    }
 
     public var firstFrameMs: Double? {
         guard let s = connectStarted, let f = firstFrame else { return nil }
@@ -183,6 +192,9 @@ public final class ClientSession: NSObject, @unchecked Sendable {
             if self.timings.firstFrame == nil { self.timings.firstFrame = Date() }
             if let r = self.timings.lastRecoveryStarted {
                 self.timings.lastRecoveryMs = Date().timeIntervalSince(r) * 1000
+                self.timings.markRecovery("frame")
+                self.timings.lastRecoverySteps = self.timings.recoverySteps
+                self.timings.recoverySteps = [:]
                 self.timings.lastRecoveryStarted = nil
             }
         }
@@ -238,7 +250,8 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         restarting = true
         restartAnsweredAt = nil
         log.info("ICE restart: \(reason, privacy: .public)")
-        if timings.lastRecoveryStarted == nil { timings.lastRecoveryStarted = Date() }
+        if timings.lastRecoveryStarted == nil { timings.lastRecoveryStarted = Date(); timings.recoverySteps = [:] }
+        timings.markRecovery(reason == "retry" ? "retry" : "restart_\(reason.replacingOccurrences(of: " ", with: "_"))")
         phase = .reconnecting
         let opts = options
         Task {
@@ -310,6 +323,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         guard ps === peerSession, case .reconnecting = phase else { return }
         if Self.mediaRecovered(previousFrames: lastFramesDecoded, frames: framesDecoded, linkConnected: ps.isConnected) {
             log.info("recovered: frames flowing on a connected link")
+            timings.markRecovery("media")
             recovered(ps)
         }
     }
@@ -342,7 +356,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
                 phase = .connecting("Connecting video…")
             }
             let isRestart = restarting
-            if isRestart { restartAnsweredAt = Date() }
+            if isRestart { restartAnsweredAt = Date(); timings.markRecovery("answer") }
             Task {
                 do {
                     try await ps.applyAnswer(sdp: a.sdp)
@@ -460,9 +474,11 @@ extension ClientSession: PeerSessionDelegate {
         guard session === peerSession else { return }
         switch state {
         case .connected:
+            timings.markRecovery("connected")
             linkFailed = false
             recovered(session)
         case .disconnected:
+            timings.markRecovery("ice_disconnected")
             // Brief blips are common; restart if not back within a second.
             queue.asyncAfter(deadline: .now() + 1) { [weak self] in
                 guard let self, self.peerSession === session else { return }
