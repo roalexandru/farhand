@@ -189,3 +189,9 @@ bottom tracks each acceptance check and the evidence for it.
 - **fps stat above 60** (75–83 on a 60 fps stream). libwebrtc's `framesPerSecond` is a short-window estimate that overshoots after bursts. `PeerSession.stats()` now counts frames decoded (client) or encoded (host) between samples.
 - **"Offline · seen 7 seconds ago" for a host stopped long ago.** In the Worker, a socket whose peer vanished stays half-closed in `getWebSockets()`. Every heartbeat sweep re-ran `onGone` on it and stamped `last_seen_at = now`. Sockets are now marked `gone` and handled once, a heartbeat timeout records the last sign of life rather than the sweep time, and the alarm stops once only gone sockets remain. The `room.test.ts` sweep test asserts both. Worker tests pass (29/29). Deployed 2026-11-27 (version 9c4c6586).
 - **A paired host the server didn't list stayed on "Checking…" forever** (for example after a revoke). `ClientDirectory.merge` now marks it Offline and keeps its last-seen time, tested by `HostStatusTests` (3 tests). The new iPhone build is installed on the device. Full suite green: FarhandClient now has 32 tests.
+
+### 2026-11-27 — Guided permission flow (release 25)
+- Onboarding is now one "Allow access" button. It opens each System Settings pane in turn and docks a floating Farhand card beside the Settings window. The card says what to switch on, has a draggable Farhand icon for when the app isn't listed, and detects the grant live (Screen Recording via readable window titles, since the preflight API only updates after a relaunch).
+- It moves to the next permission by itself and offers "Reopen Farhand" for Screen Recording. After the relaunch the guide resumes at Accessibility.
+- A hint about stale entries ("remove with −, drag back") appears after 12 s.
+- Notarized release 0.1.0-25 is installed in /Applications. The card was seen docked correctly. The user still has to grant the permissions.
