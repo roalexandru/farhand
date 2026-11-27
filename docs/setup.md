@@ -196,7 +196,7 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
 
    How hosts update: Sparkle checks the feed about once a day (and from **Check for Updates…** in the menu). It requires the feed's EdDSA signature, offers any item with a higher `CFBundleVersion`, downloads the ZIP, checks its EdDSA signature and Developer ID signature, and replaces the app. No GitHub release or CI pipeline is involved; releases are built on the Mac that holds the signing keys.
 
-   Status (2026-11-27 21:30): **live.** Published 0.1.0 build 37 (notarized, ZIP SHA-256 `8f0ad06e…71a3e`). End-to-end test: build 32 run from a scratch folder fetched the feed ("EdDSA signature is correct for appcast"), downloaded and verified the ZIP, and on quit was replaced by build 37, still "Notarized Developer ID".
+   Status (2026-11-27 21:45): **0.1.1 (build 48) published with `PUBLISH=1`**: ZIP, DMG, `releases.json`, appcast; the website lists it. Earlier (21:30): Published 0.1.0 build 37 (notarized, ZIP SHA-256 `8f0ad06e…71a3e`). End-to-end test: build 32 run from a scratch folder fetched the feed ("EdDSA signature is correct for appcast"), downloaded and verified the ZIP, and on quit was replaced by build 37, still "Notarized Developer ID".
 
 ### 2c. iPhone: TestFlight and the App Store
 

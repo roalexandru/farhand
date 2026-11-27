@@ -3,6 +3,15 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Mac downloads and auto-update live (2026-11-27) ✅
+
+- **Sparkle feed live.** R2 bucket `farhand-updates` (location EEUR) bound as `UPDATES`. Update tested end to end: build 32 run from a scratch folder fetched the feed (signature OK), downloaded and verified the ZIP, and was replaced by build 37 on quit, still "Notarized Developer ID".
+- **DMG + website downloads.** `release-mac.sh` now also builds a signed, notarized, stapled DMG and `releases.json`. `PUBLISH=1` uploads ZIP → DMG → list → appcast and compares every live URL with the local file. The Worker redirects `/downloads/latest.dmg` to the newest DMG (tests: 67 pass). The website's Get Farhand section shows the latest version on the button and a table of all versions, and the button works without JavaScript.
+- **Released 0.1.1 (build 48)** from `main`, which now includes the Terminal feature and the website. Both notarizations were Accepted. Live: `/appcast.xml`, `/downloads/Farhand-0.1.1.{zip,dmg}`, `/downloads/releases.json`. Verified in the browser: "Download for Mac · 0.1.1" and the version table.
+- **This Mac runs the official build.** `/Applications/Farhand.app` was replaced with the app from the DMG downloaded from `https://farhand.pmnotes.ai/downloads/latest.dmg` (SHA-256 matches `releases.json`; `spctl`: Notarized Developer ID). The first launch waits for macOS's "downloaded from the internet" confirmation.
+- Fix found by the first run: `hdiutil attach -mountpoint` inside the build folder was refused, so the script now mounts under `/Volumes`.
+- `CLAUDE.md` added: architecture, commands, release flow, gotchas.
+
 ## Product website and home-screen polish (2026-11-27) ✅ local, ⏳ deploy
 
 - **Website** in `site/`, served by the Worker at `https://farhand.pmnotes.ai/` as static assets: hero, measured numbers, how pairing works, input modes, features, security model, download (marked "coming soon") and FAQ. Dark theme with the app's tokens. No third-party requests; CSP `'self'`. Checked at 1280 px and 375 px. `wrangler dev` routing: `/` → site, `/pair`, `/api/v1/*` and AASA → Worker, unknown paths → 404. Worker tests: 66 pass. Not yet deployed.
