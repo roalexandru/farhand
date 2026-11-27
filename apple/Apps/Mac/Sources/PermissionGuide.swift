@@ -172,7 +172,7 @@ final class PermissionGuide: ObservableObject {
     // MARK: panel
 
     private func makePanel() {
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 300),
+        let p = GuidePanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 300),
                         styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
                         backing: .buffered, defer: false)
         p.titleVisibility = .hidden
@@ -355,41 +355,58 @@ private struct AppDragTile: View {
             .strokeBorder(hovering ? Theme.accent.opacity(0.6) : Theme.stroke, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .overlay(AppBundleDragSource())
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { GuidePanel.tileRect = g.frame(in: .global) }
+                .onChange(of: g.frame(in: .global)) { _, r in GuidePanel.tileRect = r }
+        })
     }
 }
 
-/// AppKit drag source that puts the real bundle URL on the pasteboard. SwiftUI's
-/// onDrag hands over a copy in a cache folder, which Settings then lists instead.
-private struct AppBundleDragSource: NSViewRepresentable {
-    func makeNSView(context: Context) -> DragView { DragView() }
-    func updateNSView(_ nsView: DragView, context: Context) {}
+/// The guide's window. It starts the Farhand drag itself, before SwiftUI or
+/// window-moving sees the mouse, and puts the real bundle URL on the pasteboard
+/// (SwiftUI's onDrag hands over a copy in a cache folder instead).
+final class GuidePanel: NSPanel, NSDraggingSource {
+    /// The drag tile, in SwiftUI global (top-left origin) content coordinates.
+    @MainActor static var tileRect: CGRect = .zero
+    private var pressInTile: NSEvent?
 
-    final class DragView: NSView, NSDraggingSource {
-        private var downEvent: NSEvent?
-
-        override func mouseDown(with event: NSEvent) { downEvent = event }
-
-        override func mouseDragged(with event: NSEvent) {
-            guard let down = downEvent else { return }
-            downEvent = nil
-            let url = Bundle.main.bundleURL as NSURL
-            let item = NSDraggingItem(pasteboardWriter: url)
-            let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
-            let p = convert(down.locationInWindow, from: nil)
-            item.setDraggingFrame(NSRect(x: p.x - 24, y: p.y - 24, width: 48, height: 48), contents: icon)
-            beginDraggingSession(with: [item], event: down, source: self)
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown where inTile(event):
+            pressInTile = event          // swallow: no window move, no SwiftUI tap
+            NSCursor.closedHand.set()
+            return
+        case .leftMouseDragged where pressInTile != nil:
+            let down = pressInTile!
+            pressInTile = nil
+            startDrag(from: down)
+            return
+        case .leftMouseUp where pressInTile != nil:
+            pressInTile = nil
+            return
+        default:
+            super.sendEvent(event)
         }
+    }
 
-        func draggingSession(_ session: NSDraggingSession,
-                             sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-            context == .outsideApplication ? [.copy, .link, .generic] : []
-        }
+    private func inTile(_ event: NSEvent) -> Bool {
+        guard let content = contentView else { return false }
+        let p = event.locationInWindow
+        return Self.tileRect.contains(CGPoint(x: p.x, y: content.bounds.height - p.y))
+    }
 
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        // The panel moves by its background; without this a drag here moves the card.
-        override var mouseDownCanMoveWindow: Bool { false }
-        override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
-        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    private func startDrag(from down: NSEvent) {
+        guard let content = contentView else { return }
+        let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
+        let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        let p = content.convert(down.locationInWindow, from: nil)
+        item.setDraggingFrame(NSRect(x: p.x - 24, y: p.y - 24, width: 48, height: 48), contents: icon)
+        content.beginDraggingSession(with: [item], event: down, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? [.copy, .link, .generic] : []
     }
 }
