@@ -351,6 +351,37 @@ private struct AppDragTile: View {
             .strokeBorder(hovering ? Theme.accent.opacity(0.6) : Theme.stroke, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
         .contentShape(Rectangle())
         .onHover { hovering = $0; if $0 { NSCursor.openHand.push() } else { NSCursor.pop() } }
-        .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
+        .overlay(AppBundleDragSource())
+    }
+}
+
+/// AppKit drag source that puts the real bundle URL on the pasteboard. SwiftUI's
+/// onDrag hands over a copy in a cache folder, which Settings then lists instead.
+private struct AppBundleDragSource: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ nsView: DragView, context: Context) {}
+
+    final class DragView: NSView, NSDraggingSource {
+        private var downEvent: NSEvent?
+
+        override func mouseDown(with event: NSEvent) { downEvent = event }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let down = downEvent else { return }
+            downEvent = nil
+            let url = Bundle.main.bundleURL as NSURL
+            let item = NSDraggingItem(pasteboardWriter: url)
+            let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+            let p = convert(down.locationInWindow, from: nil)
+            item.setDraggingFrame(NSRect(x: p.x - 24, y: p.y - 24, width: 48, height: 48), contents: icon)
+            beginDraggingSession(with: [item], event: down, source: self)
+        }
+
+        func draggingSession(_ session: NSDraggingSession,
+                             sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            context == .outsideApplication ? [.copy, .link, .generic] : []
+        }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
 }
