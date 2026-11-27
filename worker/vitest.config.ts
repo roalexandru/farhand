@@ -19,6 +19,9 @@ export default defineConfig(async () => {
             TURN_KEY_ID: "kid",
             TURN_KEY_API_TOKEN: "turn-token",
             TELEMETRY_SALT: "test-telemetry-salt-0123456789",
+            // Production sets Access; tests start unconfigured (fail-closed) and opt in per test.
+            ACCESS_TEAM_DOMAIN: "",
+            ACCESS_AUD: "",
           },
           r2Buckets: ["UPDATES"],
           // Mock outbound calls (Cloudflare TURN API; Access certs stored by tests).

@@ -49,8 +49,8 @@
     // /admin is protected by Cloudflare Access. Fill both from the Access application
     // (team domain, e.g. "<team>.cloudflareaccess.com", and its Application Audience tag).
     // While either is empty every /admin path is a 404.
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": ""
+    "ACCESS_TEAM_DOMAIN": "nameless-unit-a275.cloudflareaccess.com",
+    "ACCESS_AUD": "bcf73e5011d1db144d17cf2ea8bb1f2129eb12c1e8443c9955f1699d73fd4c6e"
     // "ALERT_FROM": "alerts@farhand.pmnotes.ai", "ALERT_TO": "you@example.com"
   }
   // Optional var: TURN_TTL_SECONDS (TURN credential lifetime, default 600, clamped 60..3600).
