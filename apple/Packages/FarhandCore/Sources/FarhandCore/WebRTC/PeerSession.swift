@@ -269,6 +269,12 @@ public final class PeerSession: NSObject, @unchecked Sendable {
         reliable?.readyState == .open
     }
 
+    /// Bytes queued on the reliable channel and not yet handed to SCTP. Senders of bulk
+    /// data (terminal output) stop producing while this is high.
+    public var reliableBufferedAmount: UInt64 {
+        reliable?.bufferedAmount ?? 0
+    }
+
     /// Sends a channel message. Pointer moves go on the unreliable channel.
     @discardableResult
     public func send(_ message: FHChannelMessage, reliable useReliable: Bool = true) -> Bool {

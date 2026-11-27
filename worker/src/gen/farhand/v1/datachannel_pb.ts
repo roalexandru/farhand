@@ -21,7 +21,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file farhand/v1/datachannel.proto.
  */
 export const file_farhand_v1_datachannel: GenFile = /*@__PURE__*/
-  fileDesc("ChxmYXJoYW5kL3YxL2RhdGFjaGFubmVsLnByb3RvEgpmYXJoYW5kLnYxIrMFCg5DaGFubmVsTWVzc2FnZRIvCgxwb2ludGVyX21vdmUYASABKAsyFy5mYXJoYW5kLnYxLlBvaW50ZXJNb3ZlSAASMwoOcG9pbnRlcl9idXR0b24YAiABKAsyGS5mYXJoYW5kLnYxLlBvaW50ZXJCdXR0b25IABIkCgZzY3JvbGwYAyABKAsyEi5mYXJoYW5kLnYxLlNjcm9sbEgAEiMKA2tleRgEIAEoCzIULmZhcmhhbmQudjEuS2V5RXZlbnRIABIlCgR0ZXh0GAUgASgLMhUuZmFyaGFuZC52MS5UZXh0SW5wdXRIABItCgtyZWxlYXNlX2FsbBgGIAEoCzIWLmZhcmhhbmQudjEuUmVsZWFzZUFsbEgAEioKCWNsaXBib2FyZBgKIAEoCzIVLmZhcmhhbmQudjEuQ2xpcGJvYXJkSAASJwoEcGluZxgLIAEoCzIXLmZhcmhhbmQudjEuTGF0ZW5jeVBpbmdIABInCgRwb25nGAwgASgLMhcuZmFyaGFuZC52MS5MYXRlbmN5UG9uZ0gAEiUKA2VuZBgNIAEoCzIWLmZhcmhhbmQudjEuU2Vzc2lvbkVuZEgAEjcKEGtleWZyYW1lX3JlcXVlc3QYFCABKAsyGy5mYXJoYW5kLnYxLktleWZyYW1lUmVxdWVzdEgAEisKB3F1YWxpdHkYFSABKAsyGC5mYXJoYW5kLnYxLlZpZGVvUXVhbGl0eUgAEioKB2Rpc3BsYXkYHiABKAsyFy5mYXJoYW5kLnYxLkRpc3BsYXlJbmZvSAASLAoGY3Vyc29yGB8gASgLMhouZmFyaGFuZC52MS5DdXJzb3JQb3NpdGlvbkgAEi0KC2hvc3Rfc3RhdHVzGCAgASgLMhYuZmFyaGFuZC52MS5Ib3N0U3RhdHVzSABCBgoEa2luZCIwCgtQb2ludGVyTW92ZRILCgNzZXEYASABKA0SCQoBeBgCIAEoAhIJCgF5GAMgASgCInEKDVBvaW50ZXJCdXR0b24SJwoGYnV0dG9uGAEgASgOMhcuZmFyaGFuZC52MS5Nb3VzZUJ1dHRvbhIMCgRkb3duGAIgASgIEgkKAXgYAyABKAISCQoBeRgEIAEoAhITCgtjbGlja19jb3VudBgFIAEoDSJICgZTY3JvbGwSCgoCZHgYASABKAISCgoCZHkYAiABKAISJgoFcGhhc2UYAyABKA4yFy5mYXJoYW5kLnYxLlNjcm9sbFBoYXNlIkoKCEtleUV2ZW50Eg0KBXVzYWdlGAEgASgNEgwKBGRvd24YAiABKAgSEQoJbW9kaWZpZXJzGAMgASgNEg4KBnJlcGVhdBgEIAEoCCIZCglUZXh0SW5wdXQSDAoEdGV4dBgBIAEoCSIMCgpSZWxlYXNlQWxsIhkKCUNsaXBib2FyZBIMCgR0ZXh0GAEgASgJIioKC0xhdGVuY3lQaW5nEgoKAmlkGAEgASgEEg8KB3NlbnRfdXMYAiABKAQiUgoLTGF0ZW5jeVBvbmcSCgoCaWQYASABKAQSFgoOZWNob2VkX3NlbnRfdXMYAiABKAQSHwoXaG9zdF9jYXB0dXJlX3RvX3NlbmRfdXMYAyABKAQiEQoPS2V5ZnJhbWVSZXF1ZXN0IjcKDkN1cnNvclBvc2l0aW9uEgkKAXgYASABKAISCQoBeRgCIAEoAhIPCgd2aXNpYmxlGAMgASgIIlIKCkhvc3RTdGF0dXMSDgoGcGF1c2VkGAEgASgIEhUKDXNjcmVlbl9sb2NrZWQYAiABKAgSHQoVYWNjZXNzaWJpbGl0eV9taXNzaW5nGAMgASgIKoYBCgtNb3VzZUJ1dHRvbhIVChFNT1VTRV9CVVRUT05fTEVGVBAAEhYKEk1PVVNFX0JVVFRPTl9SSUdIVBABEhcKE01PVVNFX0JVVFRPTl9NSURETEUQAhIVChFNT1VTRV9CVVRUT05fQkFDSxADEhgKFE1PVVNFX0JVVFRPTl9GT1JXQVJEEAQqiQEKC1Njcm9sbFBoYXNlEhUKEVNDUk9MTF9QSEFTRV9OT05FEAASFgoSU0NST0xMX1BIQVNFX0JFR0FOEAESGAoUU0NST0xMX1BIQVNFX0NIQU5HRUQQAhIWChJTQ1JPTExfUEhBU0VfRU5ERUQQAxIZChVTQ1JPTExfUEhBU0VfTU9NRU5UVU0QBEIFugICRkhiBnByb3RvMw", [file_farhand_v1_peer]);
+  fileDesc("ChxmYXJoYW5kL3YxL2RhdGFjaGFubmVsLnByb3RvEgpmYXJoYW5kLnYxIrwHCg5DaGFubmVsTWVzc2FnZRIvCgxwb2ludGVyX21vdmUYASABKAsyFy5mYXJoYW5kLnYxLlBvaW50ZXJNb3ZlSAASMwoOcG9pbnRlcl9idXR0b24YAiABKAsyGS5mYXJoYW5kLnYxLlBvaW50ZXJCdXR0b25IABIkCgZzY3JvbGwYAyABKAsyEi5mYXJoYW5kLnYxLlNjcm9sbEgAEiMKA2tleRgEIAEoCzIULmZhcmhhbmQudjEuS2V5RXZlbnRIABIlCgR0ZXh0GAUgASgLMhUuZmFyaGFuZC52MS5UZXh0SW5wdXRIABItCgtyZWxlYXNlX2FsbBgGIAEoCzIWLmZhcmhhbmQudjEuUmVsZWFzZUFsbEgAEioKCWNsaXBib2FyZBgKIAEoCzIVLmZhcmhhbmQudjEuQ2xpcGJvYXJkSAASJwoEcGluZxgLIAEoCzIXLmZhcmhhbmQudjEuTGF0ZW5jeVBpbmdIABInCgRwb25nGAwgASgLMhcuZmFyaGFuZC52MS5MYXRlbmN5UG9uZ0gAEiUKA2VuZBgNIAEoCzIWLmZhcmhhbmQudjEuU2Vzc2lvbkVuZEgAEjcKEGtleWZyYW1lX3JlcXVlc3QYFCABKAsyGy5mYXJoYW5kLnYxLktleWZyYW1lUmVxdWVzdEgAEisKB3F1YWxpdHkYFSABKAsyGC5mYXJoYW5kLnYxLlZpZGVvUXVhbGl0eUgAEioKB2Rpc3BsYXkYHiABKAsyFy5mYXJoYW5kLnYxLkRpc3BsYXlJbmZvSAASLAoGY3Vyc29yGB8gASgLMhouZmFyaGFuZC52MS5DdXJzb3JQb3NpdGlvbkgAEi0KC2hvc3Rfc3RhdHVzGCAgASgLMhYuZmFyaGFuZC52MS5Ib3N0U3RhdHVzSAASMQoNdGVybWluYWxfb3BlbhgoIAEoCzIYLmZhcmhhbmQudjEuVGVybWluYWxPcGVuSAASMwoOdGVybWluYWxfaW5wdXQYKSABKAsyGS5mYXJoYW5kLnYxLlRlcm1pbmFsSW5wdXRIABI1Cg90ZXJtaW5hbF9yZXNpemUYKiABKAsyGi5mYXJoYW5kLnYxLlRlcm1pbmFsUmVzaXplSAASNQoPdGVybWluYWxfb3V0cHV0GCsgASgLMhouZmFyaGFuZC52MS5UZXJtaW5hbE91dHB1dEgAEjEKDXRlcm1pbmFsX2V4aXQYLCABKAsyGC5mYXJoYW5kLnYxLlRlcm1pbmFsRXhpdEgAQgYKBGtpbmQiMAoLUG9pbnRlck1vdmUSCwoDc2VxGAEgASgNEgkKAXgYAiABKAISCQoBeRgDIAEoAiJxCg1Qb2ludGVyQnV0dG9uEicKBmJ1dHRvbhgBIAEoDjIXLmZhcmhhbmQudjEuTW91c2VCdXR0b24SDAoEZG93bhgCIAEoCBIJCgF4GAMgASgCEgkKAXkYBCABKAISEwoLY2xpY2tfY291bnQYBSABKA0iSAoGU2Nyb2xsEgoKAmR4GAEgASgCEgoKAmR5GAIgASgCEiYKBXBoYXNlGAMgASgOMhcuZmFyaGFuZC52MS5TY3JvbGxQaGFzZSJKCghLZXlFdmVudBINCgV1c2FnZRgBIAEoDRIMCgRkb3duGAIgASgIEhEKCW1vZGlmaWVycxgDIAEoDRIOCgZyZXBlYXQYBCABKAgiGQoJVGV4dElucHV0EgwKBHRleHQYASABKAkiDAoKUmVsZWFzZUFsbCIZCglDbGlwYm9hcmQSDAoEdGV4dBgBIAEoCSIqCgtMYXRlbmN5UGluZxIKCgJpZBgBIAEoBBIPCgdzZW50X3VzGAIgASgEIlIKC0xhdGVuY3lQb25nEgoKAmlkGAEgASgEEhYKDmVjaG9lZF9zZW50X3VzGAIgASgEEh8KF2hvc3RfY2FwdHVyZV90b19zZW5kX3VzGAMgASgEIhEKD0tleWZyYW1lUmVxdWVzdCI3Cg5DdXJzb3JQb3NpdGlvbhIJCgF4GAEgASgCEgkKAXkYAiABKAISDwoHdmlzaWJsZRgDIAEoCCJSCgpIb3N0U3RhdHVzEg4KBnBhdXNlZBgBIAEoCBIVCg1zY3JlZW5fbG9ja2VkGAIgASgIEh0KFWFjY2Vzc2liaWxpdHlfbWlzc2luZxgDIAEoCCI4CgxUZXJtaW5hbE9wZW4SDAoEY29scxgBIAEoDRIMCgRyb3dzGAIgASgNEgwKBHRlcm0YAyABKAkiHQoNVGVybWluYWxJbnB1dBIMCgRkYXRhGAEgASgMIiwKDlRlcm1pbmFsUmVzaXplEgwKBGNvbHMYASABKA0SDAoEcm93cxgCIAEoDSIeCg5UZXJtaW5hbE91dHB1dBIMCgRkYXRhGAEgASgMIi4KDFRlcm1pbmFsRXhpdBIOCgZzdGF0dXMYASABKAUSDgoGcmVhc29uGAIgASgJKoYBCgtNb3VzZUJ1dHRvbhIVChFNT1VTRV9CVVRUT05fTEVGVBAAEhYKEk1PVVNFX0JVVFRPTl9SSUdIVBABEhcKE01PVVNFX0JVVFRPTl9NSURETEUQAhIVChFNT1VTRV9CVVRUT05fQkFDSxADEhgKFE1PVVNFX0JVVFRPTl9GT1JXQVJEEAQqiQEKC1Njcm9sbFBoYXNlEhUKEVNDUk9MTF9QSEFTRV9OT05FEAASFgoSU0NST0xMX1BIQVNFX0JFR0FOEAESGAoUU0NST0xMX1BIQVNFX0NIQU5HRUQQAhIWChJTQ1JPTExfUEhBU0VfRU5ERUQQAxIZChVTQ1JPTExfUEhBU0VfTU9NRU5UVU0QBEIFugICRkhiBnByb3RvMw", [file_farhand_v1_peer]);
 
 /**
  * @generated from message farhand.v1.ChannelMessage
@@ -128,6 +128,48 @@ export type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
      */
     value: HostStatus;
     case: "hostStatus";
+  } | {
+    /**
+     * Terminal (reliable "fh-r" channel only; README §6, Terminal)
+     *
+     * client -> host
+     *
+     * @generated from field: farhand.v1.TerminalOpen terminal_open = 40;
+     */
+    value: TerminalOpen;
+    case: "terminalOpen";
+  } | {
+    /**
+     * client -> host
+     *
+     * @generated from field: farhand.v1.TerminalInput terminal_input = 41;
+     */
+    value: TerminalInput;
+    case: "terminalInput";
+  } | {
+    /**
+     * client -> host
+     *
+     * @generated from field: farhand.v1.TerminalResize terminal_resize = 42;
+     */
+    value: TerminalResize;
+    case: "terminalResize";
+  } | {
+    /**
+     * host -> client
+     *
+     * @generated from field: farhand.v1.TerminalOutput terminal_output = 43;
+     */
+    value: TerminalOutput;
+    case: "terminalOutput";
+  } | {
+    /**
+     * host -> client
+     *
+     * @generated from field: farhand.v1.TerminalExit terminal_exit = 44;
+     */
+    value: TerminalExit;
+    case: "terminalExit";
   } | { case: undefined; value?: undefined };
 };
 
@@ -454,6 +496,126 @@ export type HostStatus = Message<"farhand.v1.HostStatus"> & {
  */
 export const HostStatusSchema: GenMessage<HostStatus> = /*@__PURE__*/
   messageDesc(file_farhand_v1_datachannel, 12);
+
+/**
+ * Opens a shell on the host on a pseudo-terminal of cols x rows cells. At most
+ * one terminal per session: a second TerminalOpen replaces the first. `term` is
+ * the TERM value for the shell (e.g. "xterm-256color"); empty means that default.
+ * The host answers with TerminalOutput, or with TerminalExit when it refuses.
+ *
+ * @generated from message farhand.v1.TerminalOpen
+ */
+export type TerminalOpen = Message<"farhand.v1.TerminalOpen"> & {
+  /**
+   * @generated from field: uint32 cols = 1;
+   */
+  cols: number;
+
+  /**
+   * @generated from field: uint32 rows = 2;
+   */
+  rows: number;
+
+  /**
+   * @generated from field: string term = 3;
+   */
+  term: string;
+};
+
+/**
+ * Describes the message farhand.v1.TerminalOpen.
+ * Use `create(TerminalOpenSchema)` to create a new message.
+ */
+export const TerminalOpenSchema: GenMessage<TerminalOpen> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 13);
+
+/**
+ * Raw bytes typed into the terminal (UTF-8 text and control sequences).
+ *
+ * @generated from message farhand.v1.TerminalInput
+ */
+export type TerminalInput = Message<"farhand.v1.TerminalInput"> & {
+  /**
+   * @generated from field: bytes data = 1;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message farhand.v1.TerminalInput.
+ * Use `create(TerminalInputSchema)` to create a new message.
+ */
+export const TerminalInputSchema: GenMessage<TerminalInput> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 14);
+
+/**
+ * The client's terminal changed size (cells).
+ *
+ * @generated from message farhand.v1.TerminalResize
+ */
+export type TerminalResize = Message<"farhand.v1.TerminalResize"> & {
+  /**
+   * @generated from field: uint32 cols = 1;
+   */
+  cols: number;
+
+  /**
+   * @generated from field: uint32 rows = 2;
+   */
+  rows: number;
+};
+
+/**
+ * Describes the message farhand.v1.TerminalResize.
+ * Use `create(TerminalResizeSchema)` to create a new message.
+ */
+export const TerminalResizeSchema: GenMessage<TerminalResize> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 15);
+
+/**
+ * Raw bytes the shell wrote to the terminal, in order.
+ *
+ * @generated from message farhand.v1.TerminalOutput
+ */
+export type TerminalOutput = Message<"farhand.v1.TerminalOutput"> & {
+  /**
+   * @generated from field: bytes data = 1;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message farhand.v1.TerminalOutput.
+ * Use `create(TerminalOutputSchema)` to create a new message.
+ */
+export const TerminalOutputSchema: GenMessage<TerminalOutput> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 16);
+
+/**
+ * The terminal is gone. `status` is the shell's exit status (128 + signal when
+ * it was killed by a signal, -1 when it never started); `reason` is a short
+ * human-readable explanation, empty for a normal exit.
+ *
+ * @generated from message farhand.v1.TerminalExit
+ */
+export type TerminalExit = Message<"farhand.v1.TerminalExit"> & {
+  /**
+   * @generated from field: int32 status = 1;
+   */
+  status: number;
+
+  /**
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message farhand.v1.TerminalExit.
+ * Use `create(TerminalExitSchema)` to create a new message.
+ */
+export const TerminalExitSchema: GenMessage<TerminalExit> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 17);
 
 /**
  * @generated from enum farhand.v1.MouseButton

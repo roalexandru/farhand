@@ -132,6 +132,9 @@ final class ClientRecorder: ClientSessionDelegate, @unchecked Sendable {
         lock.unlock()
     }
     func client(_ session: ClientSession, didUpdate stats: SessionStats) { lock.lock(); lastStats = stats; lock.unlock() }
+    var channelsOpened = false
+    func clientChannelsDidOpen(_ session: ClientSession) { lock.lock(); channelsOpened = true; lock.unlock() }
+    var channelsAreOpen: Bool { lock.lock(); defer { lock.unlock() }; return channelsOpened }
 
     var phase: ClientPhase? { lock.lock(); defer { lock.unlock() }; return phases.last }
     var pongs: [FHLatencyPong] { lock.lock(); defer { lock.unlock() }; return messages.compactMap { if case .pong(let p)? = $0.kind { p } else { nil } } }

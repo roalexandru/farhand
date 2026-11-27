@@ -399,6 +399,11 @@ public nonisolated struct FHSessionOptions: Sendable {
   /// Clears the value of `quality`. Subsequent reads from it will return its default value.
   public mutating func clearQuality() {self._quality = nil}
 
+  /// Terminal-only session: the host starts no screen capture and sends no video
+  /// (so it needs no Screen Recording permission), ignores pointer/keyboard/
+  /// clipboard input, and the client shows only the terminal (README §6, Terminal).
+  public var terminalOnly: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -837,7 +842,7 @@ nonisolated extension FHSessionReject: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionOptions"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}swap_ctrl_cmd\0\u{3}force_relay\0\u{1}quality\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}swap_ctrl_cmd\0\u{3}force_relay\0\u{1}quality\0\u{3}terminal_only\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -848,6 +853,7 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
       case 1: try { try decoder.decodeSingularBoolField(value: &self.swapCtrlCmd) }()
       case 2: try { try decoder.decodeSingularBoolField(value: &self.forceRelay) }()
       case 3: try { try decoder.decodeSingularMessageField(value: &self._quality) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.terminalOnly) }()
       default: break
       }
     }
@@ -867,6 +873,9 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
     try { if let v = self._quality {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
     } }()
+    if self.terminalOnly != false {
+      try visitor.visitSingularBoolField(value: self.terminalOnly, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -874,6 +883,7 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
     if lhs.swapCtrlCmd != rhs.swapCtrlCmd {return false}
     if lhs.forceRelay != rhs.forceRelay {return false}
     if lhs._quality != rhs._quality {return false}
+    if lhs.terminalOnly != rhs.terminalOnly {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

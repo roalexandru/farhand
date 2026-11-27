@@ -165,6 +165,19 @@ Every message is one `ChannelMessage`.
 - **ReleaseAll.** Send it on focus loss and before ending the session.
 - **Host → client.** The host sends `DisplayInfo` (also after resolution changes), `CursorPosition` (when the cursor moves locally) and `HostStatus`.
 
+### Terminal
+
+A paired client can open a shell on the host, like SSH but over the session's authenticated data channel. All terminal messages go on `fh-r` (reliable, ordered); bytes are opaque and passed through unchanged.
+
+- **Terminal-only sessions.** With `SessionOptions.terminal_only`, the host starts no screen capture and adds no video track (the client's `recvonly` video m-line is answered inactive), so it needs no Screen Recording permission. `SessionAnswer.display` is then unset. The host ignores pointer, scroll, key, text and clipboard input in such a session. Pausing, revoking, ending and the host's emergency hotkey stop it like any other session.
+- **`TerminalOpen{cols, rows, term}`** (client → host). The host starts the user's login shell in their home directory on a new pseudo-terminal of `cols × rows` cells (each clamped to `1…1000`; `0` means 80×24), with `TERM=term` (empty, or anything outside `[A-Za-z0-9._+-]{1,64}`, means `xterm-256color`), `COLORTERM=truecolor` and a UTF-8 locale. One terminal per session: a second `TerminalOpen` ends the first. A host that has terminal access turned off answers `TerminalExit{status: -1, reason}` instead.
+- **`TerminalInput{data}`** (client → host). Bytes written to the PTY as typed (Return is `CR`, Ctrl-C is `0x03`). Clients send at most 16 KiB per message; the host drops a message over 256 KiB.
+- **`TerminalResize{cols, rows}`** (client → host). New size in cells, clamped like `TerminalOpen`; the shell gets `SIGWINCH`.
+- **`TerminalOutput{data}`** (host → client). PTY output in order, coalesced into chunks of at most 16 KiB (about 8 ms of output). While the channel's send buffer is above 1 MiB the host stops reading the PTY, so a fast producer is slowed down instead of being buffered without bound.
+- **`TerminalExit{status, reason}`** (host → client). The shell ended: `status` is its exit status, `128 + n` if signal `n` killed it, `-1` if it never started. `reason` is empty for a normal exit, otherwise a short sentence for the user. When the session itself ends the host hangs up the terminal (`SIGHUP` to the shell's session, `SIGKILL` shortly after) and sends no `TerminalExit`.
+
+Vectors: the `terminal_*` cases in `channel-messages.json` and `offer_terminal_only` in `peer-messages.json`.
+
 `hid-usages.json` maps every usage Farhand supports to a macOS `kVK_*` code (what the host injects) and a PC set-1 scan code (for a Windows client).
 
 ## 7. Video

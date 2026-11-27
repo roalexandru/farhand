@@ -13,6 +13,40 @@ public protocol HostMediaProvider: AnyObject {
     func releaseAllInput()
 }
 
+/// What the Mac host app plugs in for Terminal (README §6, Terminal): a shell on a
+/// pseudo-terminal. Separate from `HostMediaProvider` because a terminal-only session
+/// needs no capture and no Screen Recording permission.
+public protocol HostTerminalProvider: AnyObject {
+    /// nil when a terminal may be opened; otherwise the reason shown to the user
+    /// (e.g. `TerminalDefaults.disabledReason`).
+    func terminalBlockedReason() -> String?
+    /// Starts the user's login shell on a `cols` x `rows` PTY. `events` may be called on
+    /// any queue; `exit` is called once, after the last `output`, unless `terminate()`
+    /// was called first.
+    func openTerminal(cols: Int, rows: Int, term: String, events: HostTerminalEvents) throws -> HostTerminal
+}
+
+/// A running terminal. Methods may be called from any queue.
+public protocol HostTerminal: AnyObject {
+    func write(_ data: Data)
+    func resize(cols: Int, rows: Int)
+    /// Stops (or resumes) reading the PTY. While paused the shell blocks once the
+    /// PTY buffer is full: that is the backpressure.
+    func setReadingPaused(_ paused: Bool)
+    /// Hangs up: SIGHUP to the shell's session, SIGKILL shortly after. No `exit` event follows.
+    func terminate()
+}
+
+public struct HostTerminalEvents: Sendable {
+    public var output: @Sendable (Data) -> Void
+    public var exit: @Sendable (_ status: Int32, _ reason: String) -> Void
+
+    public init(output: @escaping @Sendable (Data) -> Void, exit: @escaping @Sendable (Int32, String) -> Void) {
+        self.output = output
+        self.exit = exit
+    }
+}
+
 public struct HostVideo {
     public var track: RTCVideoTrack
     public var display: FHDisplayInfo
@@ -101,6 +135,12 @@ public protocol HostServiceDelegate: AnyObject {
     func hostService(_ service: HostService, signalingDidChange state: SignalingState)
     /// Security log: a message that failed verification.
     func hostService(_ service: HostService, rejected error: PeerMessageError, from deviceID: String)
+    /// A terminal was opened (true) or closed (false) in the current session.
+    func hostService(_ service: HostService, terminalDidChange active: Bool)
+}
+
+public extension HostServiceDelegate {
+    func hostService(_ service: HostService, terminalDidChange active: Bool) {}
 }
 
 /// The host side of Farhand, independent of capture/injection details:
@@ -111,6 +151,8 @@ public final class HostService: NSObject, @unchecked Sendable {
     public let trust: TrustStore
     public weak var delegate: HostServiceDelegate?
     public weak var media: HostMediaProvider?
+    /// Terminal support; nil on hosts without it (TerminalOpen is then refused).
+    public weak var terminals: HostTerminalProvider?
     public let queue = DispatchQueue(label: "farhand.host", qos: .userInteractive)
     /// Delegate callbacks are delivered here (main by default).
     public var delegateQueue: DispatchQueue = .main
@@ -180,6 +222,13 @@ public final class HostService: NSObject, @unchecked Sendable {
     /// Silence after which a heartbeat-capable client is treated as gone.
     public static var livenessTimeout: TimeInterval = 12
     private var statsTimer: DispatchSourceTimer?
+    /// The session's terminal, if one is open (queue).
+    private var terminal: HostTerminal?
+    /// Polls the send buffer while terminal reads are paused for backpressure.
+    private var terminalDrainTimer: DispatchSourceTimer?
+    /// Terminal output stops being read above this many queued bytes and resumes below the low mark.
+    public static var terminalHighWater: UInt64 = 1 << 20
+    public static var terminalLowWater: UInt64 = 256 * 1024
 
     // pairing state (queue)
     private var inviteSecret: Data?
@@ -543,6 +592,8 @@ public final class HostService: NSObject, @unchecked Sendable {
         statsTimer?.cancel()
         statsTimer = nil
         pendingRemoteCandidates.removeAll()
+        // Every stop path (End, hotkey, Pause, Revoke, replaced, timeouts) hangs up the shell.
+        closeTerminalLocked()
         guard peerSession != nil || sessionPeer != nil || !sessionID.isEmpty else { return }
         if let ps = peerSession {
             if notify { ps.send(Channel.end(reason)) }
@@ -556,15 +607,19 @@ public final class HostService: NSObject, @unchecked Sendable {
         media?.stopVideo()
         sessionPeer = nil
         sessionID = ""
+        sessionOptions = FHSessionOptions()
         lastMoveSeq = nil
         heartbeatSeen = false
         sessionPhase = .idle
     }
 
-    /// Why a session for `deviceID` may not run right now, or nil if it may.
-    private func admissionBlockLocked(_ deviceID: String) -> FHRejectReason? {
+    /// Why a session for `deviceID` may not run right now, or nil if it may. A
+    /// terminal-only session needs neither capture nor injection, so the media
+    /// provider's permission checks don't apply to it.
+    private func admissionBlockLocked(_ deviceID: String, terminalOnly: Bool) -> FHRejectReason? {
         if trust.peer(deviceID) == nil { return .notPaired }
         if paused { return .hostPaused }
+        if terminalOnly { return nil }
         return media?.hostingBlockedReason()
     }
 
@@ -580,7 +635,7 @@ public final class HostService: NSObject, @unchecked Sendable {
             }
             return false
         }
-        if let block = admissionBlockLocked(peer.deviceID) {
+        if let block = admissionBlockLocked(peer.deviceID, terminalOnly: sessionOptions.terminalOnly) {
             reject(peer.deviceID, session: sessionID, block)
             endSessionLocked(reason: block == .notPaired ? .revoked : block == .hostPaused ? .hostPaused : .error, notify: false)
             return false
@@ -712,7 +767,9 @@ public final class HostService: NSObject, @unchecked Sendable {
             }
             return
         }
-        if let block = admissionBlockLocked(peer.deviceID) { return reject(peer.deviceID, session: body.sessionID, block) }
+        if let block = admissionBlockLocked(peer.deviceID, terminalOnly: offer.options.terminalOnly) {
+            return reject(peer.deviceID, session: body.sessionID, block)
+        }
         // Each new-session offer costs an /ice call and a capture start: rate-limited per peer (F-29).
         guard sessionOfferThrottle.allow(peer.deviceID) else {
             log.error("session offer from \(peer.deviceID, privacy: .public) throttled")
@@ -737,26 +794,34 @@ public final class HostService: NSObject, @unchecked Sendable {
                 var ice = try await self.iceProvider()
                 debugLog("host gen=\(gen) ice ok (\(ice.servers.count) servers)")
                 if offer.options.forceRelay { ice.forceRelay = true }
-                // Step 1: still wanted, still trusted, not paused? Then queue the capture start.
-                let start: Task<HostVideo, Error>? = self.queue.sync {
-                    guard self.setupMayContinueLocked(gen, peer: peer), let media = self.media else { return nil }
-                    let previous = self.videoStartChain
-                    self.videoGeneration = gen
-                    let start = Task<HostVideo, Error> {
-                        await previous?.value
-                        return try await media.startVideo(quality: offer.options.quality, clientIsPhone: isPhone)
+                let video: HostVideo?
+                if offer.options.terminalOnly {
+                    // Terminal-only: no capture, no video track, no Screen Recording needed.
+                    video = nil
+                } else {
+                    // Step 1: still wanted, still trusted, not paused? Then queue the capture start.
+                    let start: Task<HostVideo, Error>? = self.queue.sync {
+                        guard self.setupMayContinueLocked(gen, peer: peer), let media = self.media else { return nil }
+                        let previous = self.videoStartChain
+                        self.videoGeneration = gen
+                        let start = Task<HostVideo, Error> {
+                            await previous?.value
+                            return try await media.startVideo(quality: offer.options.quality, clientIsPhone: isPhone)
+                        }
+                        self.videoStartChain = Task { _ = try? await start.value }
+                        return start
                     }
-                    self.videoStartChain = Task { _ = try? await start.value }
-                    return start
+                    guard let start else { return }
+                    video = try await start.value
+                    debugLog("host gen=\(gen) capture started")
                 }
-                guard let start else { return }
-                let video = try await start.value
-                debugLog("host gen=\(gen) capture started")
                 // Step 2: re-check before building the peer connection.
                 let ready: PeerSession? = self.queue.sync {
                     guard self.setupMayContinueLocked(gen, peer: peer) else { return nil }
                     let ps = PeerSession(role: .host, ice: ice, queue: self.queue, delegate: self)
-                    ps.addVideoTrack(video.track, maxBitrateBps: video.profile.maxBitrateBps, maxFps: video.profile.fps)
+                    if let video {
+                        ps.addVideoTrack(video.track, maxBitrateBps: video.profile.maxBitrateBps, maxFps: video.profile.fps)
+                    }
                     self.peerSession = ps
                     self.lastInbound = Date()
                     self.heartbeatSeen = false
@@ -772,7 +837,7 @@ public final class HostService: NSObject, @unchecked Sendable {
                     guard self.setupMayContinueLocked(gen, peer: peer) else { return }
                     var a = FHSessionAnswer()
                     a.sdp = sdp
-                    a.display = video.display
+                    if let video { a.display = video.display }
                     self.sendSigned(to: peer.deviceID, .answer(a), session: sid)
                     debugLog("host gen=\(gen) answer sent")
                     // From here on ICE and DTLS get the full connect deadline (F-28).
@@ -798,15 +863,25 @@ public final class HostService: NSObject, @unchecked Sendable {
             log.error("dropped invalid channel message")
             return
         }
+        // A terminal-only session never drives the pointer, keyboard or clipboard.
+        let screenInput = !paused && !sessionOptions.terminalOnly
         switch msg.kind {
         case .pointerMove(let m)?:
             if let last = lastMoveSeq, !Seq.isNewer(m.seq, than: last) { return }
-            guard !paused else { return }
+            guard screenInput else { return }
             lastMoveSeq = m.seq
             media?.handle(input: msg, options: sessionOptions)
         case .pointerButton?, .scroll?, .key?, .text?, .clipboard?:
-            guard !paused else { return }
+            guard screenInput else { return }
             media?.handle(input: msg, options: sessionOptions)
+        case .terminalOpen(let t)?:
+            guard !paused else { return }
+            openTerminalLocked(t)
+        case .terminalInput(let t)?:
+            guard !paused else { return }
+            terminal?.write(t.data)
+        case .terminalResize(let t)?:
+            terminal?.resize(cols: Int(t.cols), rows: Int(t.rows))
         case .releaseAll?:
             media?.handle(input: msg, options: sessionOptions)
         case .ping(let p)?:
@@ -827,6 +902,100 @@ public final class HostService: NSObject, @unchecked Sendable {
             break
         }
     }
+
+    // MARK: - Terminal (queue)
+
+    private func openTerminalLocked(_ req: FHTerminalOpen) {
+        guard let ps = peerSession else { return }
+        // One terminal per session: a new open replaces the old shell.
+        closeTerminalLocked()
+        guard let provider = terminals else {
+            ps.send(Channel.terminalExit(status: -1, reason: "This Mac's Farhand doesn't support Terminal."))
+            return
+        }
+        if let reason = provider.terminalBlockedReason() {
+            ps.send(Channel.terminalExit(status: -1, reason: reason))
+            return
+        }
+        let gen = generation
+        // The box lets the event closures find their terminal without retaining it.
+        let box = TerminalRef()
+        let events = HostTerminalEvents(
+            output: { [weak self] data in
+                self?.queue.async { self?.terminalOutputLocked(data, from: box, gen: gen) }
+            },
+            exit: { [weak self] status, reason in
+                self?.queue.async { self?.terminalExitedLocked(status: status, reason: reason, from: box, gen: gen) }
+            })
+        do {
+            let t = try provider.openTerminal(cols: Int(req.cols), rows: Int(req.rows), term: req.term, events: events)
+            box.terminal = t
+            terminal = t
+            log.info("terminal opened \(req.cols, privacy: .public)x\(req.rows, privacy: .public)")
+            delegateQueue.async { self.delegate?.hostService(self, terminalDidChange: true) }
+        } catch {
+            log.error("terminal failed to start: \(error.localizedDescription, privacy: .public)")
+            ps.send(Channel.terminalExit(status: -1, reason: "Couldn't start the shell: \(error.localizedDescription)"))
+        }
+    }
+
+    private func terminalOutputLocked(_ data: Data, from box: TerminalRef, gen: UInt64) {
+        guard generation == gen, let t = box.terminal, t === terminal, let ps = peerSession else { return }
+        ps.send(Channel.terminalOutput(data))
+        guard ps.reliableBufferedAmount > Self.terminalHighWater, terminalDrainTimer == nil else { return }
+        // The client (or the link) can't keep up: stop reading the PTY until the
+        // channel drains, so the shell blocks instead of us buffering without bound.
+        t.setReadingPaused(true)
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .milliseconds(10), repeating: .milliseconds(10))
+        timer.setEventHandler { [weak self, weak t] in
+            guard let self else { return }
+            guard let t, t === self.terminal, let ps = self.peerSession else {
+                self.terminalDrainTimer?.cancel()
+                self.terminalDrainTimer = nil
+                return
+            }
+            guard ps.reliableBufferedAmount < Self.terminalLowWater else { return }
+            self.terminalDrainTimer?.cancel()
+            self.terminalDrainTimer = nil
+            t.setReadingPaused(false)
+        }
+        terminalDrainTimer = timer
+        timer.resume()
+    }
+
+    private func terminalExitedLocked(status: Int32, reason: String, from box: TerminalRef, gen: UInt64) {
+        guard generation == gen, let t = box.terminal, t === terminal else { return }
+        terminal = nil
+        terminalDrainTimer?.cancel()
+        terminalDrainTimer = nil
+        peerSession?.send(Channel.terminalExit(status: status, reason: reason))
+        delegateQueue.async { self.delegate?.hostService(self, terminalDidChange: false) }
+    }
+
+    /// Hangs up the session's terminal, if any.
+    private func closeTerminalLocked() {
+        terminalDrainTimer?.cancel()
+        terminalDrainTimer = nil
+        guard let t = terminal else { return }
+        terminal = nil
+        t.terminate()
+        log.info("terminal closed")
+        delegateQueue.async { self.delegate?.hostService(self, terminalDidChange: false) }
+    }
+
+    /// Hangs up the current session's terminal, if any, and tells the client why
+    /// (e.g. terminal access was just turned off). The session itself stays up.
+    public func closeTerminal(reason: String) {
+        queue.async {
+            guard self.terminal != nil else { return }
+            self.closeTerminalLocked()
+            self.peerSession?.send(Channel.terminalExit(status: -1, reason: reason))
+        }
+    }
+
+    /// True while the current session has a terminal open (tests).
+    var hasTerminalForTests: Bool { queue.sync { terminal != nil } }
 
     /// Host -> client message (display changes, cursor, clipboard).
     public func sendToClient(_ msg: FHChannelMessage) {
@@ -928,6 +1097,11 @@ extension HostService: PeerSessionDelegate {
         c.hostStatus = status
         session.send(c)
     }
+}
+
+/// Lets terminal event closures find their terminal without retaining it.
+private final class TerminalRef: @unchecked Sendable {
+    weak var terminal: HostTerminal?
 }
 
 /// Sliding-window limit on signed offers per peer (security review F-29): at most

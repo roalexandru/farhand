@@ -37,6 +37,18 @@ final class HostController: NSObject, ObservableObject {
             updateKeepAwake()
         }
     }
+    /// "Allow terminal access" (Settings). Stored, like Pause, in the HMAC-authenticated
+    /// trust store rather than UserDefaults, so another process can't quietly turn shell
+    /// access back on (F-01). Turning it off hangs up a running terminal.
+    @Published var allowTerminal = true {
+        didSet {
+            guard allowTerminal != oldValue else { return }
+            if !trust.setFlag(Self.terminalDisabledFlag, !allowTerminal) { lastError = "Couldn't save the terminal setting." }
+            if !allowTerminal { service.closeTerminal(reason: TerminalDefaults.disabledReason) }
+        }
+    }
+    /// A terminal is open in the current session (the overlay and menu say so).
+    @Published private(set) var terminalActive = false
     /// The pause came from the emergency hotkey (shown in the menu until resumed).
     @Published private(set) var pausedByHotkey = false
     /// Why the emergency hotkey couldn't be registered; nil when it works.
@@ -47,6 +59,7 @@ final class HostController: NSObject, ObservableObject {
     let api: APIClient
     let service: HostService
     let media: ScreenCaptureMedia
+    let terminalHost: TerminalHost
     private var hotkey: GlobalHotkey?
     private let sleep = SleepAssertion()
     private let systemAwake = SleepAssertion(type: kIOPMAssertionTypePreventUserIdleSystemSleep)
@@ -59,6 +72,7 @@ final class HostController: NSObject, ObservableObject {
     private static let pausedFlag = "host.paused"
     private static let pausedByHotkeyFlag = "host.pausedByHotkey"
     static let keepAwakeKey = "host.keepAwake"
+    static let terminalDisabledFlag = "host.terminalDisabled"
 
     var isLive: Bool { if case .live = session { true } else { false } }
     var controllingPeer: TrustedPeer? {
@@ -77,6 +91,7 @@ final class HostController: NSObject, ObservableObject {
             try await api.iceConfig()
         }
         media = ScreenCaptureMedia()
+        terminalHost = TerminalHost()
         super.init()
         // Fail closed and visibly: if the trust file didn't verify, nobody is trusted
         // and hosting stays paused until the owner turns Pause off. (Observers don't
@@ -92,6 +107,10 @@ final class HostController: NSObject, ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.pausedByHotkeyFlag)
         if let problem = trust.problem { log.error("trusted-clients store not loaded: \(String(describing: problem), privacy: .public)") }
         service.media = media
+        // Read on the session queue at every TerminalOpen; the trust store is thread-safe.
+        terminalHost.isAllowed = { [trust] in !trust.flag(Self.terminalDisabledFlag) }
+        allowTerminal = !trust.flag(Self.terminalDisabledFlag)
+        service.terminals = terminalHost
         service.delegate = self
         service.paused = paused
         media.isPaused = { [weak self] in self?.service.paused ?? false }
@@ -212,8 +231,7 @@ final class HostController: NSObject, ObservableObject {
         switch phase {
         case .live(let peer, _):
             sleep.begin()
-            if overlay == nil { overlay = ControlledOverlay() }
-            overlay?.show(deviceName: peer.name, hotkeyAvailable: hotkeyProblem == nil)
+            showOverlay(peer)
             statsTimer?.invalidate()
             statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { if let s = self?.service.lastStats { self?.stats = s } }
@@ -222,11 +240,25 @@ final class HostController: NSObject, ObservableObject {
             break
         case .idle:
             sleep.end()
+            terminalActive = false
             overlay?.hide()
             statsTimer?.invalidate()
             statsTimer = nil
             stats = SessionStats()
         }
+    }
+}
+
+extension HostController {
+    /// The amber "being controlled" pill, also for terminal sessions.
+    fileprivate func showOverlay(_ peer: TrustedPeer) {
+        if overlay == nil { overlay = ControlledOverlay() }
+        overlay?.show(deviceName: peer.name, terminal: terminalActive, hotkeyAvailable: hotkeyProblem == nil)
+    }
+
+    fileprivate func applyTerminal(_ active: Bool) {
+        terminalActive = active
+        if case .live(let peer, _) = session { showOverlay(peer) }
     }
 }
 
@@ -241,6 +273,10 @@ extension HostController: HostServiceDelegate {
 
     nonisolated func hostService(_ service: HostService, signalingDidChange state: SignalingState) {
         MainActor.assumeIsolated { signaling = state }
+    }
+
+    nonisolated func hostService(_ service: HostService, terminalDidChange active: Bool) {
+        MainActor.assumeIsolated { applyTerminal(active) }
     }
 
     nonisolated func hostService(_ service: HostService, rejected error: PeerMessageError, from deviceID: String) {

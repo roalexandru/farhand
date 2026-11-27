@@ -211,6 +211,80 @@
           "sentUs": "1234567890"
         }
       }
+    },
+    {
+      "name": "terminal_open",
+      "note": "client asks for a login shell on an 80x24 PTY",
+      "hex": "c20214085010181a0e787465726d2d323536636f6c6f72",
+      "json": {
+        "terminalOpen": {
+          "cols": 80,
+          "rows": 24,
+          "term": "xterm-256color"
+        }
+      }
+    },
+    {
+      "name": "terminal_input_ls",
+      "note": "typed bytes; Return is CR",
+      "hex": "ca02090a076c73202d6c610d",
+      "json": {
+        "terminalInput": {
+          "data": "bHMgLWxhDQ=="
+        }
+      }
+    },
+    {
+      "name": "terminal_input_ctrl_c",
+      "note": "Ctrl-C",
+      "hex": "ca02030a0103",
+      "json": {
+        "terminalInput": {
+          "data": "Aw=="
+        }
+      }
+    },
+    {
+      "name": "terminal_resize",
+      "note": "",
+      "hex": "d2020408781028",
+      "json": {
+        "terminalResize": {
+          "cols": 120,
+          "rows": 40
+        }
+      }
+    },
+    {
+      "name": "terminal_output",
+      "note": "raw PTY bytes incl. escape sequences",
+      "hex": "da02110a0f1b5b313b33366d68691b5b306d0d0a",
+      "json": {
+        "terminalOutput": {
+          "data": "G1sxOzM2bWhpG1swbQ0K"
+        }
+      }
+    },
+    {
+      "name": "terminal_exit_status",
+      "note": "shell exited with status 3",
+      "hex": "e202020803",
+      "json": {
+        "terminalExit": {
+          "status": 3
+        }
+      }
+    },
+    {
+      "name": "terminal_exit_refused",
+      "note": "host refused TerminalOpen; negative int32 is a 10-byte varint",
+      "hex": "e2023708ffffffffffffffffff01122a5465726d696e616c20616363657373206973207475726e6564206f6666206f6e2074686973204d61632e",
+      "json": {
+        "terminalExit": {
+          "status": -1,
+          "reason": "Terminal access is turned off on this Mac."
+        }
+      }
     }
   ],
   "seq_newer": {

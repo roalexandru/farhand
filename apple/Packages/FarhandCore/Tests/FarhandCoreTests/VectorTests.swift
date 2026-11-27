@@ -38,7 +38,7 @@ final class VectorTests: XCTestCase {
     func testPeerMessages() throws {
         let v = try load("peer-messages.json")
         let cases = v["cases"] as! [[String: Any]]
-        XCTAssertEqual(cases.count, 11)
+        XCTAssertEqual(cases.count, 12)
         for c in cases {
             let name = c["name"] as! String
             let trusted = (c["trusted_keys"] as! [String: String]).mapValues { Data(hex: $0)! }

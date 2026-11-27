@@ -97,7 +97,10 @@ struct MenuContent: View {
     }
 
     private var statusTitle: String {
-        if let p = host.controllingPeer { return host.isLive ? "Controlled from \(p.name)" : "\(p.name) is connecting…" }
+        if let p = host.controllingPeer {
+            if host.isLive { return host.terminalActive ? "Terminal open from \(p.name)" : "Controlled from \(p.name)" }
+            return "\(p.name) is connecting…"
+        }
         if host.paused { return host.pausedByHotkey ? "Stopped by emergency shortcut" : "Paused" }
         switch host.signaling {
         case .connected: return "Ready"
@@ -115,6 +118,7 @@ struct MenuContent: View {
             if let w = s.width, let h = s.height { parts.append("\(w)×\(h)") }
             if let f = s.fps { parts.append("\(Int(f)) fps") }
             if s.path == .relayed { parts.append("Relayed") }
+            if host.terminalActive && parts.isEmpty { parts.append("Terminal session") }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
         if let e = host.lastError { return e }
@@ -248,6 +252,9 @@ struct SettingsView: View {
                 if let loginError { Text(loginError).foregroundStyle(Theme.danger) }
                 Toggle("Keep this Mac awake for remote control", isOn: $host.keepAwake)
                 Text("Prevents idle sleep while remote control isn't paused; the display can still turn off. A sleeping Mac can't be reached.")
+                    .font(Theme.body(11)).foregroundStyle(Theme.textSecondary)
+                Toggle("Allow terminal access", isOn: $host.allowTerminal)
+                Text("Lets your paired devices open a shell on this Mac, with your user account's access. The session indicator shows while one is open.")
                     .font(Theme.body(11)).foregroundStyle(Theme.textSecondary)
                 LabeledContent("Emergency stop shortcut", value: host.hotkeyProblem == nil ? GlobalHotkey.displayString : "Unavailable")
                 Text(host.hotkeyProblem.map { "Not registered: \($0)." }
