@@ -126,6 +126,9 @@ struct SettingsView: View {
                     host.refreshPermissions()
                 }))
                 if let loginError { Text(loginError).foregroundStyle(Theme.danger) }
+                Toggle("Keep this Mac awake for remote control", isOn: $host.keepAwake)
+                Text("Prevents idle sleep while remote control isn't paused; the display can still turn off. A sleeping Mac can't be reached.")
+                    .font(Theme.body(11)).foregroundStyle(Theme.textSecondary)
                 LabeledContent("Emergency stop shortcut", value: host.hotkeyProblem == nil ? GlobalHotkey.displayString : "Unavailable")
                 Text(host.hotkeyProblem.map { "Not registered: \($0)." }
                      ?? "Ends the session and pauses remote control until you turn Pause off.")

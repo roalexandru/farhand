@@ -4,6 +4,7 @@ import FarhandClient
 import FarhandCore
 import FarhandHost
 import Foundation
+import IOKit.pwr_mgt
 import os
 
 /// The Mac host: owns HostService + capture/injection, the hotkey, sleep
@@ -25,6 +26,15 @@ final class HostController: NSObject, ObservableObject {
             if !trust.setFlag(Self.pausedFlag, paused) { lastError = "Couldn't save the pause setting." }
             service.paused = paused
             if paused { endSession(.hostPaused) } else { setPausedByHotkey(false) }
+            updateKeepAwake()
+        }
+    }
+    /// Keep the Mac out of idle system sleep while hosting, so paired devices can reach it.
+    /// A sleeping Mac drops its connection to the relay and can't be woken over it.
+    @Published var keepAwake = UserDefaults.standard.object(forKey: HostController.keepAwakeKey) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(keepAwake, forKey: Self.keepAwakeKey)
+            updateKeepAwake()
         }
     }
     /// The pause came from the emergency hotkey (shown in the menu until resumed).
@@ -39,6 +49,8 @@ final class HostController: NSObject, ObservableObject {
     let media: ScreenCaptureMedia
     private var hotkey: GlobalHotkey?
     private let sleep = SleepAssertion()
+    private let systemAwake = SleepAssertion(type: kIOPMAssertionTypePreventUserIdleSystemSleep)
+    private var wakeObserver: NSObjectProtocol?
     private var overlay: ControlledOverlay?
     private var permTimer: Timer?
     private var statsTimer: Timer?
@@ -46,6 +58,7 @@ final class HostController: NSObject, ObservableObject {
     private let log = Logger(subsystem: "ai.pmnotes.farhand", category: "host-app")
     private static let pausedFlag = "host.paused"
     private static let pausedByHotkeyFlag = "host.pausedByHotkey"
+    static let keepAwakeKey = "host.keepAwake"
 
     var isLive: Bool { if case .live = session { true } else { false } }
     var controllingPeer: TrustedPeer? {
@@ -94,6 +107,13 @@ final class HostController: NSObject, ObservableObject {
 
     func start() {
         service.start()
+        updateKeepAwake()
+        // After a sleep the relay socket is dead; reconnect at once instead of waiting for backoff.
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.service.reconnectSignaling() }
+        }
         let hk = GlobalHotkey { [weak self] in
             MainActor.assumeIsolated { self?.emergencyStop() }
         }
@@ -179,6 +199,10 @@ final class HostController: NSObject, ObservableObject {
         service.rotateInvite { invite in
             DispatchQueue.main.async { MainActor.assumeIsolated { copy(invite) } }
         }
+    }
+
+    private func updateKeepAwake() {
+        if keepAwake && !paused { systemAwake.begin(reason: "Farhand: reachable for remote control") } else { systemAwake.end() }
     }
 
     // MARK: live state side-effects
