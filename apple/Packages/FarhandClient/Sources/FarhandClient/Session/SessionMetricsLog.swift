@@ -7,10 +7,7 @@ import Foundation
 /// anyone reading numbers off the HUD. Capped at 512 KB; the oldest half is dropped.
 public enum SessionMetricsLog {
     public static var url: URL = {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Farhand", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("metrics.jsonl")
+        FarhandPaths.supportDirectory.appendingPathComponent("metrics.jsonl")
     }()
     static let maxBytes = 512 * 1024
     private static let queue = DispatchQueue(label: "farhand.metrics")

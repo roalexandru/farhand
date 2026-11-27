@@ -472,10 +472,22 @@ enum LegacyKeyFiles {
 
 public enum FarhandPaths {
     /// ~/Library/Application Support/Farhand (macOS) or the app container equivalent (iOS).
+    /// Debug builds on macOS use `Farhand-Debug`: the Mac app isn't sandboxed, so a Debug
+    /// build (or `swift test`) would otherwise share the installed app's folder. It can't
+    /// verify the installed app's paired-device lists (their key is in the keychain), so it
+    /// set them aside and wrote its own, which cost a Mac its pairings (2026-11-28).
+    public static var folderName: String {
+        #if DEBUG && os(macOS)
+        "Farhand-Debug"
+        #else
+        "Farhand"
+        #endif
+    }
+
     public static var supportDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("Farhand", isDirectory: true)
+        let dir = base.appendingPathComponent(folderName, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

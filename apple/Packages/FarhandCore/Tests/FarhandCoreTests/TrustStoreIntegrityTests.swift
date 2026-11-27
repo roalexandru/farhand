@@ -74,6 +74,25 @@ final class TrustStoreIntegrityTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
+    /// A build with another key (a Debug build sharing the folder) rejects the real list, then
+    /// the real build rejects the impostor's list: the first set-aside file must survive.
+    func testASecondRejectionKeepsTheFirstSetAsideFile() throws {
+        let real = TrustStore(url: url, authenticator: auth)
+        real.add(peer("Real phone"))
+        let original = try Data(contentsOf: url)
+
+        let other = StateAuthenticator(secrets: InMemoryKeyStore())
+        let impostor = TrustStore(url: url, authenticator: other)
+        XCTAssertNotNil(impostor.problem)
+        impostor.add(peer("Debug"))                       // writes its own list under its key
+
+        let again = reopen()
+        XCTAssertEqual(again.problem, .rejected(.badMAC))
+        XCTAssertEqual(try Data(contentsOf: aside), original, "the real list is still set aside, untouched")
+        let extra = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix("trusted-clients.json.rejected-") }
+        XCTAssertEqual(extra.count, 1, "the later rejection got its own file")
+    }
+
     func testClearingPauseFlagWithoutMACIsRejected() throws {
         let s = TrustStore(url: url, authenticator: auth)
         s.setFlag("host.paused", true)

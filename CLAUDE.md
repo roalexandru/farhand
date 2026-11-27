@@ -116,6 +116,7 @@ To install the official build on this Mac, mount the published DMG and copy the 
 
 ## Gotchas
 
+- Debug Mac builds and `swift test` use `~/Library/Application Support/Farhand-Debug`, never the installed app's `Farhand/` folder. Running a Debug build against the real folder once cost this Mac its pairings (it couldn't verify the keychain-sealed lists, so it set them aside and wrote its own).
 - In zsh, `log` is a builtin. Use `/usr/bin/log show …`.
 - XcodeGen globs the source folders, so untracked files get built. Keep the tree clean, which `release-mac.sh` also enforces.
 - The Mac app's accessibility tree has a cycle, so limit depth in any AX tooling and target the bundle ID, not the app name (the iOS Simulator app is also called Farhand).

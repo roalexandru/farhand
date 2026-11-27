@@ -305,12 +305,17 @@ public final class TrustStore: @unchecked Sendable {
     }
 
     /// Fail closed: start empty, keep the evidence next to the original, report it.
+    /// An earlier `.rejected` file is never overwritten: the first one is usually the
+    /// valuable one (the real list, refused by a build that couldn't verify it), and a
+    /// second rejection must not destroy it. Later ones get a timestamp.
     private func reject(_ reason: TrustStoreProblem.Reason) {
         peers = [:]
         flags = [:]
         currentProblem = .rejected(reason)
-        let aside = url.appendingPathExtension("rejected")
-        try? FileManager.default.removeItem(at: aside)
+        var aside = url.appendingPathExtension("rejected")
+        if FileManager.default.fileExists(atPath: aside.path) {
+            aside = url.appendingPathExtension("rejected-\(Int(Date().timeIntervalSince1970 * 1000))")
+        }
         try? FileManager.default.moveItem(at: url, to: aside)
     }
 

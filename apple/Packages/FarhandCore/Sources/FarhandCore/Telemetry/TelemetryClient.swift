@@ -75,9 +75,7 @@ public actor TelemetryClient {
     }
 
     public static var defaultQueueURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Farhand", isDirectory: true)
-        return dir.appendingPathComponent("telemetry-queue.json")
+        FarhandPaths.supportDirectory.appendingPathComponent("telemetry-queue.json")
     }
 
     public let config: Configuration
