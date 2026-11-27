@@ -22,6 +22,12 @@ public struct SessionStats: Equatable, Sendable {
     public var avgDecodeMs: Double?
     public var avgEncodeMs: Double?
     public var jitterBufferMs: Double?
+    /// Lifetime counters from WebRTC (seconds / counts). `StatsSampler` turns them into
+    /// per-interval averages; the lifetime averages above are only used for the first sample.
+    public var totalDecodeTimeS: Double = 0
+    public var totalEncodeTimeS: Double = 0
+    public var jitterBufferDelayS: Double = 0
+    public var jitterBufferEmitted: Double = 0
     public var qualityLimitation = ""
     public var codec = ""
     public var timestamp = Date()
@@ -66,8 +72,14 @@ public struct SessionStats: Equatable, Sendable {
                 bytesReceived = Int64(num(s, "bytesReceived") ?? 0)
                 framesDecoded = Int64(num(s, "framesDecoded") ?? 0)
                 framesDropped = Int64(num(s, "framesDropped") ?? 0)
-                if let t = num(s, "totalDecodeTime"), framesDecoded > 0 { avgDecodeMs = t * 1000 / Double(framesDecoded) }
-                if let d = num(s, "jitterBufferDelay"), let n = num(s, "jitterBufferEmittedCount"), n > 0 { jitterBufferMs = d * 1000 / n }
+                if let t = num(s, "totalDecodeTime") {
+                    totalDecodeTimeS = t
+                    if framesDecoded > 0 { avgDecodeMs = t * 1000 / Double(framesDecoded) }
+                }
+                if let d = num(s, "jitterBufferDelay"), let n = num(s, "jitterBufferEmittedCount") {
+                    jitterBufferDelayS = d; jitterBufferEmitted = n
+                    if n > 0 { jitterBufferMs = d * 1000 / n }
+                }
                 if let cid = str(s, "codecId"), let c = stats[cid] { codec = str(c, "mimeType") ?? "" }
             } else if s.type == "outbound-rtp" {
                 fps = num(s, "framesPerSecond")
@@ -76,7 +88,10 @@ public struct SessionStats: Equatable, Sendable {
                 bytesSent = Int64(num(s, "bytesSent") ?? 0)
                 let enc = num(s, "framesEncoded") ?? 0
                 framesEncoded = Int64(enc)
-                if let t = num(s, "totalEncodeTime"), enc > 0 { avgEncodeMs = t * 1000 / enc }
+                if let t = num(s, "totalEncodeTime") {
+                    totalEncodeTimeS = t
+                    if enc > 0 { avgEncodeMs = t * 1000 / enc }
+                }
                 qualityLimitation = str(s, "qualityLimitationReason") ?? ""
                 if let cid = str(s, "codecId"), let c = stats[cid] { codec = str(c, "mimeType") ?? "" }
             }
@@ -91,5 +106,62 @@ public struct SessionStats: Equatable, Sendable {
         guard let rtt = rttMs else { return nil }
         let frame = 1000.0 / max(fps ?? 60, 30)
         return rtt / 2 + (jitterBufferMs ?? 0) + (avgDecodeMs ?? 0) + frame
+    }
+}
+
+/// Turns WebRTC's lifetime counters into numbers for the last interval. Lifetime averages
+/// hide recovery: after one bad second (a network switch, say) the jitter-buffer average
+/// stays high for the rest of the session. fps, decode, encode and jitter-buffer delay are
+/// all computed from the change in counters since the previous sample.
+public struct StatsSampler: Sendable {
+    /// Samples closer together than this reuse the previous interval's numbers, so two
+    /// callers polling at once don't produce a noisy 50 ms window.
+    public static let minInterval: TimeInterval = 0.5
+
+    struct Sample: Sendable {
+        var at: Date
+        var decoded: Int64, encoded: Int64
+        var decodeS: Double, encodeS: Double
+        var jbDelayS: Double, jbEmitted: Double
+        init(_ s: SessionStats, at: Date) {
+            self.at = at
+            decoded = s.framesDecoded; encoded = s.framesEncoded
+            decodeS = s.totalDecodeTimeS; encodeS = s.totalEncodeTimeS
+            jbDelayS = s.jitterBufferDelayS; jbEmitted = s.jitterBufferEmitted
+        }
+        /// True when no counter went backwards (a new stream resets them).
+        func follows(_ p: Sample) -> Bool {
+            decoded >= p.decoded && encoded >= p.encoded && decodeS >= p.decodeS
+                && encodeS >= p.encodeS && jbDelayS >= p.jbDelayS && jbEmitted >= p.jbEmitted
+        }
+    }
+
+    private var last: Sample?
+    private var fps: Double?, decodeMs: Double?, encodeMs: Double?, jitterMs: Double?
+
+    public init() {}
+
+    public mutating func apply(to s: inout SessionStats, now: Date = Date()) {
+        let cur = Sample(s, at: now)
+        guard let p = last, cur.follows(p) else {
+            // First sample, or the counters were reset: lifetime averages are all we have.
+            last = cur
+            fps = s.fps; decodeMs = s.avgDecodeMs; encodeMs = s.avgEncodeMs; jitterMs = s.jitterBufferMs
+            return
+        }
+        let dt = now.timeIntervalSince(p.at)
+        if dt >= Self.minInterval {
+            let frames = cur.decoded > 0 ? cur.decoded - p.decoded : cur.encoded - p.encoded
+            fps = Double(frames) / dt
+            // No new frames (idle screen): keep the last interval's figure rather than 0.
+            if cur.decoded > p.decoded { decodeMs = (cur.decodeS - p.decodeS) * 1000 / Double(cur.decoded - p.decoded) }
+            if cur.encoded > p.encoded { encodeMs = (cur.encodeS - p.encodeS) * 1000 / Double(cur.encoded - p.encoded) }
+            if cur.jbEmitted > p.jbEmitted { jitterMs = (cur.jbDelayS - p.jbDelayS) * 1000 / (cur.jbEmitted - p.jbEmitted) }
+            last = cur
+        }
+        if let fps { s.fps = fps }
+        if decodeMs != nil { s.avgDecodeMs = decodeMs }
+        if encodeMs != nil { s.avgEncodeMs = encodeMs }
+        if jitterMs != nil { s.jitterBufferMs = jitterMs }
     }
 }

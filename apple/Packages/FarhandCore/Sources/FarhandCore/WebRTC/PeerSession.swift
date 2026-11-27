@@ -270,27 +270,17 @@ public final class PeerSession: NSObject, @unchecked Sendable {
         let report: RTCStatisticsReport = await withCheckedContinuation { cont in
             pc.statistics { cont.resume(returning: $0) }
         }
-        var s = SessionStats(report: report)
-        // libwebrtc's framesPerSecond is a short-window estimate that overshoots after
-        // bursts (75-80 on a 60 fps stream). Frames counted between samples is exact.
-        let count = s.framesDecoded > 0 ? s.framesDecoded : s.framesEncoded
-        let now = Date()
-        frameSampleLock.withLock {
-            if let prev = lastFrameSample, count >= prev.count {
-                let dt = now.timeIntervalSince(prev.at)
-                if dt >= 0.5 { s.fps = Double(count - prev.count) / dt }
-                else if let f = lastFps { s.fps = f }
-                if dt < 0.5 { return }
-            }
-            lastFrameSample = (count, now)
-            if let f = s.fps { lastFps = f }
+        let raw = SessionStats(report: report)
+        // libwebrtc's framesPerSecond overshoots after bursts, and its decode / jitter
+        // averages are lifetime totals; the sampler reports the last interval instead.
+        return sampler.withLock { sampler in
+            var s = raw
+            sampler.apply(to: &s)
+            return s
         }
-        return s
     }
 
-    private let frameSampleLock = NSLock()
-    private var lastFrameSample: (count: Int64, at: Date)?
-    private var lastFps: Double?
+    private let sampler = OSAllocatedUnfairLock(initialState: StatsSampler())
 
     // MARK: - helpers
 
