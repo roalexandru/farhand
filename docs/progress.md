@@ -143,6 +143,15 @@ bottom tracks each acceptance check and the evidence for it.
 - **Sleeping display:** a session started while the Mac's display slept failed with "CaptureError error 0", because ScreenCaptureKit lists no displays then. The host now declares user activity to wake the display, waits up to about 4 s for it to be listed, and keeps it awake while streaming (`DisplayPowerTests`, 80d5046).
 - **System sleep:** while hosting isn't paused, the host now holds `PreventUserIdleSystemSleep`. The display may sleep, but the Mac stays reachable through the relay. Settings → "Keep this Mac awake for remote control", on by default. After a wake, signaling reconnects immediately.
 
+## Session fixes and retests (2026-11-27, 16:00–16:40)
+- **"Didn't answer" on Wi-Fi and 5G.** The Release build keeps its device key in the keychain, so it came up as a new identity. The phone kept calling the old host ID, which nobody was listening on. After re-pairing, the host traced the full setup: offer → ICE 0.15 s → capture 0.43 s → answer sent 0.48 s → connected at +0.51 s. First frame on the phone: 1004 ms on Wi-Fi (check 2).
+- **Capture timer crash** when a stop raced a capture start (a suspended DispatchSource was released, which traps): fixed, and `CaptureE2ETests` passes with real capture (862c3dc).
+- **Host tracing:** `FARHAND_DEBUG=1` now writes timestamped lines to stderr unbuffered. Before, stdout was block-buffered and never reached the log file.
+- **iPhone pinch-out to zoom out** failed in trackpad and touch modes: a wide pinch moved the centroid past the scroll threshold first, so it became a scroll. Pinch vs scroll is now decided by which dominates, spacing change or joint travel (`testWidePinchCloseZoomsOutNotScrolls`, abd9d38).
+- **Check 6 re-run on the physical iPhone (14:21):** Wi-Fi turned off at about 14:21:11, and video was flowing again over the 5G TURN relay by **14:21:16** (`net=cellular`, `prflx/relay`, 19–23 fps). Never black (screenshot from the user). Bug: the "Reconnecting…" overlay stayed although video and typing worked, because WebRTC moved paths without leaving "connected", so no recovery event fired. The fix ends the reconnect once frames decode on a connected link (`MediaRecoveryRuleTests`, bae2310). Installed on the phone; an on-device confirmation of the overlay clearing and the measured `recover` ms is still to do.
+- **Latency watch:** the phone showed jitter-buffer 91–93 ms (estimate 120 ms on Wi-Fi), above the 100 ms target in check 5. To investigate.
+- **macOS VM for checks 1 and 8:** `farhand-vm` (macOS 27.2.1, lume, on BotDisk). Farhand's onboarding appears at launch, and Screen Recording opens in Settings with Farhand listed within about 40 s. Granting it needs the VM user's password, which the user types. Also found: a dev-signed build copied in is rejected by Gatekeeper (`spctl`) if quarantined. The fresh-Mac run must use the notarized Developer ID build.
+
 ## MVP acceptance checks
 
 | # | Check | Status | Evidence |
