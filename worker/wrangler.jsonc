@@ -27,10 +27,9 @@
     }
   ],
   // Product analytics events (docs/telemetry.md; layout in src/analytics.ts). Created on first write.
-  // Analytics Engine (raw events for SQL). Needs a one-time "enable" in the Cloudflare dashboard
-  // (Workers → Analytics Engine); deploy fails with code 10089 until then. The Worker works without it
-  // (D1 holds counts, cohorts, funnel, histograms, security log). Uncomment after enabling (setup.md §1c).
-  // "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "farhand_events" }],
+  // Analytics Engine: raw events for SQL (layout in src/analytics.ts). Enabled on the account
+  // 2026-11-27; the dataset is created on first write.
+  "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "farhand_events" }],
   // Alert emails from the cron (src/alerts.ts). Needs Email Routing on the zone with a verified
   // destination address (a one-time dashboard step, docs/setup.md). Then uncomment and set the
   // ALERT_FROM / ALERT_TO vars below. Without the binding alerts are a no-op.

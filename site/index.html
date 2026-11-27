@@ -227,8 +227,8 @@
           <p class="sub">Video and input go directly between your devices, encrypted. The server only passes connection setup messages.</p>
           <ul class="checks">
             <li><b>Pairing</b> needs the QR code and a six-digit code typed on the Mac.</li>
-            <li><b>Signed connections.</b> Each device has its own Ed25519 key. Tampered or replayed connection requests are rejected.</li>
-            <li><b>Peer to peer.</b> WebRTC, encrypted end to end. A relay, if used, only sees encrypted packets.</li>
+            <li><b>Signed connections.</b> Each device has its own key and signs every connection request with it. Forged or altered requests are rejected.</li>
+            <li><b>Encrypted end to end.</b> If a relay is needed, it forwards data it can't decrypt.</li>
             <li><b>Revoke</b> a device from the Mac's menu. Its session ends immediately.</li>
             <li><b>One direction.</b> A Mac you control can't control you back unless paired that way too.</li>
           </ul>
@@ -315,7 +315,8 @@
         </details>
         <details>
           <summary>Does my screen go through your servers?</summary>
-          <p>Normally no. Video and input travel directly between your devices. When a direct path isn't possible, for example phone on cellular and Mac behind a home router, traffic goes through a Cloudflare TURN relay. It stays encrypted, and the app shows "Relayed".</p>
+          <p>Usually not. Your iPhone and your Mac connect to each other, and the video goes straight from one to the other.</p>
+          <p>Some networks block that, such as some mobile carriers and office Wi&#8209;Fi. Then a relay server run by Cloudflare passes the data along. The data is encrypted on your devices, and the relay doesn't have the key, so it can't see your screen or what you type. The session shows "Relayed" when this happens.</p>
         </details>
         <details>
           <summary>Do I have to open ports or set up a VPN?</summary>
