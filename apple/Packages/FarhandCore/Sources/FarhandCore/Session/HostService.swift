@@ -746,6 +746,21 @@ public final class HostService: NSObject, @unchecked Sendable {
         }
     }
 
+    /// After an ICE restart the client needs a keyframe on the new path, and its own
+    /// request may be stuck behind the data channel's retransmission backoff on the old
+    /// one. Send keyframes while the new path comes up.
+    private func sendKeyframesAfterRestartLocked(_ gen: UInt64) {
+        for delay in Self.restartKeyframeDelays {
+            queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.generation == gen, self.peerSession != nil else { return }
+                KeyframeRequests.request()
+            }
+        }
+    }
+
+    /// Seconds after the restart answer; ICE on a new path typically connects in 0.2–2 s.
+    static let restartKeyframeDelays: [TimeInterval] = [0.3, 1, 2, 3.5]
+
     private func handleOffer(_ offer: FHSessionOffer, body: FHPeerMessageBody, peer: TrustedPeer) {
         // ICE restart for the current session: renegotiate on the same connection.
         if offer.iceRestart, body.sessionID == sessionID, sessionPeer?.deviceID == peer.deviceID, let ps = peerSession {
@@ -768,6 +783,7 @@ public final class HostService: NSObject, @unchecked Sendable {
                         var a = FHSessionAnswer()
                         a.sdp = sdp
                         self.sendSigned(to: peer.deviceID, .answer(a), session: sid)
+                        self.sendKeyframesAfterRestartLocked(gen)
                     }
                 } catch {
                     self.log.error("ice restart answer failed: \(error.localizedDescription, privacy: .public)")
@@ -913,6 +929,10 @@ public final class HostService: NSObject, @unchecked Sendable {
             if let profile = media?.updateVideo(quality: q, clientIsPhone: clientIsPhone) {
                 peerSession?.applyEncoding(maxBitrateBps: profile.maxBitrateBps, maxFps: profile.fps)
             }
+        case .keyframeRequest?:
+            // The client lost the picture (e.g. after a network switch): send a keyframe
+            // now instead of waiting for libwebrtc's own loss detection.
+            KeyframeRequests.request()
         case .end?:
             endSessionLocked(reason: .user, telemetry: .peer)
         default:

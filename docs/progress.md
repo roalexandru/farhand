@@ -3,6 +3,14 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Fix: Wi-Fi → 5G recovery waited seconds for a keyframe (2026-11-28)
+
+- **Measured on the iPhone (user's test sessions, 05:55–05:58 UTC):** Wi-Fi → 5G recovered in **6.9 s** (restart answered at 0.94 s) and **9.0 s** at 4K (answered at 0.77 s); 5G → Wi-Fi in 57–195 ms. At 05:57:08 the phone was already on the relay path with 0 fps: the link was up, but no decodable video arrived.
+- **Cause:** the client sends a `KeyframeRequest` when it recovers, and the host ignored it (no case in `HostService`). The first picture on the new path waited for libwebrtc's own RTCP loss detection. The client's request also travels on the data channel, which may still be in SCTP retransmission backoff from the dead path.
+- **Fix:** every encoder is wrapped (`KeyframeOnRequestEncoder`), and `KeyframeRequests.request()` makes the next frame a keyframe. The host calls it on the client's `KeyframeRequest` and by itself 0.3, 1, 2 and 3.5 s after answering an ICE restart. Host-only; no iPhone update needed.
+- **Evidence:** `KeyframeOnRequestTests` (5), including the real VideoToolbox H.264 encoder emitting a keyframe for the frame after a request. Recovery time on a real failover still to be measured after the update.
+- **Also in those sessions:** two ended with `error` 11 s after starting (05:45:09, 05:55:14): the display-sleep problem fixed in 0.1.6 below.
+
 ## Hotfix 0.1.6: sessions survive the display sleeping, the screen locking and display changes (2026-11-28)
 
 - **Symptom:** a phone session ended "by an error" about 11 s after it started (07:45:09 → 07:45:20).

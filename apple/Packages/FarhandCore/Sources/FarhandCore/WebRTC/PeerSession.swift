@@ -89,7 +89,7 @@ public enum WebRTCEngine {
         let dec = RTCDefaultVideoDecoderFactory()
         // Put H.264 first so the encoder picks it.
         if let h264 = enc.supportedCodecs().first(where: { $0.name == kRTCVideoCodecH264Name }) { enc.preferredCodec = h264 }
-        let f = RTCPeerConnectionFactory(encoderFactory: enc, decoderFactory: dec)
+        let f = RTCPeerConnectionFactory(encoderFactory: KeyframeOnRequestEncoderFactory(base: enc), decoderFactory: dec)
         if useLoopbackAdapter {
             let o = RTCPeerConnectionFactoryOptions()
             o.ignoreLoopbackNetworkAdapter = false
