@@ -136,6 +136,7 @@ export function histQuantile(counts: Record<string, number>, q: number): number 
  *   error             code|platform|version
  *   sq_sessions       kind|path|network|role      session_quality reports
  *   sq_relayed_bytes  role                        sum of relayed bytes (TURN)
+ *   sq_route          route|network|role          session_quality reports by route (lan, ipv6, router, internet, relay)
  *   sq_duration_s     kind                        sum of session seconds
  *   sq_local_hour     hour                        client-side sessions by local hour
  *   h_first_frame_ms  path|bucket                 client-side histograms (BUCKETS.ms)
@@ -165,6 +166,7 @@ export function countersFor(e: ValidEvent, app: AppInfo): CounterInc[] {
       const kind = e.s.kind ?? "screen";
       const out = [c("sq_sessions", `${kind}|${path}|${e.s.network ?? "unknown"}|${role}`)];
       if (e.n.relayed_bytes !== undefined) out.push(c("sq_relayed_bytes", role, e.n.relayed_bytes));
+      if (e.s.route) out.push(c("sq_route", `${e.s.route}|${e.s.network ?? "unknown"}|${role}`));
       if (e.n.duration_s !== undefined) out.push(c("sq_duration_s", kind, e.n.duration_s));
       // The viewer's experience: histograms and the hour chart count the client side only,
       // so a session reported by both ends isn't counted twice.

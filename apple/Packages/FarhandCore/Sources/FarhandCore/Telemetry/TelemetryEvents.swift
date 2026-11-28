@@ -64,6 +64,13 @@ public enum TelemetryPath: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// `SessionStats.Route`: which entry of the fallback list carried the session.
+public enum TelemetryRoute: String, CaseIterable, Codable, Sendable {
+    case lan, ipv6, router, internet, relay, unknown
+
+    public init(_ r: SessionStats.Route) { self = TelemetryRoute(rawValue: r.rawValue) ?? .unknown }
+}
+
 public enum TelemetryCandidateType: String, CaseIterable, Codable, Sendable {
     case host, srflx, prflx, relay, unknown
 
@@ -208,6 +215,7 @@ public enum TelemetrySchema {
                 "network": values(TelemetryNetwork.self),
                 "codec": values(TelemetryCodec.self),
                 "end_reason": values(TelemetryEndReason.self),
+                "route": values(TelemetryRoute.self),
             ],
             numbers: [
                 "first_frame_ms": 0...600_000,
@@ -311,6 +319,7 @@ public struct TelemetryEvent: Codable, Sendable, Equatable {
             "network": q.network.rawValue,
             "codec": q.codec.rawValue,
             "end_reason": q.endReason.rawValue,
+            "route": q.route.rawValue,
         ]
         s = s.filter { !$0.value.isEmpty }
         var n: [String: Double] = [
@@ -340,6 +349,7 @@ public struct SessionQualitySummary: Sendable, Equatable {
     public var peerPlatform: TelemetryPeerPlatform
     public var kind: TelemetrySessionKind
     public var path: TelemetryPath = .unknown
+    public var route: TelemetryRoute = .unknown
     public var localType: TelemetryCandidateType = .unknown
     public var remoteType: TelemetryCandidateType = .unknown
     public var network: TelemetryNetwork = .unknown

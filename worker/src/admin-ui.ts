@@ -168,6 +168,12 @@ function table(cols, rows) {
       }));
     })));
 }
+var ROUTE_ORDER = [["lan", "local"], ["ipv6", "IPv6"], ["router", "router"], ["internet", "internet"], ["relay", "relay"]];
+function routeLabel(r) {
+  var parts = ROUTE_ORDER.filter(function (x) { return r[x[0]]; }).map(function (x) { return x[1] + " " + r[x[0]]; });
+  return parts.length ? parts.join(" · ") : "n/a";
+}
+
 function metric(label, sub, value, status) {
   return el("div", { cls: "metric" }, el("div", { cls: "k" }, label, sub ? el("small", { text: sub }) : null),
     el("span", { cls: "val", text: value }), el("span", { cls: "dot " + (status || ""), title: STATUS_LABEL[status || "none"] }));
@@ -279,6 +285,7 @@ function quality(o, ae) {
       metric("Wi-Fi ↔ cellular recovery (p95)", "target under 5 s, never a black frame", rec.n ? msLabel(rec.p95, rec.p95Over) : "n/a", rec.n ? (rec.p95Over || rec.p95 > t.recoveryP95Ms || q.black_frames ? "watch" : "good") : "none"))),
     el("div", { cls: "card" }, el("h3", { text: "Network and cost" }), el("div", { cls: "metrics" },
       metric("Direct vs relayed", q.direct + " direct · " + q.relayed + " relayed", q.relayed_share == null ? "n/a" : pct(q.relayed_share) + " relayed", q.relayed_share == null ? "none" : "good"),
+      metric("How sessions connected", "fallback order: local network, IPv6, router, internet, relay", routeLabel(q.routes || {}), Object.keys(q.routes || {}).length ? "good" : "none"),
       metric("Networks", Object.keys(q.network).map(function (k) { return nice(k) + " " + q.network[k]; }).join(" · ") || "none reported", "", Object.keys(q.network).length ? "good" : "none"),
       metric("TURN this month", "projected " + num(o.cost.projected_gb) + " GB of " + num(o.cost.free_gb) + " GB free", num(o.cost.mtd_gb) + " GB", o.cost.pace_share >= t.turnPaceBad ? "bad" : o.cost.pace_share >= t.turnPaceWatch ? "watch" : "good"),
       metric("TURN credentials issued", "every session asks; relaying happens only when direct fails", num(q.ice.turn), "good")))));

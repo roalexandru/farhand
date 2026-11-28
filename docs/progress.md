@@ -3,6 +3,15 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Direct paths before the relay: IPv6, router port mapping, path label (2026-11-28)
+
+- **Why:** a phone on 5G reached the Mac only through the TURN relay (the user's sessions this morning, badge "Relayed"). Relay traffic is cheap (Cloudflare bills $0.05/GB after 1,000 GB a month) but adds latency.
+- **Fallback order** (ICE priorities): same LAN → IPv6 direct → router-mapped IPv4 → STUN srflx → TURN relay.
+- **IPv6:** no code change needed. A gathering probe showed the Mac already offers a global IPv6 host candidate ranked above IPv4. Why 5G sessions didn't use it is still unknown (carrier or router firewall); the new `route` field will say on the next 5G session.
+- **Router mapping (`RouterPortMapper`, FarhandHost, written from the RFCs):** PCP (RFC 6887) → NAT-PMP (RFC 6886) → UPnP IGD (SSDP, only the default gateway's own answer is trusted; SOAP AddPortMapping with 718-conflict retry and 725 permanent-lease fallback). Session-only: 1-hour lease, refreshed at half-life, deleted on session end; refused when the router's external address is private (double NAT); a router that answers nothing isn't asked again for 10 minutes. `HostService` maps each local IPv4 UDP host candidate's port and sends the router's public address as an extra signed srflx candidate, again after ICE restarts; never with Always Relay. Mac setting **Allow direct connections through the router** (default on). The Mac Info.plist now has a Local Network usage string.
+- **Path label:** `SessionStats.route` (`lan`, `ipv6`, `router`, `internet`, `relay`). The badge shows "Direct · IPv6", "Direct" or "Relayed" (hidden on LAN) on the phone, Mac client window, terminal and Mac menu; the HUD path row and `metrics.jsonl` carry it. Telemetry: `session_quality.route` appended to events.json; Worker counter `sq_route`; dashboard metric "How sessions connected".
+- **Evidence:** `PortMappingWireTests` (7: PCP/NAT-PMP byte layouts, SSDP, description XML, SOAP faults, chunked HTTP); `RouterPortMapperTests` (6, fake routers on localhost: PCP map + release, NAT-PMP after PCP "unsupported version", UPnP with a 718 conflict + delete, double NAT rejected and deleted, silent router gives up in ~1 s and is cached, address off the router's network refused); `ConnectionRouteTests` (3); `PathBadgeTests`; Worker test for the route counts (123 pass). Live probe on this Mac: gateway 192.168.50.1 found, router answers none of PCP/NAT-PMP/UPnP (`mapping: none after 5.0 s`): UPnP must be turned on in the router before a 5G session can go direct this way.
+
 ## Fix: Wi-Fi → 5G recovery waited seconds for a keyframe (2026-11-28)
 
 - **Measured on the iPhone (user's test sessions, 05:55–05:58 UTC):** Wi-Fi → 5G recovered in **6.9 s** (restart answered at 0.94 s) and **9.0 s** at 4K (answered at 0.77 s); 5G → Wi-Fi in 57–195 ms. At 05:57:08 the phone was already on the relay path with 0 fps: the link was up, but no decodable video arrived.

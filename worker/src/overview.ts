@@ -168,6 +168,16 @@ export async function overview(env: Env, now = Date.now(), days = 7) {
   const rtt = quant(merge(splitHist(await counters(db, "h_rtt_p50_ms", from30))));
   const fps = quant(merge(splitHist(await counters(db, "h_fps_p50", from30))));
   const rec = quant(Object.fromEntries((await counters(db, "h_recovery_ms", from30)).reduce((m, r) => m.set(r.key, (m.get(r.key) ?? 0) + r.value), new Map<string, number>())));
+  // Routes: the viewer's report, except "router", which only the host can tell apart
+  // from "internet" (it knows its mapped port). Host reports of "router" are counted as
+  // such and the matching client "internet" reports are moved over.
+  const routeRows = await counters(db, "sq_route", from30);
+  const routes: Record<string, number> = {};
+  for (const r of routeRows) {
+    const [route = "unknown", , role] = r.key.split("|");
+    if (role === "host" ? route === "router" : route !== "unknown") routes[route] = (routes[route] ?? 0) + r.value;
+  }
+  if (routes.router) routes.internet = Math.max(0, (routes.internet ?? 0) - routes.router);
   const network: Record<string, number> = {};
   for (const r of sq) { const n = r.key.split("|")[2] ?? "unknown"; network[n] = (network[n] ?? 0) + r.value; }
   const quality = {
@@ -175,6 +185,7 @@ export async function overview(env: Env, now = Date.now(), days = 7) {
     first_frame: ff, rtt, fps, recovery: rec,
     black_frames: total(await counters(db, "ns_black_frames", from30)),
     network,
+    routes,
     ice: { turn: total((await counters(db, "ice", from30)).filter((r) => r.key === "turn")) },
   };
 

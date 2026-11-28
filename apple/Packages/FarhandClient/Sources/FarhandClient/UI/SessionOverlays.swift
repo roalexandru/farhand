@@ -50,17 +50,24 @@ public struct ConnectingOverlay: View {
     }
 }
 
-/// Small pill shown while media flows through TURN.
-public struct RelayedBadge: View {
-    public init() {}
+/// Small pill saying how the media travels: "Direct · IPv6", "Direct", "Relayed"
+/// (the fallback order). Nothing on the local network or before the path is known.
+public struct PathBadge: View {
+    let route: SessionStats.Route
+    public init(route: SessionStats.Route) { self.route = route }
+
+    public static func isShown(_ route: SessionStats.Route) -> Bool { route != .unknown && route != .lan }
+
     public var body: some View {
-        Label("Relayed", systemImage: "arrow.triangle.swap")
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(Theme.textPrimary)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Theme.surfaceRaised.opacity(0.9), in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.stroke))
-            .accessibilityIdentifier("relayed-badge")
+        if Self.isShown(route) {
+            Label(route.label, systemImage: route == .relay ? "arrow.triangle.swap" : "arrow.left.and.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(Theme.surfaceRaised.opacity(0.9), in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.stroke))
+                .accessibilityIdentifier(route == .relay ? "relayed-badge" : "path-badge")
+        }
     }
 }
 
@@ -72,7 +79,7 @@ public struct StatsHUD: View {
     public var body: some View {
         let s = model.stats
         VStack(alignment: .leading, spacing: 2) {
-            row("path", "\(s.path.rawValue) \(s.localCandidateType)/\(s.remoteCandidateType) \(s.networkType)")
+            row("path", "\(s.route.rawValue) \(s.localCandidateType)/\(s.remoteCandidateType) \(s.networkType)")
             row("video", "\(s.width ?? 0)×\(s.height ?? 0) @ \(fmt(s.fps)) fps \(s.codec.replacingOccurrences(of: "video/", with: ""))")
             row("rtt", "\(fmt(s.rttMs)) ms  est \(fmt(s.estimatedLatencyMs)) ms")
             row("decode", "\(fmt(s.avgDecodeMs)) ms  jitter \(fmt(s.jitterBufferMs)) ms")

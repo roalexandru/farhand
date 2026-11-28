@@ -45,6 +45,10 @@ private struct GeneralSettings: View {
                     SettingLabel("Keep this Mac awake", symbol: "cup.and.saucer.fill", color: .brown,
                                  detail: "Prevents idle sleep while remote control isn't paused. The display can still turn off. A sleeping Mac can't be reached.")
                 }
+                Toggle(isOn: $host.allowRouterMapping) {
+                    SettingLabel("Allow direct connections through the router", symbol: "network", color: .teal,
+                                 detail: "During a session, asks your router (UPnP or NAT-PMP) to open a port so devices on other networks connect directly instead of through the relay. Closed when the session ends.")
+                }
             } header: {
                 Text("This Mac")
             }

@@ -67,6 +67,7 @@ Status: **built (2026-11-27)**: Worker endpoints, D1 tables, security log, block
 | `app_launch` | cold start, first launch (yes/no), install age in days |
 | `onboarding` | step (permissions shown, Screen Recording granted, Accessibility granted, relaunch done, pairing code shown), seconds since first launch |
 | `session_quality` | the same numbers as `metrics.jsonl` today: first frame ms, path (direct/relayed), local and remote candidate types, RTT p50/p95, fps p50, resolution, codec, decode ms, bytes in/out, relayed bytes, duration, end reason, network type (Wi-Fi / cellular / wired) |
+| | `route` (appended): `lan`, `ipv6`, `router`, `internet`, `relay` or `unknown`. Clients classify the selected candidate pair; only the host knows a pair used its router mapping, so the dashboard takes `router` from host reports and the rest from clients (Worker counter `sq_route`, keyed route, network, role) |
 | `network_switch` | from/to network type, recovery ms, black frames (should be 0) |
 | `feature` | input mode changed, keyboard opened, zoom used, terminal opened, Always Relay on, Ctrl↔⌘ swap. Counts only |
 | `error` | a fixed error code enum, never free text |

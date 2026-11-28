@@ -6,7 +6,41 @@ import Foundation
 public struct SessionStats: Equatable, Sendable {
     public enum Path: String, Sendable { case unknown, direct, relayed }
 
+    /// How the media gets there, finer than `path` (direct paths split by kind).
+    /// Order of the fallback list: lan, ipv6, router/internet, relay.
+    public enum Route: String, Sendable, CaseIterable {
+        /// Same local network (both addresses private or link-local).
+        case lan
+        /// Direct over IPv6 across the internet.
+        case ipv6
+        /// Direct over IPv4 through the host's router port mapping (host side only:
+        /// the client can't tell it from `internet`).
+        case router
+        /// Direct over IPv4 across the internet (NAT traversal or a mapped port).
+        case internet
+        /// Through the TURN relay.
+        case relay
+        case unknown
+
+        /// The short label the session badge shows.
+        public var label: String {
+            switch self {
+            case .lan: "Local network"
+            case .ipv6: "Direct · IPv6"
+            case .router, .internet: "Direct"
+            case .relay: "Relayed"
+            case .unknown: ""
+            }
+        }
+    }
+
     public var path: Path = .unknown
+    public var route: Route = .unknown
+    /// Selected pair's addresses and local port (never sent anywhere; used for `route`
+    /// and to spot the router-mapped port on the host).
+    public var localAddress = ""
+    public var localPort = 0
+    public var remoteAddress = ""
     public var localCandidateType = ""
     public var remoteCandidateType = ""
     public var networkType = ""
@@ -53,12 +87,17 @@ public struct SessionStats: Equatable, Sendable {
             if let lid = str(pair, "localCandidateId"), let l = stats[lid] {
                 localCandidateType = str(l, "candidateType") ?? ""
                 networkType = str(l, "networkType") ?? ""
+                localAddress = str(l, "address") ?? str(l, "ip") ?? ""
+                localPort = Int(num(l, "port") ?? 0)
             }
             if let rid = str(pair, "remoteCandidateId"), let r = stats[rid] {
                 remoteCandidateType = str(r, "candidateType") ?? ""
+                remoteAddress = str(r, "address") ?? str(r, "ip") ?? ""
             }
             path = (localCandidateType == "relay" || remoteCandidateType == "relay") ? .relayed
                 : (localCandidateType.isEmpty ? .unknown : .direct)
+            route = Self.route(localType: localCandidateType, remoteType: remoteCandidateType,
+                               local: localAddress, remote: remoteAddress)
         }
 
         for s in stats.values {
@@ -96,6 +135,14 @@ public struct SessionStats: Equatable, Sendable {
                 if let cid = str(s, "codecId"), let c = stats[cid] { codec = str(c, "mimeType") ?? "" }
             }
         }
+    }
+
+    static func route(localType: String, remoteType: String, local: String, remote: String) -> Route {
+        if localType == "relay" || remoteType == "relay" { return .relay }
+        guard !localType.isEmpty else { return .unknown }
+        if IPAddressKind.isLocal(local) && IPAddressKind.isLocal(remote) { return .lan }
+        if local.contains(":") || remote.contains(":") { return .ipv6 }
+        return .internet
     }
 
     /// Estimated one-way video latency: half RTT + jitter buffer + decode (+ ~1 frame capture/encode/render).

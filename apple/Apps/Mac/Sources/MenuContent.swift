@@ -121,7 +121,7 @@ struct MenuContent: View {
             var parts: [String] = []
             if let w = s.width, let h = s.height { parts.append("\(w)×\(h)") }
             if let f = s.fps { parts.append("\(Int(f)) fps") }
-            if s.path == .relayed { parts.append("Relayed") }
+            if PathBadge.isShown(s.route) { parts.append(s.route.label) }
             if host.terminalActive && parts.isEmpty { parts.append("Terminal session") }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }

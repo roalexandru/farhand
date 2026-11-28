@@ -156,6 +156,20 @@ describe("/admin", () => {
     for (const s of o.funnel.steps) if (s.rate != null) expect(s.rate).toBeLessThanOrEqual(1);
   });
 
+  it("overview counts sessions by route; the host's router reports move out of internet", async () => {
+    const { call, good } = await adminSetup();
+    const day = new Date().toISOString().slice(0, 10);
+    const c = (key: string, v: number) => DB.prepare(`INSERT INTO daily_counters (day, metric, key, value) VALUES (?1, 'sq_route', ?2, ?3)
+      ON CONFLICT (day, metric, key) DO UPDATE SET value = value + excluded.value`).bind(day, key, v).run();
+    await c("ipv6|cellular|client", 3);
+    await c("internet|cellular|client", 4);
+    await c("relay|cellular|client", 2);
+    await c("router|cellular|host", 3);       // the host knows 3 of the 4 "internet" ones used its mapped port
+    await c("internet|cellular|host", 1);     // host-side reports other than router are ignored
+    const o = (await (await call("/admin/api/overview", good)).json()) as { quality: { routes: Record<string, number> } };
+    expect(o.quality.routes).toEqual({ ipv6: 3, internet: 1, relay: 2, router: 3 });
+  });
+
   it("rejects missing, forged, expired and mis-addressed tokens", async () => {
     const { call, pair, exp } = await adminSetup();
     const other = await rsaKey();

@@ -153,6 +153,17 @@ public final class HostService: NSObject, @unchecked Sendable {
     public weak var media: HostMediaProvider?
     /// Terminal support; nil on hosts without it (TerminalOpen is then refused).
     public weak var terminals: HostTerminalProvider?
+    /// Forwards the session's UDP port on the router, so a client behind a carrier NAT
+    /// can reach this Mac directly (step 3 of the fallback list: LAN, IPv6, router,
+    /// relay). nil when the owner turned it off. Read on the session queue.
+    public var portMapper: HostPortMapper? {
+        get { pausedLock.withLock { _portMapper } }
+        set { pausedLock.withLock { _portMapper = newValue } }
+    }
+    private var _portMapper: HostPortMapper?
+    /// Mappings made for the current session, by internal port (queue).
+    private var mappings: [UInt16: PortMapping] = [:]
+    private var mappingRequested: Set<UInt16> = []
     public let queue = DispatchQueue(label: "farhand.host", qos: .userInteractive)
     /// Delegate callbacks are delivered here (main by default).
     public var delegateQueue: DispatchQueue = .main
@@ -599,6 +610,9 @@ public final class HostService: NSObject, @unchecked Sendable {
         statsTimer?.cancel()
         statsTimer = nil
         pendingRemoteCandidates.removeAll()
+        if !mappings.isEmpty || !mappingRequested.isEmpty { portMapper?.releaseAll() }
+        mappings.removeAll()
+        mappingRequested.removeAll()
         // Every stop path (End, hotkey, Pause, Revoke, replaced, timeouts) hangs up the shell.
         closeTerminalLocked()
         guard peerSession != nil || sessionPeer != nil || !sessionID.isEmpty else { return }
@@ -1053,8 +1067,10 @@ public final class HostService: NSObject, @unchecked Sendable {
                 return
             }
             Task {
-                let s = await ps.stats()
+                var s = await ps.stats()
                 self.queue.async {
+                    // Only the host knows a direct IPv4 path came in through its mapped port.
+                    if s.route == .internet, s.localPort > 0, self.mappings[UInt16(clamping: s.localPort)] != nil { s.route = .router }
                     self.lastStats = s
                     if self.peerSession === ps { self.quality?.add(s) }
                 }
@@ -1092,6 +1108,34 @@ extension HostService: PeerSessionDelegate {
     public func peer(_ session: PeerSession, didGenerate candidate: FHIceCandidate) {
         guard session === peerSession, let peer = sessionPeer else { return }
         sendSigned(to: peer.deviceID, .ice(candidate))
+        advertiseMappingLocked(for: candidate, session: session, peer: peer)
+    }
+
+    /// For a local IPv4 UDP host candidate, forwards its port on the router and sends the
+    /// client the router's public address as an extra (srflx) candidate. After an ICE
+    /// restart the host candidates come again and the mapping is re-advertised.
+    private func advertiseMappingLocked(for c: FHIceCandidate, session ps: PeerSession, peer: TrustedPeer) {
+        guard !ps.forceRelay, let mapper = portMapper,
+              let line = ICECandidateLine(c.candidate), line.isMappableHost else { return }
+        let send = { [self] (m: PortMapping) in
+            var mc = FHIceCandidate()
+            mc.candidate = ICECandidateLine.mapped(from: line, m)
+            mc.sdpMid = c.sdpMid
+            mc.sdpMlineIndex = c.sdpMlineIndex
+            sendSigned(to: peer.deviceID, .ice(mc))
+        }
+        if let m = mappings[line.port] { send(m); return }
+        guard mappingRequested.insert(line.port).inserted else { return }
+        let gen = generation
+        Task {
+            let m = await mapper.map(udpPort: line.port, localIP: line.address)
+            self.queue.async {
+                guard let m, self.generation == gen, self.peerSession === ps else { return }
+                self.mappings[line.port] = m
+                self.log.info("advertising router mapping (\(m.method.rawValue, privacy: .public)) for port \(line.port)")
+                send(m)
+            }
+        }
     }
 
     public func peer(_ session: PeerSession, didChange state: PeerLinkState) {

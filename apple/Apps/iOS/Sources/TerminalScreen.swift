@@ -133,7 +133,7 @@ struct TerminalTopBar: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
-            if model.relayed { RelayedBadge() }
+            PathBadge(route: model.route)
             Button(action: onDone) {
                 Text("Done").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                     .padding(.horizontal, 14).frame(height: 32)

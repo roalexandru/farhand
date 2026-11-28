@@ -44,6 +44,7 @@ public final class TerminalSessionModel: ObservableObject {
 
     @Published public private(set) var state: State = .connecting("Starting…")
     @Published public private(set) var relayed = false
+    @Published public private(set) var route: SessionStats.Route = .unknown
     /// Title set by the shell (OSC 0/2), e.g. "user@mac: ~/src". Empty until one arrives.
     @Published public var title = ""
     /// The shell has printed something (its prompt): the terminal is usable.
@@ -148,7 +149,7 @@ public final class TerminalSessionModel: ObservableObject {
         case .phase(let p): handlePhase(p)
         case .channelsOpen: openTerminal()
         case .message(let m): handleMessage(m)
-        case .stats(let s): relayed = s.path == .relayed
+        case .stats(let s): relayed = s.path == .relayed; route = s.route
         }
     }
 

@@ -32,7 +32,7 @@ struct SessionView: View {
                 HStack(alignment: .top) {
                     if showHUD { StatsHUD(model: model) }
                     Spacer()
-                    if model.stats.path == .relayed { RelayedBadge() }
+                    PathBadge(route: model.stats.route)
                 }
                 .padding(.horizontal, 12)
                 if inputMode == TrackpadInterpreter.Mode.pan.rawValue { panPill }

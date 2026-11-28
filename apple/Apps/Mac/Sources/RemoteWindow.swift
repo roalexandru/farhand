@@ -76,7 +76,7 @@ struct RemoteWindow: View {
             RemoteCanvas(model: model, captureKeyboard: $captureKeyboard, passSystemShortcuts: passSystemShortcuts) { tapHint = true }
             ConnectingOverlay(model: model).allowsHitTesting(false)
             VStack(alignment: .trailing, spacing: 8) {
-                if model.stats.path == .relayed { RelayedBadge() }
+                PathBadge(route: model.stats.route)
                 if showHUD { StatsHUD(model: model) }
                 if !captureKeyboard {
                     Text("Keyboard released · click the screen to send keys again")

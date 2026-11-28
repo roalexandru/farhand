@@ -37,6 +37,17 @@ final class HostController: NSObject, ObservableObject {
             updateKeepAwake()
         }
     }
+    /// "Allow direct connections through the router" (Settings). During a session the Mac
+    /// asks the home router (PCP, NAT-PMP or UPnP) to forward the session's UDP port, so a
+    /// device on another network can connect directly instead of through the relay. The
+    /// mapping is removed when the session ends.
+    @Published var allowRouterMapping = UserDefaults.standard.object(forKey: HostController.routerMappingKey) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(allowRouterMapping, forKey: Self.routerMappingKey)
+            service.portMapper = allowRouterMapping ? portMapper : nil
+        }
+    }
+    private let portMapper = RouterPortMapper()
     /// "Allow terminal access" (Settings). Stored, like Pause, in the HMAC-authenticated
     /// trust store rather than UserDefaults, so another process can't quietly turn shell
     /// access back on (F-01). Turning it off hangs up a running terminal.
@@ -78,6 +89,7 @@ final class HostController: NSObject, ObservableObject {
     private static let pausedFlag = "host.paused"
     private static let pausedByHotkeyFlag = "host.pausedByHotkey"
     static let keepAwakeKey = "host.keepAwake"
+    static let routerMappingKey = "host.allowRouterMapping"
     static let terminalDisabledFlag = "host.terminalDisabled"
 
     var isLive: Bool { if case .live = session { true } else { false } }
@@ -117,6 +129,7 @@ final class HostController: NSObject, ObservableObject {
         terminalHost.isAllowed = { [trust] in !trust.flag(Self.terminalDisabledFlag) }
         allowTerminal = !trust.flag(Self.terminalDisabledFlag)
         service.terminals = terminalHost
+        service.portMapper = allowRouterMapping ? portMapper : nil
         service.delegate = self
         service.paused = paused
         media.isPaused = { [weak self] in self?.service.paused ?? false }

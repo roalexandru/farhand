@@ -63,6 +63,7 @@ public struct SessionQualityCollector: Sendable {
         q.decodeMsP50 = Self.percentile(decode, 0.5)
         if let s = last {
             q.path = TelemetryPath(s.path)
+            q.route = TelemetryRoute(s.route)
             q.localType = s.localCandidateType.isEmpty ? .unknown : TelemetryCandidateType(webRTC: s.localCandidateType)
             q.remoteType = s.remoteCandidateType.isEmpty ? .unknown : TelemetryCandidateType(webRTC: s.remoteCandidateType)
             q.codec = summary.kind == .terminal ? .none : TelemetryCodec(mimeType: s.codec)

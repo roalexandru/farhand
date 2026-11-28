@@ -35,6 +35,19 @@ The stats show:
 
 Put the host on a home network behind NAT, with no port forwarding and no VPN. Put the phone on 5G. The session must connect. The stats path shows `direct` (srflx/prflx) or `relayed`. Both pass.
 
+### Which path a session took
+
+The badge on the session (and the Mac menu) names the path when it isn't the local network: **Direct · IPv6**, **Direct** (router mapping or plain NAT traversal) or **Relayed**. The stats HUD row `path` shows the raw value (`lan`, `ipv6`, `router`, `internet`, `relay`), and so does the `route` field in the phone's `metrics.jsonl` (`scripts/pull-iphone-metrics.sh <udid>`). The host logs `advertising router mapping (upnp|natpmp|pcp) for port N` when it offered a mapped candidate.
+
+### Router port mapping
+
+1. In the router's admin page, turn on **UPnP** (or NAT-PMP/PCP if offered). Many routers ship with it off.
+2. Probe from this Mac: `FARHAND_MANUAL_ROUTER=1 swift test --package-path apple/Packages/FarhandHost --filter ManualRouterTests`. It prints the gateway and `mapping: upnp <public ip>:50999` (or `none` after about 5 s when the router answers nothing), then removes the mapping.
+3. Phone on 5G, start a session: the badge reads **Direct** instead of **Relayed**, and the dashboard counts it under "Through the router". Turning off **Settings → Allow direct connections through the router** on the Mac stops it (applies to the next ICE gathering).
+4. After the session ends, the router's UPnP table no longer lists a "Farhand" entry.
+
+Not covered: a router behind another NAT (the mapper refuses a private external address), IPv6 firewalls that drop unsolicited inbound UDP (then IPv6 direct fails and ICE moves on).
+
 ## Check 4: FORCE_RELAY works through TURN
 
 1. Set `FORCE_RELAY` to `"true"` in `worker/wrangler.jsonc` and deploy. Alternatively, turn on **Always relay** in the client.

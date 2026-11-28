@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 pmnotes.ai</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Farhand talks to your router to open a direct path for sessions, and connects directly to devices on the same network.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Farhand sends your screen to devices you paired so they can control this Mac.</string>
 	<key>SUAutomaticallyUpdate</key>

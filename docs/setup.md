@@ -274,6 +274,10 @@ The hotkey **⌃⌥⌘.** ends a live session immediately (including one still c
 
 `ManualHostTests` (FarhandHost, environment-gated) now approves by reading the client's code from `<dir>/code.txt`: write the six digits the client shows into that file while the test waits.
 
+### Optional: let sessions from other networks skip the relay
+
+Turn on UPnP (or NAT-PMP/PCP) on the router the Mac is behind. Farhand then forwards a UDP port only for the length of each session, and a phone on 5G connects directly. Without it, those sessions still work through Cloudflare TURN. Mac Settings → **Allow direct connections through the router** turns this off. Check it with the router probe in `docs/verification.md`.
+
 ## 4. Where the credentials live
 
 | What | Where | Committed? |

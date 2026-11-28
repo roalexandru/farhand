@@ -70,6 +70,7 @@ targets:
         LSMinimumSystemVersion: "14.0"
         NSHumanReadableCopyright: "© 2026 pmnotes.ai"
         NSScreenCaptureUsageDescription: Farhand sends your screen to devices you paired so they can control this Mac.
+        NSLocalNetworkUsageDescription: Farhand talks to your router to open a direct path for sessions, and connects directly to devices on the same network.
         SUFeedURL: https://farhand.pmnotes.ai/appcast.xml
         SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
         SUEnableAutomaticChecks: true

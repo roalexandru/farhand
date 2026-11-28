@@ -45,7 +45,7 @@ public enum SessionMetricsLog {
 
     static func fields(_ s: SessionStats) -> [String: Any] {
         var f: [String: Any] = [
-            "path": "\(s.path)", "local": s.localCandidateType, "remote": s.remoteCandidateType,
+            "path": "\(s.path)", "route": s.route.rawValue, "local": s.localCandidateType, "remote": s.remoteCandidateType,
             "net": s.networkType, "codec": s.codec, "dropped": s.framesDropped,
         ]
         if let v = s.fps { f["fps"] = (v * 10).rounded() / 10 }
