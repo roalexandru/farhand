@@ -5,6 +5,8 @@ bottom tracks each acceptance check and the evidence for it.
 
 ## Direct paths before the relay: IPv6, router port mapping, path label (2026-11-28)
 
+- **Released:** Worker deployed first (version 33439b6a, smoke test OK) so `session_quality.route` is accepted; Mac **0.1.8 (68)** published with `PUBLISH=1` (all live URLs verified); iPhone **0.1.8 (68)** uploaded to TestFlight ("Upload succeeded").
+
 - **Why:** a phone on 5G reached the Mac only through the TURN relay (the user's sessions this morning, badge "Relayed"). Relay traffic is cheap (Cloudflare bills $0.05/GB after 1,000 GB a month) but adds latency.
 - **Fallback order** (ICE priorities): same LAN → IPv6 direct → router-mapped IPv4 → STUN srflx → TURN relay.
 - **IPv6:** no code change needed. A gathering probe showed the Mac already offers a global IPv6 host candidate ranked above IPv4. Why 5G sessions didn't use it is still unknown (carrier or router firewall); the new `route` field will say on the next 5G session.
