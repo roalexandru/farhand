@@ -139,3 +139,31 @@ export async function mustConnect(d: TestDevice, hostId: string, headers: Record
   if (!r.socket) throw new Error(`connect failed ${r.status} ${r.body}`);
   return r.socket;
 }
+
+const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+
+/**
+ * Pairs `client` with `host` the way the apps do: the host opens a pairing window, the
+ * client joins it with the window token and sends a pairing message, and the host
+ * registers the pairing (POST /pairings requires that participation). Uses `hostWs` if
+ * the test already has the host connected, else a socket of its own. Returns the POST
+ * response; the window is closed again afterwards.
+ */
+export async function pairDevices(host: TestDevice, client: TestDevice, hostWs?: Socket): Promise<Response> {
+  const own = !hostWs;
+  const hws = hostWs ?? (await mustConnect(host, host.id));
+  if (own) await hws.nextOf("welcome");
+  const token = crypto.getRandomValues(new Uint8Array(16));
+  hws.send({ case: "pairingWindow", value: { ttlSeconds: 300, windowToken: token } });
+  await new Promise((r) => setTimeout(r, 50));
+  const guest = await mustConnect(client, host.id, { "X-Farhand-Window": hex(token) });
+  await guest.nextOf("welcome");
+  guest.send({ case: "pairing", value: { toDeviceId: "", fromDeviceId: "", message: { kind: { case: "request", value: { body: new Uint8Array([1]), mac: new Uint8Array(32), signature: new Uint8Array(64) } } } } });
+  await hws.nextOf("pairing");
+  const res = await api("/pairings", { method: "POST", body: JSON.stringify({ client_device_id: client.id, client_ed25519_public: b64url(client.pub) }) }, host.token);
+  hws.send({ case: "pairingWindow", value: { ttlSeconds: 0 } });
+  guest.close();
+  if (own) hws.close();
+  await new Promise((r) => setTimeout(r, 20));
+  return res;
+}

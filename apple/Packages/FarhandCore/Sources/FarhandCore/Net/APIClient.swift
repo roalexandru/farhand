@@ -171,6 +171,13 @@ public actor APIClient {
         let _: OK = try await request("DELETE", "/pairings/\(clientID)")
     }
 
+    /// Client side of Forget: removes this device's pairing with `hostID` on the server, so
+    /// the host can't restore it without a new pairing this device takes part in.
+    public func removeHost(hostID: String) async throws {
+        struct OK: Decodable { let ok: Bool }
+        let _: OK = try await request("DELETE", "/pairings/\(hostID)?as=client")
+    }
+
     public func iceConfig(forceRelay: Bool = false) async throws -> IceConfig {
         struct R: Decodable { let ice_servers: [IceServerConfig]; let force_relay: Bool }
         let r: R = try await request("GET", forceRelay ? "/ice?force_relay=1" : "/ice")

@@ -30,6 +30,9 @@ public final class InputInjector: @unchecked Sendable {
     private var lastClick: [Int: UInt32] = [:]
     /// Last point we moved the cursor to (global points), to tell our moves from the local user's.
     public private(set) var lastInjectedPoint: CGPoint?
+    /// ⌘⌥Esc: macOS ignores it when synthesized, so the host opens Force Quit itself
+    /// (see `ForceQuitPanel`). Runs off the caller's thread. Tests replace it.
+    public var openForceQuit: () -> Void = { DispatchQueue.global(qos: .userInitiated).async { ForceQuitPanel.open() } }
 
     public init(sink: EventSink = SystemEventSink(), displayBounds: CGRect = CGDisplayBounds(CGMainDisplayID())) {
         self.sink = sink
@@ -144,6 +147,12 @@ public final class InputInjector: @unchecked Sendable {
     private func key(_ k: FHKeyEvent, swap: Bool) {
         let usage = swap ? HID.swapCtrlCmd(k.usage) : k.usage
         guard let vk = HIDTable.usageToMacVK[usage] else { return }
+        // Esc with exactly ⌘ and ⌥ held: open Force Quit instead (its key-up then
+        // finds nothing held and is dropped too).
+        if usage == 0x29, k.down, isForceQuitChord {
+            openForceQuit()
+            return
+        }
         if k.down { heldKeys.insert(usage) } else {
             guard heldKeys.contains(usage) else { return }
             heldKeys.remove(usage)
@@ -165,6 +174,14 @@ public final class InputInjector: @unchecked Sendable {
         case 0x54...0x63, 0x67: .maskNumericPad
         default: []
         }
+    }
+
+    /// ⌘ and ⌥ held (either side), and no ⌃ or ⇧.
+    var isForceQuitChord: Bool {
+        let cmd = heldKeys.contains(0xE3) || heldKeys.contains(0xE7)
+        let opt = heldKeys.contains(0xE2) || heldKeys.contains(0xE6)
+        let other = heldKeys.contains { [0xE0, 0xE4, 0xE1, 0xE5].contains($0) }
+        return cmd && opt && !other
     }
 
     var currentFlags: CGEventFlags {
@@ -203,7 +220,7 @@ public final class InputInjector: @unchecked Sendable {
     }
 
     private func setClipboard(_ s: String) {
-        guard s.utf16.count <= ChannelLimits.maxClipboardUTF16 else { return }
+        guard ChannelLimits.clipboardFits(s) else { return }
         DispatchQueue.main.async {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(s, forType: .string)

@@ -1,0 +1,127 @@
+import AppKit
+import CryptoKit
+import E2EProtocol
+import FarhandCore
+import Foundation
+@preconcurrency import WebRTC
+import XCTest
+
+/// Talks to FarhandE2EAgent in the VM (forwarded to the host by scripts/e2e-vm.sh).
+struct Agent {
+    let base: URL
+
+    static var fromEnvironment: Agent? {
+        guard let s = ProcessInfo.processInfo.environment["FARHAND_E2E_AGENT"], let u = URL(string: s) else { return nil }
+        return Agent(base: u)
+    }
+
+    @discardableResult
+    func call<Out: Decodable>(_ path: String, _ body: some Encodable = Empty(), as: Out.Type = Out.self, timeout: TimeInterval = 40) throws -> Out {
+        var req = URLRequest(url: base.appendingPathComponent(path))
+        req.httpMethod = "POST"
+        req.httpBody = try JSONEncoder().encode(body)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = timeout
+        let box = ResultBox<(Data, Int)>()
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            if let err { box.set(.failure(err)); return }
+            box.set(.success((data ?? Data(), (resp as? HTTPURLResponse)?.statusCode ?? 0)))
+        }.resume()
+        let end = Date().addingTimeInterval(timeout + 1)
+        while box.get() == nil, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        guard let r = box.get() else { throw AgentError("agent \(path): no answer") }
+        let (data, status) = try r.get()
+        guard status == 200 else {
+            let msg = (try? JSONDecoder().decode(AgentError.self, from: data))?.error ?? String(decoding: data, as: UTF8.self)
+            throw AgentError("agent \(path) → \(status): \(msg)")
+        }
+        return try JSONDecoder().decode(Out.self, from: data)
+    }
+
+    func post(_ path: String, _ body: some Encodable = Empty()) throws {
+        try call(path, body, as: Empty.self)
+    }
+}
+
+final class ResultBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Result<T, Error>?
+    func set(_ v: Result<T, Error>) { lock.withLock { value = v } }
+    func get() -> Result<T, Error>? { lock.withLock { value } }
+}
+
+final class PairingRecorder: ClientPairingDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var phases: [ClientPairingPhase] = []
+    func pairing(_ p: ClientPairing, didChange phase: ClientPairingPhase) { lock.withLock { phases.append(phase) } }
+    var last: ClientPairingPhase? { lock.withLock { phases.last } }
+}
+
+final class FrameCounter: NSObject, RTCVideoRenderer, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var onFirst: (() -> Void)?
+    func setSize(_ size: CGSize) {}
+    func renderFrame(_ frame: RTCVideoFrame?) {
+        guard frame != nil else { return }
+        let first = lock.withLock { count += 1; return count == 1 }
+        if first { onFirst?() }
+    }
+    var frames: Int { lock.withLock { count } }
+}
+
+/// Everything a ClientSession reports, for the tests to poll.
+final class SessionRecorder: ClientSessionDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _phases: [ClientPhase] = []
+    private var _messages: [FHChannelMessage] = []
+    private var _files: [FileTransferEvent] = []
+    private var _stats = SessionStats()
+    private var _channelsOpen = false
+    let counter = FrameCounter()
+    private var track: RTCVideoTrack?
+
+    func client(_ session: ClientSession, didChange phase: ClientPhase) { lock.withLock { _phases.append(phase) } }
+    func client(_ session: ClientSession, didReceiveVideo track: RTCVideoTrack) {
+        self.track = track
+        counter.onFirst = { [weak session] in session?.markFirstFrame() }
+        track.add(counter)
+    }
+    func client(_ session: ClientSession, didReceive message: FHChannelMessage) { lock.withLock { _messages.append(message) } }
+    func client(_ session: ClientSession, didUpdate stats: SessionStats) { lock.withLock { _stats = stats } }
+    func clientChannelsDidOpen(_ session: ClientSession) { lock.withLock { _channelsOpen = true } }
+    func client(_ session: ClientSession, fileEvent event: FileTransferEvent) { lock.withLock { _files.append(event) } }
+
+    var phase: ClientPhase? { lock.withLock { _phases.last } }
+    var messages: [FHChannelMessage] { lock.withLock { _messages } }
+    var files: [FileTransferEvent] { lock.withLock { _files } }
+    var stats: SessionStats { lock.withLock { _stats } }
+    var channelsOpen: Bool { lock.withLock { _channelsOpen } }
+
+    var displayList: FHDisplayList? {
+        messages.reversed().lazy.compactMap { if case .displayList(let d)? = $0.kind { d } else { nil } }.first
+    }
+    var features: FHHostFeatures? {
+        messages.reversed().lazy.compactMap { if case .hostFeatures(let f)? = $0.kind { f } else { nil } }.first
+    }
+    var clipboardTexts: [String] { messages.compactMap { if case .clipboard(let c)? = $0.kind { c.text } else { nil } } }
+    var terminalOutput: String {
+        String(decoding: messages.reduce(into: Data()) { d, m in if case .terminalOutput(let o)? = m.kind { d.append(o.data) } }, as: UTF8.self)
+    }
+    var isOver: Bool {
+        switch phase {
+        case .ended?, .failed?: true
+        default: false
+        }
+    }
+}
+
+func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+
+/// A small opaque PNG of `w`×`h` pixels.
+func makePNG(width w: Int, height h: Int) -> Data {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4,
+                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    for x in 0..<w { for y in 0..<h { rep.setColor(NSColor(red: CGFloat(x) / CGFloat(w), green: 0.5, blue: CGFloat(y) / CGFloat(h), alpha: 1), atX: x, y: y) } }
+    return rep.representation(using: .png, properties: [:])!
+}

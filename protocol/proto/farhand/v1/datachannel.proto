@@ -2,7 +2,10 @@
 //
 // Channels (created by the client, negotiated in-band, binary messages):
 //   "fh-u"  ordered=false, maxRetransmits=0  -> only PointerMove
-//   "fh-r"  ordered=true, reliable           -> everything else
+//   "fh-r"  ordered=true, reliable           -> everything else, except:
+//   "fh-f"  ordered=true, reliable           -> file transfer (FileOffer..FileCancel),
+//           so bulk data never queues in front of input. Optional: a host that
+//           doesn't know it closes it and sends no HostFeatures.files.
 // Each data channel message is exactly one serialized ChannelMessage.
 // Data channels are protected by DTLS whose fingerprint is inside the signed
 // SDP, so messages here are not individually signed.
@@ -33,11 +36,14 @@ message ChannelMessage {
     // client -> host control
     KeyframeRequest keyframe_request = 20;
     VideoQuality quality = 21;
+    SelectDisplay select_display = 22;
 
     // host -> client
     DisplayInfo display = 30;
     CursorPosition cursor = 31;
     HostStatus host_status = 32;
+    DisplayList display_list = 33;
+    HostFeatures host_features = 34;
 
     // Terminal (reliable "fh-r" channel only; README §6, Terminal)
     TerminalOpen terminal_open = 40;       // client -> host
@@ -45,6 +51,14 @@ message ChannelMessage {
     TerminalResize terminal_resize = 42;   // client -> host
     TerminalOutput terminal_output = 43;   // host -> client
     TerminalExit terminal_exit = 44;       // host -> client
+
+    // Files ("fh-f" channel only; README §6, Files). Either direction, except
+    // FileRequest (client -> host).
+    FileOffer file_offer = 50;
+    FileChunk file_chunk = 51;
+    FileEnd file_end = 52;
+    FileCancel file_cancel = 53;
+    FileRequest file_request = 54;
   }
 }
 
@@ -183,3 +197,74 @@ message TerminalExit {
   int32 status = 1;
   string reason = 2;
 }
+
+// Host -> client, once the channels open: what this host supports. A host that
+// predates a field leaves it false, and the client hides that feature.
+message HostFeatures {
+  bool files = 1;            // accepts FileOffer / FileRequest on "fh-f"
+  bool display_select = 2;   // accepts SelectDisplay, sends DisplayList
+}
+
+// Host -> client: the host's active displays, sent when the channels open and
+// whenever displays are added, removed or resized. `current_display_id` is the
+// captured one.
+message DisplayList {
+  repeated DisplayInfo displays = 1;
+  uint32 current_display_id = 2;
+}
+
+// Client -> host: capture this display instead (an id from DisplayList). The host
+// answers with DisplayInfo and DisplayList once capture runs on it; an unknown id
+// is ignored. Pointer coordinates are normalized to the newly captured display.
+message SelectDisplay {
+  uint32 display_id = 1;
+}
+
+enum FilePurpose {
+  FILE_PURPOSE_SAVE = 0;        // save as a file (Mac: ~/Downloads; iPhone: Files app)
+  FILE_PURPOSE_CLIPBOARD = 1;   // put on the receiver's clipboard (images)
+}
+
+// Starts sending one file. `id` is chosen by the sender and unique for the
+// session: clients use odd ids, hosts even ones, so every FileEnd/FileCancel names
+// exactly one transfer. `name` is a bare file name (the receiver strips any path
+// and makes it unique). `index`/`count` group files sent together (0-based).
+// Data follows as FileChunk in order, then FileEnd. The receiver answers with
+// FileEnd (same id and digest) once the file is kept, or FileCancel to refuse or
+// abort it. Senders pace themselves on the channel's buffered amount.
+message FileOffer {
+  uint32 id = 1;
+  string name = 2;
+  uint64 size = 3;
+  string mime_type = 4;
+  FilePurpose purpose = 5;
+  uint32 index = 6;
+  uint32 count = 7;
+}
+
+// Consecutive bytes of file `id`; `offset` must equal the bytes received so far.
+// At most 64 KiB of data per chunk.
+message FileChunk {
+  uint32 id = 1;
+  uint64 offset = 2;
+  bytes data = 3;
+}
+
+// Sender -> receiver: all of file `id` was sent. `sha256` is the digest of the
+// whole file; the receiver keeps the file only if the size and digest match, and
+// then echoes this message back as the confirmation.
+message FileEnd {
+  uint32 id = 1;
+  bytes sha256 = 2;
+}
+
+// Either side stops file `id` (refused, cancelled, disk full, bad data). id 0
+// answers a FileRequest that had nothing to send. `reason` is shown to the user.
+message FileCancel {
+  uint32 id = 1;
+  string reason = 2;
+}
+
+// Client -> host: send what is copied on the Mac. Copied files arrive as SAVE
+// offers, a copied image as a CLIPBOARD offer, copied text as Clipboard.
+message FileRequest {}

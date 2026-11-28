@@ -99,3 +99,34 @@ public struct StatsHUD: View {
 
     private func fmt(_ d: Double?) -> String { d.map { String(format: "%.0f", $0) } ?? "–" }
 }
+
+/// File and clipboard transfer status: progress with Cancel while running, the result after.
+public struct TransferPill: View {
+    @ObservedObject var model: RemoteSessionModel
+    public init(model: RemoteSessionModel) { self.model = model }
+
+    public var body: some View {
+        if let s = model.transferStatus {
+            HStack(spacing: 10) {
+                Image(systemName: s.isError ? "exclamationmark.triangle.fill" : s.fraction == nil ? "checkmark.circle.fill" : "arrow.up.arrow.down.circle")
+                    .foregroundStyle(s.isError ? Theme.danger : Theme.accent)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(s.text).font(Theme.body(13)).foregroundStyle(Theme.textPrimary).lineLimit(2)
+                    if let f = s.fraction { ProgressView(value: f).tint(Theme.accent).frame(maxWidth: 220) }
+                }
+                Button {
+                    if s.canCancel { model.cancelTransfers() } else { model.dismissTransferStatus() }
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(s.canCancel ? "Cancel transfer" : "Dismiss")
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .environment(\.colorScheme, .dark)
+            .transition(.opacity)
+        }
+    }
+}

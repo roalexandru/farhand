@@ -26,6 +26,8 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Files your paired devices send to this Mac are saved in Downloads.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 pmnotes.ai</string>
 	<key>NSLocalNetworkUsageDescription</key>

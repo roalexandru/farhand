@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { api, connect, loggedIn, mustConnect, type TestDevice } from "./helpers";
+import { api, connect as rawConnect, loggedIn, mustConnect as rawMustConnect, pairDevices, type TestDevice } from "./helpers";
 import { KickReason, Role } from "../src/gen/farhand/v1/signaling_pb";
 import { b64url } from "../src/crypto";
 import {
@@ -11,7 +11,18 @@ import {
 
 const ROOMS = (env as unknown as { ROOMS: DurableObjectNamespace<HostRoom> }).ROOMS;
 
+/** Every window here has a token (the room refuses one without); guests present it by default. */
+const T = new Uint8Array(16).fill(7);
+const T_HEX = "07".repeat(16);
+const connect = (d: TestDevice, hostId: string, headers: Record<string, string> = {}) => rawConnect(d, hostId, { [WINDOW_HEADER]: T_HEX, ...headers });
+const mustConnect = (d: TestDevice, hostId: string, headers: Record<string, string> = {}) => rawMustConnect(d, hostId, { [WINDOW_HEADER]: T_HEX, ...headers });
+
 async function pair(host: TestDevice, client: TestDevice) {
+  expect((await pairDevices(host, client)).status).toBe(200);
+}
+
+/** POST /pairings after the test itself ran the window and the guest's pairing message. */
+async function registerPairing(host: TestDevice, client: TestDevice) {
   const res = await api("/pairings", {
     method: "POST",
     body: JSON.stringify({ client_device_id: client.id, client_ed25519_public: b64url(client.pub), client_name: client.name, client_platform: client.platform }),
@@ -53,7 +64,7 @@ describe("host room", () => {
     const phone = await loggedIn("iPhone", "PLATFORM_IOS");
     const hostWs = await mustConnect(host, host.id);
     await hostWs.nextOf("welcome");
-    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 300 } });
+    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 300, windowToken: T } });
     // Give the room a moment to store the window.
     await new Promise((r) => setTimeout(r, 50));
 
@@ -84,7 +95,7 @@ describe("host room", () => {
     expect(atGuest.message?.kind.case).toBe("challenge");
 
     // Host approves: registers the pairing.
-    await pair(host, phone);
+    await registerPairing(host, phone);
     const hosts = (await (await api("/hosts", {}, phone.token)).json()) as { hosts: Array<{ device_id: string; online: boolean }> };
     expect(hosts.hosts).toEqual([expect.objectContaining({ device_id: host.id, online: true })]);
     const clients = (await (await api("/pairings", {}, host.token)).json()) as { clients: Array<{ device_id: string }> };
@@ -250,7 +261,7 @@ describe("host room", () => {
     const guest = await loggedIn("Guest");
     const hostWs = await mustConnect(host, host.id);
     await hostWs.nextOf("welcome");
-    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 9999 } });
+    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 9999, windowToken: T } });
     await new Promise((r) => setTimeout(r, 50));
     const g = await mustConnect(guest, host.id);
     await g.nextOf("welcome");
@@ -282,7 +293,7 @@ describe("room abuse limits (F-09)", () => {
     const host = await loggedIn("Mac", "PLATFORM_MACOS");
     const hostWs = await mustConnect(host, host.id);
     await hostWs.nextOf("welcome");
-    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 300 } });
+    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 300, windowToken: T } });
     await new Promise((r) => setTimeout(r, 50));
     return { host, hostWs };
   }
@@ -309,13 +320,13 @@ describe("room abuse limits (F-09)", () => {
     const host = await loggedIn("Mac", "PLATFORM_MACOS");
     const sockets = [];
     const hostWs = await mustConnect(host, host.id);
+    const late = await loggedIn("Late");
+    expect((await pairDevices(host, late, hostWs)).status).toBe(200);
     for (let i = 0; i < MAX_SOCKETS - 1; i++) {
       const c = await loggedIn(`Client ${i}`);
-      await pair(host, c);
+      expect((await pairDevices(host, c, hostWs)).status).toBe(200);
       sockets.push(await mustConnect(c, host.id));
     }
-    const late = await loggedIn("Late");
-    await pair(host, late);
     expect((await connect(late, host.id)).status).toBe(429);
     // The host can still reconnect (replacing its own socket).
     const hostAgain = await mustConnect(host, host.id);
@@ -373,7 +384,7 @@ describe("room abuse limits (F-09)", () => {
     const over = await connect(g, host.id);
     expect(over.status).toBe(429);
     hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 0 } });
-    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 300 } });
+    hostWs.send({ case: "pairingWindow", value: { ttlSeconds: 300, windowToken: T } });
     await new Promise((r) => setTimeout(r, 50));
     (await mustConnect(g, host.id)).close();
     hostWs.close();

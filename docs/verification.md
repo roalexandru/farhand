@@ -100,6 +100,95 @@ Not covered: a router behind another NAT (the mapper refuses a private external 
 
 Repeat checks 2 to 7 with the second Mac as the client. Use **Connect to a Mac… → Pair with link**, with the link copied from the host's pairing window.
 
+## Files, displays and HEVC (after 0.1.9)
+
+1. **Files phone → Mac:** in a session, ⋯ › Send Files, pick a large file (≥500 MB) and a photo. The pill shows progress; both appear in the Mac's ~/Downloads with matching size. Cancel one midway: no `.farhand-*.part` file is left behind.
+2. **Files Mac → phone:** copy two files in Finder, then on the phone ⋯ › Get What's Copied on the Mac. They appear in Files › On My iPhone › Farhand. Copy a screenshot instead: it lands on the phone's clipboard.
+3. **Clipboard image phone → Mac:** copy a photo, Send Clipboard, paste into Preview on the Mac.
+4. **Turned off:** untick Mac Settings › Allow file transfer; the phone's file items disappear or report "turned off".
+5. **Mac client:** drag a file onto the remote window; it lands in the host's Downloads.
+6. **Two displays:** with a second display connected, the Display picker lists both (main first). Switching shows the other screen within about a second and clicks land on it. Unplug the selected one: the view falls back to the main display.
+7. **HEVC:** the HUD shows codec H265 on a Mac and a recent iPhone. Scroll a page of small text, stop: within half a second the text sharpens. Turn off Use HEVC video: the next session shows H264.
+
+## End-to-end tests against the real apps (automated, on demand)
+
+`scripts/e2e-vm.sh` tests the real Farhand Mac app, as built from this tree. It runs in the test VM (`/Volumes/BotDisk/FarhandVM`), and two clients drive it: FarhandCore on this Mac, and the iOS app in the Simulator. Everything talks to a local `wrangler dev`, never production. It isn't part of `scripts/test-all.sh`: it needs the VM, takes about 8 minutes plus build time (the probes wait out the session limits), and moves the VM's mouse.
+
+```bash
+scripts/e2e-vm.sh run                 # build, VM up, install, all suites, tear down
+scripts/e2e-vm.sh run --suite mac     # or probe, ios; --no-build reuses the last build; --keep-up leaves the VM running
+scripts/e2e-vm.sh up                  # environment only (agent on 127.0.0.1:8790), Ctrl-C to tear down
+```
+
+What the script does, in order:
+
+1. Builds the apps (`build-apps.sh`) and FarhandE2EAgent (`apple/E2E`). Both get ad-hoc signatures at every install, also with `--no-build`: the VM's permission grants match those signatures, and an unsigned rebuild (by test-all, say) would make Farhand ask for permissions again.
+2. Starts the VM if it's stopped, and stops it again at the end.
+3. Starts `wrangler dev` on 127.0.0.1:8787 with a fresh, temporary state, because every run registers new test devices and the Worker allows 10 new devices per IP per hour. Rerunning the probe suite inside one `up` hits that limit after about two runs. That's the limit working; restart `up`.
+4. Installs the app and the agent in the VM.
+5. Points the VM's Farhand at the local Worker through an SSH tunnel, which reconnects if it drops; the same tunnel forwards the agent's port back to this Mac.
+6. Runs the suites.
+
+The agent runs in the VM as a LaunchAgent of the test user. It has Accessibility, Post Event and Full Disk Access there (`FarhandVM/tcc/grant-e2e.sql`). It plays the person at the Mac:
+
+- presses Copy link in Pair a Device, clicks into the code field and types the code;
+- revokes devices and turns Pause off;
+- shows a target window that records clicks, scrolls and typing;
+- reads the clipboard and ~/Downloads, and detects the Force Quit window and the amber banner.
+
+It types only after checking that the focused element is the pairing code field.
+
+**Mac client** (`apple/E2E/Tests/FarhandVMTests`, 11 tests in order on one pairing):
+
+| Test | What it checks |
+| --- | --- |
+| 01 pairing | QR pairing through the Pair a Device window: a wrong code is refused ("doesn't match"), the right one pairs |
+| 02 video and displays | first frame, display list, host features, banner, route not relayed, new frames after the screen changes |
+| 03 pointer | left, double and right click land within 3 pt; scrolling scrolls |
+| 04 keyboard | HID keys (Shift, Return) and Unicode text input |
+| 05 Force Quit | ⌘⌥Esc opens Force Quit Applications |
+| 06 clipboard | text both ways |
+| 07 files | 700 KB to ~/Downloads (SHA-256 and quarantine), a copied file back, a clipboard image |
+| 08 file transfer off | the offer is refused and nothing is written |
+| 09 terminal | terminal-only session runs a command; files are not offered |
+| 10 End and ⌃⌥⌘. | End removes the banner; the hotkey ends the session and pauses the host; turning Pause off makes it Ready |
+| 11 revoke | the live session ends and the client no longer sees the Mac |
+
+**iOS client** (`apple/Apps/iOSUITests`, XCUITest in the Simulator) runs one test through the iOS app's real UI:
+
+1. Pairs by opening the invite (`FARHAND_DEBUG_INVITE`), confirming, and having the agent type the code shown on the phone.
+2. Opens a session and taps a target in touch mode, then checks where the click landed on the Mac.
+3. Types with the software keyboard.
+4. Ends the session.
+5. Runs a terminal command, which the agent checks on the Mac, then checks that Select Text shows two printed lines and that Copy All works.
+6. Revokes the phone.
+
+**Security and exploratory probes** (`apple/E2E/Tests/FarhandVMTests/FarhandVMProbeTests.swift`, `--suite probe`, 11 tests on their own pairing):
+
+| Test | What it checks |
+| --- | --- |
+| 01 pairing | pairs through the Mac UI |
+| 02 invite not reusable | a second device using a completed invite gets "The pairing code expired" |
+| 03 unpaired device | a device that never paired is refused ("isn't paired") |
+| 04 Pause | Pause ends the live session; a new one is refused while paused |
+| 05 terminal banner | the amber banner shows for a terminal-only session too |
+| 06 hostile input | NaN and infinite scroll and pointer values, an unknown button, a huge click count, key 0xFFFFFFFF with every modifier, 200k characters of text (typing capped at 4096 on the host), terminal input with no terminal, an unknown display: the host doesn't crash and clicks still land |
+| 07 hostile file names | hidden, right-to-left override, empty and emoji names arrive as safe, visible names |
+| 08 large file | 32 MB arrives intact (SHA-256) |
+| 09 second session | a second session from the same device replaces the first (`replaced`) |
+| 10 host restart | Farhand quits mid-session: the client notices (reconnecting); after relaunch the session recovers by itself and controls the Mac |
+| 11 revoked device | revoke mid-session ends it, and the same device is then refused |
+
+The host allows 6 new sessions per device per minute and none within 1 s of the last (F-29) and the Worker 10 `/ice` calls (F-08). The suites pace every session start to 4 a minute, 1.5 s apart, rather than loosening either, and tests 02–07 share one session.
+
+Results, logs, the Worker log, the agent log and a final VM screenshot go to `docs/evidence/e2e/<timestamp>/`, which is gitignored. To run one test against an environment that's already up:
+
+```bash
+cd apple/E2E && FARHAND_E2E_AGENT=http://127.0.0.1:8790 FARHAND_WORKER_URL=http://127.0.0.1:8787/api/v1 swift test --filter 'FarhandVMTests/test0[17]'
+```
+
+Keep test01 in the filter, as above: every other test needs its pairing.
+
 ## Real screen capture on one Mac (automated, needs permission)
 
 Grant **Screen Recording** to your terminal app, then run:

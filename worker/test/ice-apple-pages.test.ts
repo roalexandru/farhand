@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { MAX_TURN_TTL_SECONDS, MIN_TURN_TTL_SECONDS, TURN_TTL_SECONDS, iceServers, turnTtl } from "../src/turn";
 import { verifyAppleIdentityToken } from "../src/apple";
 import type { Env } from "../src/env";
-import { api, loggedIn, randomIp, raw, type TestDevice } from "./helpers";
+import { api, pairDevices, loggedIn, randomIp, raw, type TestDevice } from "./helpers";
 import { RULES } from "../src/ratelimit";
 import { b64url } from "../src/crypto";
 
@@ -15,8 +15,7 @@ const getIce = async (d: TestDevice) => (await (await api("/ice", {}, d.token)).
 const hasTurn = (b: IceBody) => b.ice_servers.some((s) => !!s.username);
 
 async function pair(host: TestDevice, client: TestDevice) {
-  const res = await api("/pairings", { method: "POST", body: JSON.stringify({ client_device_id: client.id, client_ed25519_public: b64url(client.pub) }) }, host.token);
-  expect(res.status).toBe(200);
+  expect((await pairDevices(host, client)).status).toBe(200);
 }
 
 describe("ICE servers", () => {

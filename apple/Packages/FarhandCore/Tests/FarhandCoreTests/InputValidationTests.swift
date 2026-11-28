@@ -37,7 +37,10 @@ final class ChannelValidatorTests: XCTestCase {
         XCTAssertEqual(t?.utf16.count, ChannelLimits.maxTextUTF16 - 1, "never splits the surrogate pair")
         XCTAssertNil(ChannelValidator.validate(Channel.text("")))
         XCTAssertEqual(ChannelValidator.validate(Channel.text("héllo"))?.text.text, "héllo")
-        XCTAssertNil(ChannelValidator.validate(Channel.clipboard(String(repeating: "x", count: ChannelLimits.maxClipboardUTF16 + 1))))
+        XCTAssertNil(ChannelValidator.validate(Channel.clipboard(String(repeating: "x", count: ChannelLimits.maxClipboardUTF8 + 1))))
+        // The limit is in UTF-8 bytes: 100k "€" is 300 KB on the wire.
+        XCTAssertNil(ChannelValidator.validate(Channel.clipboard(String(repeating: "€", count: 100_000))))
+        XCTAssertNotNil(ChannelValidator.validate(Channel.clipboard(String(repeating: "€", count: 80_000))))
         XCTAssertNotNil(ChannelValidator.validate(Channel.clipboard("ok")))
     }
 

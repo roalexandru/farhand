@@ -2,7 +2,10 @@
 //
 // Channels (created by the client, negotiated in-band, binary messages):
 //   "fh-u"  ordered=false, maxRetransmits=0  -> only PointerMove
-//   "fh-r"  ordered=true, reliable           -> everything else
+//   "fh-r"  ordered=true, reliable           -> everything else, except:
+//   "fh-f"  ordered=true, reliable           -> file transfer (FileOffer..FileCancel),
+//           so bulk data never queues in front of input. Optional: a host that
+//           doesn't know it closes it and sends no HostFeatures.files.
 // Each data channel message is exactly one serialized ChannelMessage.
 // Data channels are protected by DTLS whose fingerprint is inside the signed
 // SDP, so messages here are not individually signed.
@@ -21,7 +24,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file farhand/v1/datachannel.proto.
  */
 export const file_farhand_v1_datachannel: GenFile = /*@__PURE__*/
-  fileDesc("ChxmYXJoYW5kL3YxL2RhdGFjaGFubmVsLnByb3RvEgpmYXJoYW5kLnYxIrwHCg5DaGFubmVsTWVzc2FnZRIvCgxwb2ludGVyX21vdmUYASABKAsyFy5mYXJoYW5kLnYxLlBvaW50ZXJNb3ZlSAASMwoOcG9pbnRlcl9idXR0b24YAiABKAsyGS5mYXJoYW5kLnYxLlBvaW50ZXJCdXR0b25IABIkCgZzY3JvbGwYAyABKAsyEi5mYXJoYW5kLnYxLlNjcm9sbEgAEiMKA2tleRgEIAEoCzIULmZhcmhhbmQudjEuS2V5RXZlbnRIABIlCgR0ZXh0GAUgASgLMhUuZmFyaGFuZC52MS5UZXh0SW5wdXRIABItCgtyZWxlYXNlX2FsbBgGIAEoCzIWLmZhcmhhbmQudjEuUmVsZWFzZUFsbEgAEioKCWNsaXBib2FyZBgKIAEoCzIVLmZhcmhhbmQudjEuQ2xpcGJvYXJkSAASJwoEcGluZxgLIAEoCzIXLmZhcmhhbmQudjEuTGF0ZW5jeVBpbmdIABInCgRwb25nGAwgASgLMhcuZmFyaGFuZC52MS5MYXRlbmN5UG9uZ0gAEiUKA2VuZBgNIAEoCzIWLmZhcmhhbmQudjEuU2Vzc2lvbkVuZEgAEjcKEGtleWZyYW1lX3JlcXVlc3QYFCABKAsyGy5mYXJoYW5kLnYxLktleWZyYW1lUmVxdWVzdEgAEisKB3F1YWxpdHkYFSABKAsyGC5mYXJoYW5kLnYxLlZpZGVvUXVhbGl0eUgAEioKB2Rpc3BsYXkYHiABKAsyFy5mYXJoYW5kLnYxLkRpc3BsYXlJbmZvSAASLAoGY3Vyc29yGB8gASgLMhouZmFyaGFuZC52MS5DdXJzb3JQb3NpdGlvbkgAEi0KC2hvc3Rfc3RhdHVzGCAgASgLMhYuZmFyaGFuZC52MS5Ib3N0U3RhdHVzSAASMQoNdGVybWluYWxfb3BlbhgoIAEoCzIYLmZhcmhhbmQudjEuVGVybWluYWxPcGVuSAASMwoOdGVybWluYWxfaW5wdXQYKSABKAsyGS5mYXJoYW5kLnYxLlRlcm1pbmFsSW5wdXRIABI1Cg90ZXJtaW5hbF9yZXNpemUYKiABKAsyGi5mYXJoYW5kLnYxLlRlcm1pbmFsUmVzaXplSAASNQoPdGVybWluYWxfb3V0cHV0GCsgASgLMhouZmFyaGFuZC52MS5UZXJtaW5hbE91dHB1dEgAEjEKDXRlcm1pbmFsX2V4aXQYLCABKAsyGC5mYXJoYW5kLnYxLlRlcm1pbmFsRXhpdEgAQgYKBGtpbmQiMAoLUG9pbnRlck1vdmUSCwoDc2VxGAEgASgNEgkKAXgYAiABKAISCQoBeRgDIAEoAiJxCg1Qb2ludGVyQnV0dG9uEicKBmJ1dHRvbhgBIAEoDjIXLmZhcmhhbmQudjEuTW91c2VCdXR0b24SDAoEZG93bhgCIAEoCBIJCgF4GAMgASgCEgkKAXkYBCABKAISEwoLY2xpY2tfY291bnQYBSABKA0iSAoGU2Nyb2xsEgoKAmR4GAEgASgCEgoKAmR5GAIgASgCEiYKBXBoYXNlGAMgASgOMhcuZmFyaGFuZC52MS5TY3JvbGxQaGFzZSJKCghLZXlFdmVudBINCgV1c2FnZRgBIAEoDRIMCgRkb3duGAIgASgIEhEKCW1vZGlmaWVycxgDIAEoDRIOCgZyZXBlYXQYBCABKAgiGQoJVGV4dElucHV0EgwKBHRleHQYASABKAkiDAoKUmVsZWFzZUFsbCIZCglDbGlwYm9hcmQSDAoEdGV4dBgBIAEoCSIqCgtMYXRlbmN5UGluZxIKCgJpZBgBIAEoBBIPCgdzZW50X3VzGAIgASgEIlIKC0xhdGVuY3lQb25nEgoKAmlkGAEgASgEEhYKDmVjaG9lZF9zZW50X3VzGAIgASgEEh8KF2hvc3RfY2FwdHVyZV90b19zZW5kX3VzGAMgASgEIhEKD0tleWZyYW1lUmVxdWVzdCI3Cg5DdXJzb3JQb3NpdGlvbhIJCgF4GAEgASgCEgkKAXkYAiABKAISDwoHdmlzaWJsZRgDIAEoCCJSCgpIb3N0U3RhdHVzEg4KBnBhdXNlZBgBIAEoCBIVCg1zY3JlZW5fbG9ja2VkGAIgASgIEh0KFWFjY2Vzc2liaWxpdHlfbWlzc2luZxgDIAEoCCI4CgxUZXJtaW5hbE9wZW4SDAoEY29scxgBIAEoDRIMCgRyb3dzGAIgASgNEgwKBHRlcm0YAyABKAkiHQoNVGVybWluYWxJbnB1dBIMCgRkYXRhGAEgASgMIiwKDlRlcm1pbmFsUmVzaXplEgwKBGNvbHMYASABKA0SDAoEcm93cxgCIAEoDSIeCg5UZXJtaW5hbE91dHB1dBIMCgRkYXRhGAEgASgMIi4KDFRlcm1pbmFsRXhpdBIOCgZzdGF0dXMYASABKAUSDgoGcmVhc29uGAIgASgJKoYBCgtNb3VzZUJ1dHRvbhIVChFNT1VTRV9CVVRUT05fTEVGVBAAEhYKEk1PVVNFX0JVVFRPTl9SSUdIVBABEhcKE01PVVNFX0JVVFRPTl9NSURETEUQAhIVChFNT1VTRV9CVVRUT05fQkFDSxADEhgKFE1PVVNFX0JVVFRPTl9GT1JXQVJEEAQqiQEKC1Njcm9sbFBoYXNlEhUKEVNDUk9MTF9QSEFTRV9OT05FEAASFgoSU0NST0xMX1BIQVNFX0JFR0FOEAESGAoUU0NST0xMX1BIQVNFX0NIQU5HRUQQAhIWChJTQ1JPTExfUEhBU0VfRU5ERUQQAxIZChVTQ1JPTExfUEhBU0VfTU9NRU5UVU0QBEIFugICRkhiBnByb3RvMw", [file_farhand_v1_peer]);
+  fileDesc("ChxmYXJoYW5kL3YxL2RhdGFjaGFubmVsLnByb3RvEgpmYXJoYW5kLnYxIrgKCg5DaGFubmVsTWVzc2FnZRIvCgxwb2ludGVyX21vdmUYASABKAsyFy5mYXJoYW5kLnYxLlBvaW50ZXJNb3ZlSAASMwoOcG9pbnRlcl9idXR0b24YAiABKAsyGS5mYXJoYW5kLnYxLlBvaW50ZXJCdXR0b25IABIkCgZzY3JvbGwYAyABKAsyEi5mYXJoYW5kLnYxLlNjcm9sbEgAEiMKA2tleRgEIAEoCzIULmZhcmhhbmQudjEuS2V5RXZlbnRIABIlCgR0ZXh0GAUgASgLMhUuZmFyaGFuZC52MS5UZXh0SW5wdXRIABItCgtyZWxlYXNlX2FsbBgGIAEoCzIWLmZhcmhhbmQudjEuUmVsZWFzZUFsbEgAEioKCWNsaXBib2FyZBgKIAEoCzIVLmZhcmhhbmQudjEuQ2xpcGJvYXJkSAASJwoEcGluZxgLIAEoCzIXLmZhcmhhbmQudjEuTGF0ZW5jeVBpbmdIABInCgRwb25nGAwgASgLMhcuZmFyaGFuZC52MS5MYXRlbmN5UG9uZ0gAEiUKA2VuZBgNIAEoCzIWLmZhcmhhbmQudjEuU2Vzc2lvbkVuZEgAEjcKEGtleWZyYW1lX3JlcXVlc3QYFCABKAsyGy5mYXJoYW5kLnYxLktleWZyYW1lUmVxdWVzdEgAEisKB3F1YWxpdHkYFSABKAsyGC5mYXJoYW5kLnYxLlZpZGVvUXVhbGl0eUgAEjMKDnNlbGVjdF9kaXNwbGF5GBYgASgLMhkuZmFyaGFuZC52MS5TZWxlY3REaXNwbGF5SAASKgoHZGlzcGxheRgeIAEoCzIXLmZhcmhhbmQudjEuRGlzcGxheUluZm9IABIsCgZjdXJzb3IYHyABKAsyGi5mYXJoYW5kLnYxLkN1cnNvclBvc2l0aW9uSAASLQoLaG9zdF9zdGF0dXMYICABKAsyFi5mYXJoYW5kLnYxLkhvc3RTdGF0dXNIABIvCgxkaXNwbGF5X2xpc3QYISABKAsyFy5mYXJoYW5kLnYxLkRpc3BsYXlMaXN0SAASMQoNaG9zdF9mZWF0dXJlcxgiIAEoCzIYLmZhcmhhbmQudjEuSG9zdEZlYXR1cmVzSAASMQoNdGVybWluYWxfb3BlbhgoIAEoCzIYLmZhcmhhbmQudjEuVGVybWluYWxPcGVuSAASMwoOdGVybWluYWxfaW5wdXQYKSABKAsyGS5mYXJoYW5kLnYxLlRlcm1pbmFsSW5wdXRIABI1Cg90ZXJtaW5hbF9yZXNpemUYKiABKAsyGi5mYXJoYW5kLnYxLlRlcm1pbmFsUmVzaXplSAASNQoPdGVybWluYWxfb3V0cHV0GCsgASgLMhouZmFyaGFuZC52MS5UZXJtaW5hbE91dHB1dEgAEjEKDXRlcm1pbmFsX2V4aXQYLCABKAsyGC5mYXJoYW5kLnYxLlRlcm1pbmFsRXhpdEgAEisKCmZpbGVfb2ZmZXIYMiABKAsyFS5mYXJoYW5kLnYxLkZpbGVPZmZlckgAEisKCmZpbGVfY2h1bmsYMyABKAsyFS5mYXJoYW5kLnYxLkZpbGVDaHVua0gAEicKCGZpbGVfZW5kGDQgASgLMhMuZmFyaGFuZC52MS5GaWxlRW5kSAASLQoLZmlsZV9jYW5jZWwYNSABKAsyFi5mYXJoYW5kLnYxLkZpbGVDYW5jZWxIABIvCgxmaWxlX3JlcXVlc3QYNiABKAsyFy5mYXJoYW5kLnYxLkZpbGVSZXF1ZXN0SABCBgoEa2luZCIwCgtQb2ludGVyTW92ZRILCgNzZXEYASABKA0SCQoBeBgCIAEoAhIJCgF5GAMgASgCInEKDVBvaW50ZXJCdXR0b24SJwoGYnV0dG9uGAEgASgOMhcuZmFyaGFuZC52MS5Nb3VzZUJ1dHRvbhIMCgRkb3duGAIgASgIEgkKAXgYAyABKAISCQoBeRgEIAEoAhITCgtjbGlja19jb3VudBgFIAEoDSJICgZTY3JvbGwSCgoCZHgYASABKAISCgoCZHkYAiABKAISJgoFcGhhc2UYAyABKA4yFy5mYXJoYW5kLnYxLlNjcm9sbFBoYXNlIkoKCEtleUV2ZW50Eg0KBXVzYWdlGAEgASgNEgwKBGRvd24YAiABKAgSEQoJbW9kaWZpZXJzGAMgASgNEg4KBnJlcGVhdBgEIAEoCCIZCglUZXh0SW5wdXQSDAoEdGV4dBgBIAEoCSIMCgpSZWxlYXNlQWxsIhkKCUNsaXBib2FyZBIMCgR0ZXh0GAEgASgJIioKC0xhdGVuY3lQaW5nEgoKAmlkGAEgASgEEg8KB3NlbnRfdXMYAiABKAQiUgoLTGF0ZW5jeVBvbmcSCgoCaWQYASABKAQSFgoOZWNob2VkX3NlbnRfdXMYAiABKAQSHwoXaG9zdF9jYXB0dXJlX3RvX3NlbmRfdXMYAyABKAQiEQoPS2V5ZnJhbWVSZXF1ZXN0IjcKDkN1cnNvclBvc2l0aW9uEgkKAXgYASABKAISCQoBeRgCIAEoAhIPCgd2aXNpYmxlGAMgASgIIlIKCkhvc3RTdGF0dXMSDgoGcGF1c2VkGAEgASgIEhUKDXNjcmVlbl9sb2NrZWQYAiABKAgSHQoVYWNjZXNzaWJpbGl0eV9taXNzaW5nGAMgASgIIjgKDFRlcm1pbmFsT3BlbhIMCgRjb2xzGAEgASgNEgwKBHJvd3MYAiABKA0SDAoEdGVybRgDIAEoCSIdCg1UZXJtaW5hbElucHV0EgwKBGRhdGEYASABKAwiLAoOVGVybWluYWxSZXNpemUSDAoEY29scxgBIAEoDRIMCgRyb3dzGAIgASgNIh4KDlRlcm1pbmFsT3V0cHV0EgwKBGRhdGEYASABKAwiLgoMVGVybWluYWxFeGl0Eg4KBnN0YXR1cxgBIAEoBRIOCgZyZWFzb24YAiABKAkiNQoMSG9zdEZlYXR1cmVzEg0KBWZpbGVzGAEgASgIEhYKDmRpc3BsYXlfc2VsZWN0GAIgASgIIlQKC0Rpc3BsYXlMaXN0EikKCGRpc3BsYXlzGAEgAygLMhcuZmFyaGFuZC52MS5EaXNwbGF5SW5mbxIaChJjdXJyZW50X2Rpc3BsYXlfaWQYAiABKA0iIwoNU2VsZWN0RGlzcGxheRISCgpkaXNwbGF5X2lkGAEgASgNIo4BCglGaWxlT2ZmZXISCgoCaWQYASABKA0SDAoEbmFtZRgCIAEoCRIMCgRzaXplGAMgASgEEhEKCW1pbWVfdHlwZRgEIAEoCRIoCgdwdXJwb3NlGAUgASgOMhcuZmFyaGFuZC52MS5GaWxlUHVycG9zZRINCgVpbmRleBgGIAEoDRINCgVjb3VudBgHIAEoDSI1CglGaWxlQ2h1bmsSCgoCaWQYASABKA0SDgoGb2Zmc2V0GAIgASgEEgwKBGRhdGEYAyABKAwiJQoHRmlsZUVuZBIKCgJpZBgBIAEoDRIOCgZzaGEyNTYYAiABKAwiKAoKRmlsZUNhbmNlbBIKCgJpZBgBIAEoDRIOCgZyZWFzb24YAiABKAkiDQoLRmlsZVJlcXVlc3QqhgEKC01vdXNlQnV0dG9uEhUKEU1PVVNFX0JVVFRPTl9MRUZUEAASFgoSTU9VU0VfQlVUVE9OX1JJR0hUEAESFwoTTU9VU0VfQlVUVE9OX01JRERMRRACEhUKEU1PVVNFX0JVVFRPTl9CQUNLEAMSGAoUTU9VU0VfQlVUVE9OX0ZPUldBUkQQBCqJAQoLU2Nyb2xsUGhhc2USFQoRU0NST0xMX1BIQVNFX05PTkUQABIWChJTQ1JPTExfUEhBU0VfQkVHQU4QARIYChRTQ1JPTExfUEhBU0VfQ0hBTkdFRBACEhYKElNDUk9MTF9QSEFTRV9FTkRFRBADEhkKFVNDUk9MTF9QSEFTRV9NT01FTlRVTRAEKkAKC0ZpbGVQdXJwb3NlEhUKEUZJTEVfUFVSUE9TRV9TQVZFEAASGgoWRklMRV9QVVJQT1NFX0NMSVBCT0FSRBABQgW6AgJGSGIGcHJvdG8z", [file_farhand_v1_peer]);
 
 /**
  * @generated from message farhand.v1.ChannelMessage
@@ -110,6 +113,12 @@ export type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
     case: "quality";
   } | {
     /**
+     * @generated from field: farhand.v1.SelectDisplay select_display = 22;
+     */
+    value: SelectDisplay;
+    case: "selectDisplay";
+  } | {
+    /**
      * host -> client
      *
      * @generated from field: farhand.v1.DisplayInfo display = 30;
@@ -128,6 +137,18 @@ export type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
      */
     value: HostStatus;
     case: "hostStatus";
+  } | {
+    /**
+     * @generated from field: farhand.v1.DisplayList display_list = 33;
+     */
+    value: DisplayList;
+    case: "displayList";
+  } | {
+    /**
+     * @generated from field: farhand.v1.HostFeatures host_features = 34;
+     */
+    value: HostFeatures;
+    case: "hostFeatures";
   } | {
     /**
      * Terminal (reliable "fh-r" channel only; README §6, Terminal)
@@ -170,6 +191,39 @@ export type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
      */
     value: TerminalExit;
     case: "terminalExit";
+  } | {
+    /**
+     * Files ("fh-f" channel only; README §6, Files). Either direction, except
+     * FileRequest (client -> host).
+     *
+     * @generated from field: farhand.v1.FileOffer file_offer = 50;
+     */
+    value: FileOffer;
+    case: "fileOffer";
+  } | {
+    /**
+     * @generated from field: farhand.v1.FileChunk file_chunk = 51;
+     */
+    value: FileChunk;
+    case: "fileChunk";
+  } | {
+    /**
+     * @generated from field: farhand.v1.FileEnd file_end = 52;
+     */
+    value: FileEnd;
+    case: "fileEnd";
+  } | {
+    /**
+     * @generated from field: farhand.v1.FileCancel file_cancel = 53;
+     */
+    value: FileCancel;
+    case: "fileCancel";
+  } | {
+    /**
+     * @generated from field: farhand.v1.FileRequest file_request = 54;
+     */
+    value: FileRequest;
+    case: "fileRequest";
   } | { case: undefined; value?: undefined };
 };
 
@@ -618,6 +672,234 @@ export const TerminalExitSchema: GenMessage<TerminalExit> = /*@__PURE__*/
   messageDesc(file_farhand_v1_datachannel, 17);
 
 /**
+ * Host -> client, once the channels open: what this host supports. A host that
+ * predates a field leaves it false, and the client hides that feature.
+ *
+ * @generated from message farhand.v1.HostFeatures
+ */
+export type HostFeatures = Message<"farhand.v1.HostFeatures"> & {
+  /**
+   * accepts FileOffer / FileRequest on "fh-f"
+   *
+   * @generated from field: bool files = 1;
+   */
+  files: boolean;
+
+  /**
+   * accepts SelectDisplay, sends DisplayList
+   *
+   * @generated from field: bool display_select = 2;
+   */
+  displaySelect: boolean;
+};
+
+/**
+ * Describes the message farhand.v1.HostFeatures.
+ * Use `create(HostFeaturesSchema)` to create a new message.
+ */
+export const HostFeaturesSchema: GenMessage<HostFeatures> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 18);
+
+/**
+ * Host -> client: the host's active displays, sent when the channels open and
+ * whenever displays are added, removed or resized. `current_display_id` is the
+ * captured one.
+ *
+ * @generated from message farhand.v1.DisplayList
+ */
+export type DisplayList = Message<"farhand.v1.DisplayList"> & {
+  /**
+   * @generated from field: repeated farhand.v1.DisplayInfo displays = 1;
+   */
+  displays: DisplayInfo[];
+
+  /**
+   * @generated from field: uint32 current_display_id = 2;
+   */
+  currentDisplayId: number;
+};
+
+/**
+ * Describes the message farhand.v1.DisplayList.
+ * Use `create(DisplayListSchema)` to create a new message.
+ */
+export const DisplayListSchema: GenMessage<DisplayList> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 19);
+
+/**
+ * Client -> host: capture this display instead (an id from DisplayList). The host
+ * answers with DisplayInfo and DisplayList once capture runs on it; an unknown id
+ * is ignored. Pointer coordinates are normalized to the newly captured display.
+ *
+ * @generated from message farhand.v1.SelectDisplay
+ */
+export type SelectDisplay = Message<"farhand.v1.SelectDisplay"> & {
+  /**
+   * @generated from field: uint32 display_id = 1;
+   */
+  displayId: number;
+};
+
+/**
+ * Describes the message farhand.v1.SelectDisplay.
+ * Use `create(SelectDisplaySchema)` to create a new message.
+ */
+export const SelectDisplaySchema: GenMessage<SelectDisplay> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 20);
+
+/**
+ * Starts sending one file. `id` is chosen by the sender and unique for the
+ * session: clients use odd ids, hosts even ones, so every FileEnd/FileCancel names
+ * exactly one transfer. `name` is a bare file name (the receiver strips any path
+ * and makes it unique). `index`/`count` group files sent together (0-based).
+ * Data follows as FileChunk in order, then FileEnd. The receiver answers with
+ * FileEnd (same id and digest) once the file is kept, or FileCancel to refuse or
+ * abort it. Senders pace themselves on the channel's buffered amount.
+ *
+ * @generated from message farhand.v1.FileOffer
+ */
+export type FileOffer = Message<"farhand.v1.FileOffer"> & {
+  /**
+   * @generated from field: uint32 id = 1;
+   */
+  id: number;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: uint64 size = 3;
+   */
+  size: bigint;
+
+  /**
+   * @generated from field: string mime_type = 4;
+   */
+  mimeType: string;
+
+  /**
+   * @generated from field: farhand.v1.FilePurpose purpose = 5;
+   */
+  purpose: FilePurpose;
+
+  /**
+   * @generated from field: uint32 index = 6;
+   */
+  index: number;
+
+  /**
+   * @generated from field: uint32 count = 7;
+   */
+  count: number;
+};
+
+/**
+ * Describes the message farhand.v1.FileOffer.
+ * Use `create(FileOfferSchema)` to create a new message.
+ */
+export const FileOfferSchema: GenMessage<FileOffer> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 21);
+
+/**
+ * Consecutive bytes of file `id`; `offset` must equal the bytes received so far.
+ * At most 64 KiB of data per chunk.
+ *
+ * @generated from message farhand.v1.FileChunk
+ */
+export type FileChunk = Message<"farhand.v1.FileChunk"> & {
+  /**
+   * @generated from field: uint32 id = 1;
+   */
+  id: number;
+
+  /**
+   * @generated from field: uint64 offset = 2;
+   */
+  offset: bigint;
+
+  /**
+   * @generated from field: bytes data = 3;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message farhand.v1.FileChunk.
+ * Use `create(FileChunkSchema)` to create a new message.
+ */
+export const FileChunkSchema: GenMessage<FileChunk> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 22);
+
+/**
+ * Sender -> receiver: all of file `id` was sent. `sha256` is the digest of the
+ * whole file; the receiver keeps the file only if the size and digest match, and
+ * then echoes this message back as the confirmation.
+ *
+ * @generated from message farhand.v1.FileEnd
+ */
+export type FileEnd = Message<"farhand.v1.FileEnd"> & {
+  /**
+   * @generated from field: uint32 id = 1;
+   */
+  id: number;
+
+  /**
+   * @generated from field: bytes sha256 = 2;
+   */
+  sha256: Uint8Array;
+};
+
+/**
+ * Describes the message farhand.v1.FileEnd.
+ * Use `create(FileEndSchema)` to create a new message.
+ */
+export const FileEndSchema: GenMessage<FileEnd> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 23);
+
+/**
+ * Either side stops file `id` (refused, cancelled, disk full, bad data). id 0
+ * answers a FileRequest that had nothing to send. `reason` is shown to the user.
+ *
+ * @generated from message farhand.v1.FileCancel
+ */
+export type FileCancel = Message<"farhand.v1.FileCancel"> & {
+  /**
+   * @generated from field: uint32 id = 1;
+   */
+  id: number;
+
+  /**
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message farhand.v1.FileCancel.
+ * Use `create(FileCancelSchema)` to create a new message.
+ */
+export const FileCancelSchema: GenMessage<FileCancel> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 24);
+
+/**
+ * Client -> host: send what is copied on the Mac. Copied files arrive as SAVE
+ * offers, a copied image as a CLIPBOARD offer, copied text as Clipboard.
+ *
+ * @generated from message farhand.v1.FileRequest
+ */
+export type FileRequest = Message<"farhand.v1.FileRequest"> & {
+};
+
+/**
+ * Describes the message farhand.v1.FileRequest.
+ * Use `create(FileRequestSchema)` to create a new message.
+ */
+export const FileRequestSchema: GenMessage<FileRequest> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 25);
+
+/**
  * @generated from enum farhand.v1.MouseButton
  */
 export enum MouseButton {
@@ -690,4 +972,29 @@ export enum ScrollPhase {
  */
 export const ScrollPhaseSchema: GenEnum<ScrollPhase> = /*@__PURE__*/
   enumDesc(file_farhand_v1_datachannel, 1);
+
+/**
+ * @generated from enum farhand.v1.FilePurpose
+ */
+export enum FilePurpose {
+  /**
+   * save as a file (Mac: ~/Downloads; iPhone: Files app)
+   *
+   * @generated from enum value: FILE_PURPOSE_SAVE = 0;
+   */
+  SAVE = 0,
+
+  /**
+   * put on the receiver's clipboard (images)
+   *
+   * @generated from enum value: FILE_PURPOSE_CLIPBOARD = 1;
+   */
+  CLIPBOARD = 1,
+}
+
+/**
+ * Describes the enum farhand.v1.FilePurpose.
+ */
+export const FilePurposeSchema: GenEnum<FilePurpose> = /*@__PURE__*/
+  enumDesc(file_farhand_v1_datachannel, 2);
 

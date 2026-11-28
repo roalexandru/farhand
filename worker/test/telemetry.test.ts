@@ -12,7 +12,7 @@ import {
 import { RULES } from "../src/ratelimit";
 import { PeerMessageBodySchema, SignedPeerMessageSchema, EndReason } from "../src/gen/farhand/v1/peer_pb";
 import { b64url } from "../src/crypto";
-import { api, loggedIn, login, mustConnect, newDevice, randomIp, type TestDevice } from "./helpers";
+import { api, loggedIn, login, mustConnect, newDevice, pairDevices, randomIp, type TestDevice } from "./helpers";
 
 const E = env as unknown as Env;
 const DB = E.DB;
@@ -303,7 +303,7 @@ describe("opt-out", () => {
     await DB.prepare(`UPDATE devices SET telemetry_opt_out = 1 WHERE id = ?1`).bind(host.id).run();
     resetAnalyticsCaches();
     const pts = tapPoints();
-    const res = await api("/pairings", { method: "POST", body: JSON.stringify({ client_device_id: client.id, client_ed25519_public: b64url(client.pub) }) }, host.token);
+    const res = await pairDevices(host, client);
     expect(res.status).toBe(200);
     expect((await api("/ice", {}, host.token)).status).toBe(200);
     const hostAid = await aidFor(E, host.id);
@@ -398,7 +398,7 @@ describe("server-side product events", () => {
   it("counts a session start from the client's offer and its end, once each", async () => {
     const host = await loggedIn("Mac", "PLATFORM_MACOS");
     const phone = await loggedIn("iPhone", "PLATFORM_IOS");
-    expect((await api("/pairings", { method: "POST", body: JSON.stringify({ client_device_id: phone.id, client_ed25519_public: b64url(phone.pub) }) }, host.token)).status).toBe(200);
+    expect((await pairDevices(host, phone)).status).toBe(200);
     const hostWs = await mustConnect(host, host.id);
     await hostWs.nextOf("welcome");
     const phoneWs = await mustConnect(phone, host.id);
@@ -447,7 +447,7 @@ describe("server-side product events", () => {
   it("writes no session events for a client that opted out, but still counts anonymously", async () => {
     const host = await loggedIn("Mac", "PLATFORM_MACOS");
     const phone = await loggedIn("iPhone", "PLATFORM_IOS");
-    await api("/pairings", { method: "POST", body: JSON.stringify({ client_device_id: phone.id, client_ed25519_public: b64url(phone.pub) }) }, host.token);
+    await pairDevices(host, phone);
     await api("/telemetry/preference", { method: "PUT", body: JSON.stringify({ enabled: false }) }, phone.token);
     const hostWs = await mustConnect(host, host.id);
     await hostWs.nextOf("welcome");

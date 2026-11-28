@@ -1,6 +1,6 @@
 // Farhand signaling + account Worker. See protocol/README.md §2 for the API.
 import type { Env } from "./env";
-import { HttpError, errorResponse, json, methodNotAllowed, preflight, readJson, str, withSecurityHeaders } from "./http";
+import { HttpError, errorResponse, json, methodNotAllowed, preflight, readJson, str, withSecurityHeaders, withoutCors } from "./http";
 import { bearerFrom, issueChallenge, issueToken, verifyToken, type TokenInfo, type TokenRequest } from "./auth";
 import { DEVICE_ID_RE, deviceIdFor, hex, randomBytes, unb64url } from "./crypto";
 import {
@@ -41,6 +41,7 @@ export default {
         await securityLog(env, meta, { event: "rate_limited", detail: path.replace(/[0-9a-f]{32}/g, ":id").slice(0, 128) });
       }
       res = errorResponse(e);
+      if (path === "/admin" || path.startsWith("/admin/")) res = withoutCors(res);
     }
     return withSecurityHeaders(res);
   },
@@ -182,12 +183,25 @@ async function route(req: Request, env: Env, meta: ReqMeta): Promise<Response> {
     let raw: Uint8Array;
     try { raw = unb64url(claimed); } catch { throw new HttpError(400, "bad_request", "client_ed25519_public"); }
     if ((await deviceIdFor(raw)) !== clientId || claimed !== client.ed25519_public) throw new HttpError(409, "key_mismatch");
+    // The client must have taken part in this host's open pairing window: knowing a
+    // device's key isn't enough to pair with it, or to undo its revoke.
+    const room = env.ROOMS.get(env.ROOMS.idFromName(me));
+    const check = await room.fetch("https://room/took-part", { method: "POST", body: JSON.stringify({ deviceId: clientId }) });
+    if (!((await check.json().catch(() => ({}))) as { tookPart?: boolean }).tookPart) throw new HttpError(409, "not_pairing", "the client isn't pairing with this host");
     await addPairing(env.DB, me, clientId, Date.now());
     await pairingCompleted(env, meta, me, clientId);
     return json({ ok: true });
   }
 
   const del = p.match(/^\/pairings\/([0-9a-f]{32})$/);
+  if (m === "DELETE" && del && url.searchParams.get("as") === "client") {
+    // A client forgets a host: its side of the pairing goes, and the host can't bring it
+    // back without a new pairing the client takes part in.
+    const hostId = del[1]!;
+    const changed = await revokePairing(env.DB, hostId, me, Date.now());
+    await securityLog(env, meta, { event: "revoke", deviceId: me, outcome: changed ? "revoked" : "noop", detail: `host=${hostId} by=client` });
+    return json({ ok: true, revoked: changed });
+  }
   if (m === "DELETE" && del) {
     const clientId = del[1]!;
     const changed = await revokePairing(env.DB, me, clientId, Date.now());

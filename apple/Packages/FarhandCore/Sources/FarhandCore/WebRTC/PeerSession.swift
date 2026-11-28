@@ -24,6 +24,12 @@ public protocol PeerSessionDelegate: AnyObject {
     func peer(_ session: PeerSession, didReceive message: FHChannelMessage)
     func peer(_ session: PeerSession, didReceiveVideoTrack track: RTCVideoTrack)
     func peerChannelsDidOpen(_ session: PeerSession)
+    /// The reliable channel closed after it had opened (the peer's SCTP side went away).
+    func peerReliableChannelDidClose(_ session: PeerSession)
+}
+
+public extension PeerSessionDelegate {
+    func peerReliableChannelDidClose(_ session: PeerSession) {}
 }
 
 public enum PeerSessionError: Error {
@@ -35,7 +41,12 @@ public enum PeerSessionError: Error {
 public enum ChannelLabel {
     public static let unreliable = "fh-u"
     public static let reliable = "fh-r"
+    /// File transfer (optional; README §6, Files).
+    public static let files = "fh-f"
 }
+
+/// Which data channel a message goes on.
+public enum ChannelKind: Sendable { case unreliable, reliable, files }
 
 /// libwebrtc advertises H.264 level 3.1 (max 1280x720), which makes VideoToolbox
 /// refuse larger frames and WebRTC silently fall back to VP8. Raise the level to
@@ -87,9 +98,10 @@ public enum WebRTCEngine {
         (FieldTrials.self as FieldTrialsApplying.Type).apply(WebRTCEngine.fieldTrials)
         let enc = RTCDefaultVideoEncoderFactory()
         let dec = RTCDefaultVideoDecoderFactory()
-        // Put H.264 first so the encoder picks it.
+        // Put H.264 first among the built-in codecs; HEVC (ours) goes ahead of it.
         if let h264 = enc.supportedCodecs().first(where: { $0.name == kRTCVideoCodecH264Name }) { enc.preferredCodec = h264 }
-        let f = RTCPeerConnectionFactory(encoderFactory: KeyframeOnRequestEncoderFactory(base: enc), decoderFactory: dec)
+        let f = RTCPeerConnectionFactory(encoderFactory: KeyframeOnRequestEncoderFactory(base: enc),
+                                         decoderFactory: FarhandDecoderFactory(base: dec))
         if useLoopbackAdapter {
             let o = RTCPeerConnectionFactoryOptions()
             o.ignoreLoopbackNetworkAdapter = false
@@ -112,6 +124,7 @@ public final class PeerSession: NSObject, @unchecked Sendable {
     private var pc: RTCPeerConnection?
     private var unreliable: RTCDataChannel?
     private var reliable: RTCDataChannel?
+    private var files: RTCDataChannel?
     private var pendingCandidates: [RTCIceCandidate] = []
     private var hasRemoteDescription = false
     private var channelsOpened = false
@@ -151,12 +164,17 @@ public final class PeerSession: NSObject, @unchecked Sendable {
             let r = RTCDataChannelConfiguration()
             r.isOrdered = true
             reliable = pc?.dataChannel(forLabel: ChannelLabel.reliable, configuration: r)
+            let f = RTCDataChannelConfiguration()
+            f.isOrdered = true
+            files = pc?.dataChannel(forLabel: ChannelLabel.files, configuration: f)
             unreliable?.delegate = self
             reliable?.delegate = self
+            files?.delegate = self
 
             let tInit = RTCRtpTransceiverInit()
             tInit.direction = .recvOnly
-            if let t = pc?.addTransceiver(of: .video, init: tInit) { Self.preferH264(t) }
+            // RTX stays in the offer: an older or HEVC-less host answers H.264 with it, as before.
+            if let t = pc?.addTransceiver(of: .video, init: tInit) { Self.preferCodecs(t, dropRTX: false) }
         }
     }
 
@@ -184,7 +202,9 @@ public final class PeerSession: NSObject, @unchecked Sendable {
         t.sender.track = v.track
         t.sender.streamIds = ["screen"]
         t.setDirection(.sendOnly, error: nil)
-        Self.preferH264(t)
+        // The answer picks H.265 only if the offer has it; only then is RTX left out.
+        let offerHasHEVC = pc.remoteDescription?.sdp.contains(" \(HEVCSupport.codecName)/90000") ?? false
+        Self.preferCodecs(t, dropRTX: HEVCSupport.enabled && offerHasHEVC)
         videoSender = t.sender
         applyEncoding(maxBitrateBps: v.maxBitrateBps, maxFps: v.maxFps)
     }
@@ -215,7 +235,7 @@ public final class PeerSession: NSObject, @unchecked Sendable {
             }
         }
         try await setLocal(RTCSessionDescription(type: .answer, sdp: H264SDP.raiseLevel(answer.sdp)))
-        debugLog("answer m-lines: \((pc.localDescription?.sdp ?? "").components(separatedBy: "\r\n").filter { $0.hasPrefix("m=") || $0.hasPrefix("a=rtpmap") }.prefix(8))")
+        debugLog("answer m-lines: \((pc.localDescription?.sdp ?? "").components(separatedBy: "\r\n").filter { $0.hasPrefix("m=") || $0.hasPrefix("a=rtpmap") || $0.hasPrefix("a=extmap") || $0.hasPrefix("a=fmtp:35") || $0.hasPrefix("a=rtcp-fb:35") }.prefix(30))")
         debugLog("encoder codecs: \(RTCDefaultVideoEncoderFactory().supportedCodecs().map { "\($0.name) \($0.parameters)" })")
         return pc.localDescription?.sdp ?? answer.sdp
     }
@@ -275,10 +295,53 @@ public final class PeerSession: NSObject, @unchecked Sendable {
         reliable?.bufferedAmount ?? 0
     }
 
+    /// Bytes queued on the files channel (file senders pace themselves on this).
+    public var filesBufferedAmount: UInt64 {
+        files?.bufferedAmount ?? 0
+    }
+
+    /// This side's current SDP (tests check what was negotiated).
+    var localSDP: String? { pc?.localDescription?.sdp }
+
+    /// True once the peer's files channel is open (a host that predates it closes it).
+    public var filesChannelOpen: Bool {
+        files?.readyState == .open
+    }
+
+    /// The remote description's SDP (nil before one is applied).
+    var remoteSDP: String? { pc?.remoteDescription?.sdp }
+
+    /// The DTLS certificate fingerprint an SDP declares (`a=fingerprint:` value, lowercased).
+    /// A peer process keeps its certificate for the life of its connection, so a different
+    /// fingerprint in a renegotiation means a different process answered.
+    static func dtlsFingerprint(_ sdp: String) -> String? {
+        for line in sdp.split(whereSeparator: \.isNewline) where line.hasPrefix("a=fingerprint:") {
+            return line.dropFirst("a=fingerprint:".count).trimmingCharacters(in: .whitespaces).lowercased()
+        }
+        return nil
+    }
+
+    /// Serialized `message`, or nil if it can't go on a data channel: libwebrtc closes a
+    /// channel handed a message over the negotiated max-message-size.
+    static func wireBytes(_ message: FHChannelMessage) -> Data? {
+        guard let data: Data = try? message.serializedBytes(), data.count <= ChannelLimits.maxMessageBytes else { return nil }
+        return data
+    }
+
+    /// Sends a file-transfer message on the files channel.
+    @discardableResult
+    public func sendFile(_ message: FHChannelMessage) -> Bool {
+        guard let data = Self.wireBytes(message), let ch = files, ch.readyState == .open else { return false }
+        return ch.sendData(RTCDataBuffer(data: data, isBinary: true))
+    }
+
     /// Sends a channel message. Pointer moves go on the unreliable channel.
     @discardableResult
     public func send(_ message: FHChannelMessage, reliable useReliable: Bool = true) -> Bool {
-        guard let data: Data = try? message.serializedBytes() else { return false }
+        guard let data = Self.wireBytes(message) else {
+            log.error("dropped an oversized channel message")
+            return false
+        }
         let ch = useReliable ? reliable : (unreliable ?? reliable)
         guard let ch, ch.readyState == .open else { return false }
         // Drop unreliable traffic if the channel is backing up (moves are superseded anyway).
@@ -291,6 +354,7 @@ public final class PeerSession: NSObject, @unchecked Sendable {
         self.pc = nil
         unreliable?.close()
         reliable?.close()
+        files?.close()
         pc?.close()
     }
 
@@ -333,10 +397,15 @@ public final class PeerSession: NSObject, @unchecked Sendable {
         }
     }
 
-    private static func preferH264(_ transceiver: RTCRtpTransceiver) {
+    /// HEVC first when this device can use it (sharper text at the same bitrate), then
+    /// H.264 High, then the rest. The answerer keeps the offer's order where it can, so
+    /// a peer without HEVC simply ends up on H.264.
+    private static func preferCodecs(_ transceiver: RTCRtpTransceiver, dropRTX: Bool) {
         let caps = WebRTCEngine.factory.rtpReceiverCapabilities(forKind: kRTCMediaStreamTrackKindVideo)
         let codecs = caps.codecs
+        let hevc = HEVCSupport.enabled
         func rank(_ c: RTCRtpCodecCapability) -> Int {
+            if c.name == HEVCSupport.codecName { return -1 }
             if c.name == kRTCVideoCodecH264Name {
                 let p = c.parameters["profile-level-id"] ?? ""
                 let pm = c.parameters["packetization-mode"] ?? "0"
@@ -345,7 +414,8 @@ public final class PeerSession: NSObject, @unchecked Sendable {
             if ["rtx", "red", "ulpfec"].contains(c.name.lowercased()) { return 10 }
             return 20
         }
-        let sorted = codecs.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+        // With HEVC off (setting, or no hardware) it is left out entirely, so the answer can't pick it.
+        let sorted = codecs.filter { Self.keep($0.name, hevc: hevc, dropRTX: dropRTX) }.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
         // setCodecPreferences:error: and its deprecated twin import to the same Swift name; call the new one by selector.
         typealias SetPrefs = @convention(c) (AnyObject, Selector, NSArray, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool
         let sel = NSSelectorFromString("setCodecPreferences:error:")
@@ -354,6 +424,20 @@ public final class PeerSession: NSObject, @unchecked Sendable {
         var err: NSError?
         let ok = fn(transceiver, sel, sorted as NSArray, &err)
         debugLog("setCodecPreferences ok=\(ok) err=\(String(describing: err)) first=\(sorted.first.map { "\($0.name) \($0.parameters)" } ?? "-")")
+    }
+
+    /// Which codecs go into the preferences. HEVC only when enabled here.
+    /// `dropRTX` (host answer to an offer with H.265, so the session will be HEVC) also
+    /// leaves out RTX, RED, ULPFEC and FlexFEC: libwebrtc's H.265 receive path took RTX
+    /// padding for losses and froze until the next keyframe (3 s stalls; a 12 s loopback
+    /// had 2 of them with RTX and none without, 2026-11-28). NACK still works, with
+    /// retransmissions on the video stream itself. H.264 sessions negotiate as before.
+    static func keep(_ name: String, hevc: Bool, dropRTX: Bool) -> Bool {
+        switch name.lowercased() {
+        case HEVCSupport.codecName.lowercased(): hevc
+        case "rtx", "red", "ulpfec", "flexfec-03": !dropRTX
+        default: true
+        }
     }
 
     private func checkChannelsOpen() {
@@ -384,7 +468,7 @@ extension PeerSession: RTCPeerConnectionDelegate {
     }
 
     public func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {
-        // Host side: channels created by the client. Only the two expected labels,
+        // Host side: channels created by the client. Only the expected labels,
         // and only the first of each, are accepted; anything else is closed without
         // ever becoming a message source (security review F-29).
         queue.async {
@@ -404,6 +488,7 @@ extension PeerSession: RTCPeerConnectionDelegate {
         switch ch.label {
         case ChannelLabel.unreliable where unreliable == nil: unreliable = ch
         case ChannelLabel.reliable where reliable == nil: reliable = ch
+        case ChannelLabel.files where files == nil: files = ch
         default: return false
         }
         return true
@@ -434,15 +519,24 @@ extension PeerSession: RTCPeerConnectionDelegate {
 
 extension PeerSession: RTCDataChannelDelegate {
     public func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {
-        queue.async { self.checkChannelsOpen() }
+        queue.async {
+            self.checkChannelsOpen()
+            if dataChannel === self.reliable, self.channelsOpened, self.pc != nil, dataChannel.readyState == .closed {
+                self.delegate?.peerReliableChannelDidClose(self)
+            }
+        }
     }
 
     public func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
         guard buffer.data.count <= ChannelLimits.maxMessageBytes,
               let msg = try? FHChannelMessage(serializedBytes: buffer.data) else { return }
         queue.async {
-            // Only messages from our own two channels count.
-            guard dataChannel === self.reliable || dataChannel === self.unreliable else { return }
+            // Only messages from our own channels count, and file data only on the files channel.
+            if dataChannel === self.files {
+                guard msg.isFileTransfer else { return }
+            } else {
+                guard dataChannel === self.reliable || dataChannel === self.unreliable, !msg.isFileTransfer else { return }
+            }
             self.delegate?.peer(self, didReceive: msg)
         }
     }

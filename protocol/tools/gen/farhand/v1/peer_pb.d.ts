@@ -348,6 +348,13 @@ export declare type DisplayInfo = Message<"farhand.v1.DisplayInfo"> & {
    * @generated from field: string name = 6;
    */
   name: string;
+
+  /**
+   * the host's main display (menu bar)
+   *
+   * @generated from field: bool is_main = 7;
+   */
+  isMain: boolean;
 };
 
 /**

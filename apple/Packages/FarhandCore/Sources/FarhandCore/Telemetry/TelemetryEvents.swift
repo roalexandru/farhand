@@ -155,6 +155,9 @@ public enum TelemetryFeature: String, CaseIterable, Codable, Sendable {
     case checkUpdates = "check_updates"
     case fullscreen
     case clipboardSync = "clipboard_sync"
+    case displaySwitched = "display_switched"
+    case filesSent = "files_sent"
+    case filesReceived = "files_received"
 }
 
 public enum TelemetryErrorCode: String, CaseIterable, Codable, Sendable {

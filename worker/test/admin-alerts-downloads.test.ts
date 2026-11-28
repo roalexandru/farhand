@@ -114,6 +114,7 @@ describe("/admin", () => {
     for (const p of ["/admin", "/admin/", "/admin/app.js", "/admin/api/users", "/admin/api/blocks"]) {
       const r = await raw(`https://farhand.pmnotes.ai${p}`, { headers: { "Cf-Access-Jwt-Assertion": "x.y.z" } });
       expect(r.status, p).toBe(404);
+      expect(r.headers.get("Access-Control-Allow-Origin"), `${p}: admin errors carry no CORS`).toBeNull();
     }
     expect((await raw("https://farhand.pmnotes.ai/admin/api/blocks", { method: "POST", body: "{}" })).status).toBe(404);
     // Half-configured is still closed.

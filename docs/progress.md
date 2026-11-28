@@ -3,6 +3,157 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Security and exploratory testing, and fixes for what it found (2026-11-28)
+
+Everything ran against the test VM and a local `wrangler dev`, never production. Every finding below is fixed and has a test. The Worker changes go live with the next `scripts/deploy-worker.sh`, and the app changes with the next release.
+
+**Bugs found and fixed**
+1. **A large clipboard broke the session's input.**
+   - Repro: on the Mac, copy 100k non-ASCII characters (300 KB of UTF-8, within the old `maxClipboardUTF16`), then press Get Mac clipboard on the client. The text never arrived, and from then on every click and key from the client was lost while the session still showed live. The same happened client → Mac. The host was unaffected.
+   - Found with a one-session bisect that sent each message, then a click. A 200 KB ASCII clipboard was fine.
+   - Cause: libwebrtc's data channel takes messages up to 256 KiB and closes the channel on a bigger one, but the clipboard limit counted UTF-16 units (up to 768 KiB of UTF-8) and `maxMessageBytes` was 1 MiB.
+   - Fix:
+     - `ChannelLimits.maxMessageBytes` is now 256 KiB, and `PeerSession` refuses to send anything bigger (`wireBytes`).
+     - Clipboard text is capped at 240 KiB of UTF-8 (`clipboardFits`) on both sides, with "too long to send" shown to the user.
+     - If `fh-r` closes while the connection is up, the client starts a fresh connection (`peerReliableChannelDidClose`).
+   - Tests: `ChannelRobustnessTests.testOversizedMessageLeavesInputWorking`, `InputValidationTests`.
+2. **After the Mac app restarted mid-session, the recovered session couldn't control the Mac.**
+   - The client recovered in about 4.5 s. Video and the banner came back, but clicks never landed, even 15 s later.
+   - Cause: the relaunched host took the client's ICE-restart offer as a new session and answered from a new DTLS certificate. Media came back on the old connection, but its data channels belonged to the old process.
+   - Fix:
+     - When a restart answer's `a=fingerprint` differs (`ClientSession.hostRestarted`), the client closes the connection and offers again on a fresh one with a new session id (`reconnectFresh`), keeping the frozen frame.
+     - The new offer waits until 1.2 s after the restart offer, because the host refuses offers closer than 1 s apart.
+     - The fix is client-side only, so it also works against hosts already released.
+   - Test: `ChannelRobustnessTests.testHostRestartRecoversWithInput` (a second HostService with the same identity). It fails with the detection disabled and passes with it.
+3. **Terminal on iPhone: only one line of output could be copied** (reported by the user).
+   - Cause: SwiftTerm's iOS selection reaches a word (long press) or a line (triple tap). Extending it needs a drag that starts on an invisible selection end, and the terminal's scroll view takes the drag first.
+   - Fix: a Select Text button in the terminal's top bar opens the output, scrollback included (`getBufferAsData`), in a native text view with selection handles, Select All and Copy, plus Copy All.
+   - Test: the iOS E2E test prints two lines and checks both are in the sheet, then presses Copy All. Debug builds take `-steadyCaret` so XCUITest isn't held up by the blinking caret: its idle waits had added 60 s per step.
+4. **Worker** (found by a separate agent's local checks, each re-run once; covered by `worker/test/hardening.test.ts`):
+   - A JSON `null` (or array, number) body gave 500 instead of 400 on `/auth/token`, `/pairings` and `/auth/apple`. `readJson` now requires an object.
+   - The 16 KiB `readJson` limit counted UTF-16 units, so a 48 KB chunked multibyte body was parsed. It now counts bytes (this was F-35 in `docs/security-review.md`).
+   - `/pair` had no Permissions-Policy. It's now in `SECURITY_HEADERS`.
+   - `/admin` error responses carried CORS headers. They no longer do.
+   - A host could recreate a pairing it had revoked, or pair any device whose key it knew, without the device taking part. Fix:
+     - `POST /pairings` now requires that the client sent a pairing message in this host's open window (the room records it, and it's cleared with the window): 409 `not_pairing`.
+     - Clients can remove a host on their side (`DELETE /pairings/{host}?as=client`), and Forget on iPhone and Mac now calls it (`APIClient.removeHost`).
+   - A window opened with an empty token admitted any guest (the app never does this). The room now refuses such a window, and an empty stored token admits nobody.
+
+**Verified in the real apps** (`scripts/e2e-vm.sh run`, run 20261128-221940; the VM's Farhand built from this tree):
+- Mac suite: 11 of 11 passed (pairing 2.6 s, first frame 1.3 s, LAN direct).
+- Probe suite: 11 of 11 passed. That includes test10: after Farhand quits and relaunches mid-session, the session recovers by itself and a click lands.
+- iOS suite: passed, including Select Text. The script flagged it failed only because its "skipped" check matched a build-tool line; that check now matches test results only.
+- `scripts/test-all.sh`: all passed (240 vectors, Worker 130 tests, FarhandCore 176, FarhandClient 81, FarhandHost 71, Swift ↔ Worker pairing and session, both apps 0 warnings).
+
+**Controls that held**
+- **Worker:** 66 bad-token requests all got 401. A device sees only its own data. `/ice` gave STUN only when unpaired and 429 on the 11th call. `/admin` gives 403 with Access configured and 404 without. `/downloads` can't leave its prefix through `..` or `%2e%2e`. The room gives 403 to unpaired devices and 429 on the 7th guest join.
+- **Host (`FarhandVMProbeTests`, new, `--suite probe`):**
+  - A completed invite can't be reused ("The pairing code expired").
+  - Unpaired and revoked devices are refused.
+  - Pause ends the session and refuses new ones.
+  - The banner shows for terminal sessions.
+  - Hostile input doesn't crash the host or break input, and typing is capped at 4096.
+  - Hidden, right-to-left-override, empty and emoji file names arrive safe.
+  - A 32 MB file arrives intact.
+  - A second session replaces the first.
+
+**Test harness fixes:**
+- **Signing:** `e2e-vm.sh` re-signs the app and agent at every install. An unsigned rebuild had made the VM's Farhand lose its permission grants.
+- **Worker state:** each run gets a fresh temporary Worker state, because the 10 registrations an hour per IP carried over between runs.
+- **Tunnel:** the SSH tunnel reconnects.
+- **Pacing:** every session start is paced, 1.5 s apart, to respect the host's 1 s minimum.
+- **Suites:** each suite filters its own class.
+
+## On-demand end-to-end tests: VM host, Mac and iOS Simulator clients (2026-11-28)
+
+`scripts/e2e-vm.sh run` runs the checks from the regression run below automatically, against the real apps built from this tree. It isn't in `test-all.sh`: it needs the test VM, and it drives the VM's mouse and keyboard. `docs/verification.md` has the details.
+
+- **`apple/E2E`** (new SwiftPM package; pins match FarhandCore):
+  - **FarhandE2EAgent** runs in the VM as a LaunchAgent and answers HTTP on the guest's loopback only. Through Accessibility it does what a person at the Mac would:
+    - presses Copy link and types the code, revokes devices, turns Pause off;
+    - records clicks, scrolls and typing in a target window;
+    - reads the clipboard and ~/Downloads, and spots the Force Quit window and the amber banner.
+  - It types only after checking that the focused element is the pairing code field.
+  - **FarhandVMTests:** 11 tests with FarhandCore as the client.
+- **`apple/Apps/iOSUITests`:** one XCUITest through the iOS app's UI. It pairs, taps, types, ends the session, runs a terminal command and revokes.
+- **Rate limits:** the suite respects the host's 6-sessions-a-minute limit (F-29) and the Worker's `/ice` limit (F-08). It paces itself instead of loosening them.
+
+Full run from a stopped VM, including the build: **all passed, 6 min 46 s**. Logs are in `docs/evidence/e2e/20261128-210921/`.
+
+| Suite | Result |
+|---|---|
+| Mac client, 11 tests | ✅ 70.5 s (about 55 s of it is pacing). Pairing 2.5 s (a wrong code refused first), first frame 1225 ms, route `lan`/direct, 700 KB upload in 84 ms, End to banner gone 81 ms. Also: clicks within 3 pt, HID and Unicode typing, ⌘⌥Esc → Force Quit, clipboard both ways, files both ways (SHA-256 checked; quarantine on the Mac), clipboard image, "Allow file transfer" off refused, terminal-only session, ⌃⌥⌘. pauses the host, revoke |
+| iOS client (Simulator), 1 test | ✅ 210 s, of which about 180 s is XCUITest waiting for the app to go idle during live video. The tap aimed at (960, 298) landed at (960, 298) |
+
+Problems found while building the suite (all in the test setup; no app changes needed):
+- **The menu bar popup:** SwiftUI's MenuBarExtra ignores AXPress on its status item, so the agent clicks it instead.
+- **Activation:** a LaunchAgent can't bring its own windows to the front, so the agent's target window floats above other windows.
+- **Stray keystrokes:** before the focus check existed, the code once went into a Finder rename. That opened an admin prompt, which was cancelled; kb.txt was unchanged.
+- **Leftover modifiers:** after the ⌃⌥⌘. shortcut, modifier flags carried over into the next synthesized click (a ⌘-click drags a menu bar item). Clicks now set empty flags.
+- **The Simulator on BotDisk:** a test run loads the app's frameworks from DerivedData, and on the external volume the app hung in dyld at launch. DerivedData for these runs now lives on the home volume. With the result bundle and diagnostics on BotDisk, xcodebuild also sat about 9 minutes after the test finished.
+
+## Regression run: VM host + iOS Simulator client (2026-11-28)
+
+Current tree (unreleased: files, displays, HEVC, ⌘⌥Esc fix). Host: Debug build in the test VM (macOS 27.2.1, `/Volumes/BotDisk/FarhandVM`). Client: Debug iOS app in the iPhone 18 Pro Simulator. Signaling: local `wrangler dev`, never production.
+
+| Check | Result |
+|---|---|
+| Pairing (invite link, SAS typed on the Mac) | ✅ SAS matched, both sides list each other |
+| Session start, video | ✅ route `lan`, est. latency 38–39 ms, 1920x1080; H.264 (HEVC needs hardware VT on both ends, which the VM/Simulator lack, so this run exercised the fallback) |
+| Tap → click (touch mode) | ✅ clicked Allow on two macOS dialogs |
+| Keyboard text | ✅ "Farhand regression 123!" exact in TextEdit |
+| ⌘⌥Esc from the extra-keys row | ✅ Force Quit Applications opened |
+| Clipboard Mac → phone / phone → Mac | ✅ both strings arrived exactly |
+| File phone → Mac (Send Photos) | ✅ ~/Downloads, `com.apple.quarantine` = `0081;…;Farhand;…`, 3000x2002 like the original |
+| File Mac → phone (Get What's Copied) | ✅ Documents, SHA-256 matches |
+| "Nothing is copied" notice | ✅ shown when the Mac clipboard is empty |
+| Display picker | ✅ hidden with one display (by design, `displays.count > 1`) |
+| End | ✅ overlay and capture indicators gone on the Mac |
+| Terminal-only session | ✅ login shell, commands run |
+| Revoke on the Mac | ✅ phone gets "This device isn't paired with …" |
+
+Found (none are regressions from this change):
+- iOS home keeps showing the trust-store warning ("…was changed outside Farhand… until you pair again") after a successful re-pair: `TrustStore.currentProblem` only clears on `reload()`.
+- Send Photos sends the picker's re-encoded copy (1.48 MB vs 1.85 MB original, same pixels): `photosPicker` uses the default `.automatic` encoding.
+- A terminal command touching ~/Downloads blocks on the Mac's "Farhand would like to access Downloads" prompt, which a remote user can't answer.
+- Not Farhand: the Simulator typing tool once repeated "-" until ctrl-C; a retype was clean.
+
+## Fix: ⌘⌥Esc from a client now opens Force Quit; test VM (2026-11-28)
+
+Not released yet.
+
+- **Symptom (user, from the iPhone):** ⌘ + ⌥ + esc in a session did nothing on the Mac.
+- **Measured in a macOS 27.2.1 VM** (Virtualization framework, on BotDisk; see `/Volumes/BotDisk/FarhandVM/README.md`):
+  - ⌘⌥Esc from the VM's hardware keyboard opens Force Quit.
+  - The same keys through FarhandHost's `InputInjector` (Post Event granted, `CGPreflightPostEventAccess() == true`) do nothing.
+  - Variants tried, all ignored: session tap, a private event source, a single flagged Esc.
+  - Control: ⌘Space through the same path opens Spotlight, so injection works and only Force Quit refuses synthetic keys.
+- **Fix (`ForceQuitPanel`, FarhandHost):** when Esc arrives with exactly ⌘ and ⌥ held, the host doesn't post it.
+  - It activates Finder and presses the Apple menu's Force Quit… item through Accessibility. The item is matched by its ⌘⌥Esc shortcut, so it works in every language.
+  - Finder rather than the front app, because a hung app's menus don't answer.
+  - The modifiers still go through and are released. ⌘⌥⇧Esc, ⌘Esc and plain Esc are unchanged.
+- **Evidence:**
+  - `InputInjectorTests.testCommandOptionEscapeOpensForceQuit` and `testForceQuitMenuItemMatchesOnShortcut`.
+  - In the VM with the real `InputInjector`: Force Quit Applications opens (39 ms in the prototype), also with TextEdit frozen in front (SIGSTOP), where it lists TextEdit.
+  - Host-only; no iPhone update needed. Needs a Mac release to reach the installed host.
+
+## Files both ways, display switching, HEVC and sharper still text (2026-11-28)
+
+Not released yet. The user asked for items 6 (several monitors), 7 (sharper text) and 1 (file transfer, both ways) from the competitive review.
+
+- **File transfer (README §6 Files):** new `fh-f` channel (reliable, ordered), `FileOffer → FileChunk (≤64 KiB) → FileEnd{sha256}`, receiver echoes `FileEnd` as the confirmation, `FileCancel` either way, odd/even ids per side. Partial `.part` files are renamed only after size and hash match and are deleted when a transfer fails or the session ends. Sender paces on `bufferedAmount` (1 MiB / 256 KiB). Limits: 16 GiB per file, 64 MiB for clipboard images, 8 incoming at once.
+  - **Mac host:** received files go to ~/Downloads (the Dock stack bounces); a client's image lands on the clipboard; `FileRequest` sends what is copied (files › image › text). Setting **Allow file transfer** (default on); off → `HostFeatures.files = false` and offers are refused.
+  - **iPhone/iPad:** Send Files (Files picker), Send Photos, Send Clipboard, Get What's Copied on the Mac, drag and drop onto the session; received files land in Documents (visible in Files › On My iPhone › Farhand) and can be shared from the menu. Progress pill with cancel.
+  - **Mac client:** drop files onto the remote window, Send Files…, Send Clipboard, Get What's Copied There, Show Received in Finder.
+- **Security:** received files are quarantined (`com.apple.quarantine`, agent "Farhand") before they get their name, so Gatekeeper checks them on first open, as with a browser download. No file transfer or `FileRequest` in terminal-only or paused sessions (they never get the clipboard either). Names are reduced to their last path component; nothing is written outside the incoming folder. Only an already paired, signed peer can open `fh-f`, and it can already drive the Mac.
+- **Displays (README §6 Displays):** the host sends `DisplayList` (main display first, then left to right, mirrors left out) when channels open and on plug/unplug; `SelectDisplay` moves capture without using up the restart budget. Display picker on iPhone (options menu) and Mac (toolbar menu). A missing preferred display falls back to the main one.
+- **HEVC:** the pinned WebRTC (stasel 158.0.0) packetizes H.265 but has no Apple encoder/decoder for it, so `HEVC.swift` adds VideoToolbox ones (realtime, Main, no reordering, parameter sets on keyframes, NV12 full range out). Offered first when both ends have hardware HEVC; setting **Use HEVC video** on Mac and iOS. RTX, RED and FEC are left out with HEVC: a 12 s probe showed **3 s freezes** (gaps 243, 3018, 3017 ms, 251 frames) with RTX, **none** without (≈700 frames, only a ≈200 ms warm-up gap); H.264 alone: 724 frames, no gaps.
+- **Still-screen refinement (`StillRefinePolicy`):** when the capture repeats the same buffer, the encoder caps the max QP (30, then 24; 32/28 under 2 Mbps), then restores on motion.
+  - Measured after scrolling dense text then holding still (`HEVCCodecTests.scrollThenStill`, real-time paced): **8 Mbps 22.4 → 39.5 dB PSNR, 3 Mbps 19.9 → 41.0 dB**; worst refined frame 361–395 KB.
+- **Mixed versions (no change for existing setups):** the client still offers RTX/RED/ULPFEC; only a host answering an offer with H.265 leaves them out, so a new app with a 0.1.8 peer, or HEVC turned off, negotiates H.264 exactly as before (`CodecNegotiationTests`: answer SDP has rtx for H.264, no rtx/red/ulpfec for H.265). A 0.1.8 host closes the unknown `fh-f` channel without affecting the session, and sends no `HostFeatures`, so file and display items stay hidden.
+- **4:4:4 chroma: not done.** Capture, WebRTC buffers and the Metal renderer are NV12 4:2:0 end to end; it would need a different pixel path and a profile libwebrtc doesn't negotiate.
+- **Evidence:** loopback HEVC session: first frame 81–378 ms, 55–58 fps, codec `video/H265`. File upload over loopback **358 Mbit/s** on an idle machine (36 Mbit/s while the rest of the suite was building in parallel). New tests: `HEVCCodecTests`, `FileNameTests`, `FileTransferLoopbackTests` (both ways + clipboard, refused when off, partial dropped at session end), `DisplayTargetTests`, `HostFilesTests`. Real-device checks (phone ↔ Mac files, two monitors, HEVC on the iPhone) are still to do: steps in docs/verification.md.
+
 ## Direct paths before the relay: IPv6, router port mapping, path label (2026-11-28)
 
 - **Released:** Worker deployed first (version 33439b6a, smoke test OK) so `session_quality.route` is accepted; Mac **0.1.8 (68)** published with `PUBLISH=1` (all live URLs verified); iPhone **0.1.8 (68)** uploaded to TestFlight ("Upload succeeded").

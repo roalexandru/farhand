@@ -58,6 +58,10 @@ private struct GeneralSettings: View {
                     SettingLabel("Allow terminal access", symbol: "terminal.fill", color: Color(hex: 0x3A3F47),
                                  detail: "Paired devices can open a shell on this Mac with your user account's access. The amber indicator shows while one is open.")
                 }
+                Toggle(isOn: $host.allowFileTransfer) {
+                    SettingLabel("Allow file transfer", symbol: "doc.on.doc.fill", color: .blue,
+                                 detail: "Paired devices can send files to your Downloads folder and fetch what you copied on this Mac (files, an image or text) during a session.")
+                }
                 LabeledContent {
                     Text(host.hotkeyProblem == nil ? GlobalHotkey.displayString : "Unavailable")
                         .font(Theme.mono(13))
@@ -179,6 +183,7 @@ private struct RemoteControlSettings: View {
     @AppStorage("client.swapCtrlCmd") private var swapCtrlCmd = false
     @AppStorage("client.passSystemShortcuts") private var passSystemShortcuts = false
     @AppStorage("client.forceRelay") private var forceRelay = false
+    @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = true
 
     var body: some View {
         Form {
@@ -202,10 +207,14 @@ private struct RemoteControlSettings: View {
                     SettingLabel("Always use relay server", symbol: "arrow.triangle.branch", color: .orange,
                                  detail: "Slower. Only for troubleshooting connections.")
                 }
+                Toggle(isOn: $useHEVC) {
+                    SettingLabel("Use HEVC video", symbol: "textformat.size", color: .teal,
+                                 detail: "Sharper text at the same bandwidth. Off: sessions to and from this Mac use H.264.")
+                }
             } header: {
                 Text("Advanced")
             } footer: {
-                footer("Normally this Mac connects straight to the other one and uses the encrypted relay only when it has to. Applies the next time you connect.")
+                footer("Normally this Mac connects straight to the other one and uses the encrypted relay only when it has to. Settings here apply the next time you connect.")
             }
         }
         .formStyle(.grouped)

@@ -1,0 +1,221 @@
+import E2EProtocol
+@testable import FarhandCore
+import Foundation
+import XCTest
+
+/// End-to-end against the real Farhand Mac app running in the test VM: this process is
+/// the client (FarhandCore, as the apps use it), FarhandE2EAgent in the VM observes the
+/// Mac and plays the person at it. Tests run in name order and share one pairing.
+///
+/// Run with scripts/e2e-vm.sh (it starts the VM, wrangler dev and the tunnels). Skipped
+/// unless FARHAND_E2E_AGENT (e.g. http://127.0.0.1:8790) and FARHAND_WORKER_URL are set.
+final class FarhandVMTests: VMTestCase {
+    // MARK: Tests
+
+    /// QR pairing through the real Pair a Device window: a wrong code is refused, the
+    /// right one pairs.
+    func test01_pairing() throws {
+        try pairThroughMacUI(wrongCodeFirst: true)
+    }
+
+    /// Video arrives, the banner shows while controlled, displays are listed, and the path
+    /// is direct.
+    func test02_videoAndDisplays() throws {
+        let t0 = Date()
+        let (s, rec) = try sharedSession()
+        print("METRIC e2e first_frame_ms=\(Int(s.timings.firstFrameMs ?? Date().timeIntervalSince(t0) * 1000))")
+        let list = try XCTUnwrap(rec.displayList)
+        XCTAssertGreaterThanOrEqual(list.displays.count, 1)
+        XCTAssertTrue(list.displays.contains { $0.displayID == list.currentDisplayID })
+        let f = try XCTUnwrap(rec.features)
+        XCTAssertTrue(f.files)
+        XCTAssertTrue(f.displaySelect)
+        try waitFor(5, "amber banner on the Mac") { (try agent.call(AgentAPI.Path.farhand) as FarhandState).bannerVisible }
+        try waitFor(10, "route in stats") { rec.stats.route != .unknown }
+        print("METRIC e2e route=\(rec.stats.route.rawValue) path=\(rec.stats.path.rawValue)")
+        XCTAssertNotEqual(rec.stats.route, .relay, "VM and host share a network: the path should be direct")
+        let frames = rec.counter.frames
+        _ = try agent.call(AgentAPI.Path.targetShow, as: TargetState.self) // changes the screen
+        try waitFor(5, "more frames after the screen changed") { rec.counter.frames > frames }
+    }
+
+    /// Left, double and right clicks land where they were aimed; scrolling scrolls.
+    func test03_pointer() throws {
+        let (s, rec) = try sharedSession()
+        let target: TargetState = try agent.call(AgentAPI.Path.targetShow)
+        let (x, y) = (target.pad.midX, target.pad.midY)
+
+        try click(s, rec, at: x, y)
+        let first = try wait(5, "click at the Mac") { () -> Click? in
+            (try agent.call(AgentAPI.Path.targetState) as TargetState).clicks.first
+        }
+        XCTAssertEqual(first.button, 0)
+        XCTAssertEqual(first.x, x, accuracy: 3, "click x")
+        XCTAssertEqual(first.y, y, accuracy: 3, "click y")
+
+        try click(s, rec, at: x + 100, y, count: 2)
+        try waitFor(5, "double click") {
+            (try agent.call(AgentAPI.Path.targetState) as TargetState).clicks.contains { $0.count == 2 && $0.button == 0 }
+        }
+        try click(s, rec, at: x - 100, y, button: .right)
+        let right = try wait(5, "right click") { () -> Click? in
+            (try agent.call(AgentAPI.Path.targetState) as TargetState).clicks.first { $0.button == 1 }
+        }
+        XCTAssertEqual(right.x, x - 100, accuracy: 3)
+
+        s.send(Channel.scroll(dx: 0, dy: 0, phase: .began))
+        for _ in 0..<6 { s.send(Channel.scroll(dx: 0, dy: -40, phase: .changed)); pump(0.02) }
+        s.send(Channel.scroll(dx: 0, dy: 0, phase: .ended))
+        try waitFor(5, "scroll at the Mac") { (try agent.call(AgentAPI.Path.targetState) as TargetState).scrollY != 0 }
+    }
+
+    /// HID keys (with Shift and Return) and Unicode text input reach the focused text view.
+    func test04_keyboard() throws {
+        let (s, rec) = try sharedSession()
+        let target: TargetState = try agent.call(AgentAPI.Path.targetShow)
+        try click(s, rec, at: target.pad.midX, target.pad.midY) // the agent's window is key
+        pump(0.3)
+        key(s, 0x0B) // h
+        key(s, 0x0C) // i
+        s.send(Channel.key(usage: 0xE1, down: true, modifiers: 0x02)) // LShift
+        key(s, 0x1E, modifiers: 0x02) // 1 → !
+        s.send(Channel.key(usage: 0xE1, down: false, modifiers: 0))
+        key(s, 0x28) // Return
+        s.send(Channel.text("Grüße ✓ 日本"))
+        let expected = "hi!\nGrüße ✓ 日本"
+        try waitFor(5, "typed text at the Mac") { (try agent.call(AgentAPI.Path.targetState) as TargetState).text == expected }
+    }
+
+    /// ⌘⌥Esc opens Force Quit Applications on the Mac (synthesized ⌘⌥Esc is ignored by
+    /// macOS; InputInjector opens it another way).
+    func test05_forceQuit() throws {
+        let (s, _) = try sharedSession()
+        s.send(Channel.key(usage: 0xE3, down: true, modifiers: 0x08))  // LGUI
+        s.send(Channel.key(usage: 0xE2, down: true, modifiers: 0x0C))  // LAlt
+        key(s, 0x29, modifiers: 0x0C)                                   // Esc
+        s.send(Channel.key(usage: 0xE2, down: false, modifiers: 0x08))
+        s.send(Channel.key(usage: 0xE3, down: false, modifiers: 0))
+        try waitFor(8, "Force Quit window") { (try agent.call(AgentAPI.Path.forceQuit) as Flag).value }
+        XCTAssertTrue((try agent.call(AgentAPI.Path.forceQuitClose) as Flag).value, "Force Quit closes")
+    }
+
+    /// Text clipboard both ways.
+    func test06_clipboard() throws {
+        let (s, rec) = try sharedSession()
+        let toMac = "e2e to Mac \(UUID().uuidString.prefix(8)) — ✓"
+        s.send(Channel.clipboard(toMac))
+        try waitFor(5, "clipboard at the Mac") { (try agent.call(AgentAPI.Path.pasteboard) as PasteboardState).text == toMac }
+
+        let fromMac = "e2e from Mac \(UUID().uuidString.prefix(8))"
+        try agent.post(AgentAPI.Path.pasteboardSet, PasteboardSet(text: fromMac))
+        s.requestHostClipboard()
+        try waitFor(5, "clipboard from the Mac") { rec.clipboardTexts.contains(fromMac) }
+    }
+
+    /// Files both ways (checked by SHA-256, quarantined on the Mac) and a clipboard image.
+    func test07_files() throws {
+        try agent.post(AgentAPI.Path.downloadsClear, Prefix(prefix: "e2e-"))
+        let (s, rec) = try sharedSession()
+
+        // Client → Mac: lands in ~/Downloads, intact and quarantined.
+        let id = UUID().uuidString.prefix(8)
+        let name = "e2e-up-\(id).bin"
+        var bytes = [UInt8](repeating: 0, count: 700_000)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let data = Data(bytes)
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try data.write(to: local)
+        let t0 = Date()
+        s.sendFiles([local])
+        let got = try wait(30, "upload in the Mac's Downloads") { () -> FileInfo? in
+            (try agent.call(AgentAPI.Path.downloads, Prefix(prefix: "e2e-up-\(id)")) as [FileInfo]).first
+        }
+        print("METRIC e2e upload_700k_ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+        XCTAssertEqual(got.size, data.count)
+        XCTAssertEqual(got.sha256, sha256Hex(data))
+        XCTAssertNotNil(got.quarantine, "received files are quarantined")
+        try waitFor(5, "sent event") { rec.files.contains { if case .sent(name, _, _) = $0 { true } else { false } } }
+
+        // Mac → client: a copied file, fetched with FileRequest.
+        let made: FileInfo = try agent.call(AgentAPI.Path.filesMake, MakeFile(name: "e2e-down-\(id).bin", size: 300_000))
+        try agent.post(AgentAPI.Path.pasteboardSet, PasteboardSet(file: made.path))
+        s.requestHostClipboard()
+        let url = try wait(30, "file from the Mac") { () -> URL? in
+            for e in rec.files { if case .receivedFile(let u, "e2e-down-\(id).bin", _, _) = e { return u } }
+            return nil
+        }
+        XCTAssertEqual(sha256Hex(try Data(contentsOf: url)), made.sha256)
+
+        // A clipboard image goes on the Mac's pasteboard, not into Downloads.
+        s.sendClipboard(makePNG(width: 64, height: 48), name: "e2e.png", mimeType: "image/png")
+        try waitFor(10, "image on the Mac's pasteboard") {
+            (try agent.call(AgentAPI.Path.pasteboard) as PasteboardState).imageSize == [64, 48]
+        }
+        try agent.post(AgentAPI.Path.downloadsClear, Prefix(prefix: "e2e-"))
+    }
+
+    /// With "Allow file transfer" off, the Mac refuses an offer and nothing is written.
+    func test08_fileTransferOff() throws {
+        endShared()
+        try agent.post(AgentAPI.Path.defaults, DefaultValue(key: "host.allowFileTransfer", bool: false))
+        defer { try? agent.post(AgentAPI.Path.defaults, DefaultValue(key: "host.allowFileTransfer", bool: true)) }
+        pump(1)
+        let (s, rec) = try connect()
+        XCTAssertEqual(rec.features?.files, false, "a new session is told files are off")
+        let name = "e2e-refused-\(UUID().uuidString.prefix(8)).bin"
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try Data(repeating: 7, count: 10_000).write(to: local)
+        s.sendFiles([local])
+        try waitFor(10, "offer refused") {
+            rec.files.contains { if case .failed(name, _, _, true) = $0 { true } else { false } }
+        }
+        pump(1)
+        XCTAssertTrue((try agent.call(AgentAPI.Path.downloads, Prefix(prefix: name)) as [FileInfo]).isEmpty)
+    }
+
+    /// A terminal-only session runs a shell command; files are not offered.
+    func test09_terminal() throws {
+        let (s, rec) = try connect(terminalOnly: true)
+        XCTAssertEqual(rec.features?.files, false)
+        s.send(Channel.terminalOpen(cols: 100, rows: 30))
+        pump(0.5)
+        for m in Channel.terminalInputs(Data("echo e2e-$((6*7))\n".utf8)) { s.send(m) }
+        try waitFor(10, "command output") { rec.terminalOutput.contains("e2e-42") }
+        for m in Channel.terminalInputs(Data("exit\n".utf8)) { s.send(m) }
+        try waitFor(5, "terminal exit") { rec.messages.contains { if case .terminalExit? = $0.kind { true } else { false } } }
+    }
+
+    /// End stops the session and the banner; the emergency shortcut ends one from the Mac.
+    func test10_endAndHotkey() throws {
+        var (s, rec) = try connect()
+        try waitFor(5, "banner") { (try agent.call(AgentAPI.Path.farhand) as FarhandState).bannerVisible }
+        let t0 = Date()
+        s.end()
+        try waitFor(3, "banner gone after End") { !(try agent.call(AgentAPI.Path.farhand) as FarhandState).bannerVisible }
+        print("METRIC e2e end_to_banner_gone_ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+
+        (s, rec) = try connect()
+        try agent.post(AgentAPI.Path.hotkeyEnd)
+        try waitFor(5, "session ended by ⌃⌥⌘.") { rec.isOver }
+        if case .ended(let reason)? = rec.phase { XCTAssertEqual(reason, .hotkey) }
+        try waitFor(3, "banner gone after the hotkey") { !(try agent.call(AgentAPI.Path.farhand) as FarhandState).bannerVisible }
+        let menu: Texts = try agent.call(AgentAPI.Path.unpause)
+        XCTAssertTrue(menu.texts.contains("Stopped by emergency shortcut"), "the menu says why: \(menu.texts.prefix(3))")
+        try waitFor(5, "host ready again after turning Pause off") {
+            (try agent.call(AgentAPI.Path.menu) as Texts).texts.first == "Ready"
+        }
+        _ = s
+    }
+
+    /// Revoking on the Mac ends the live session and removes the Mac from the client's list.
+    func test11_revoke() throws {
+        let p = try requirePaired()
+        let (_, rec) = try connect()
+        let revoked: Names = try agent.call(AgentAPI.Path.revoke, Names(names: [Self.clientName]))
+        XCTAssertEqual(revoked.names, [Self.clientName])
+        try waitFor(5, "session ended by revoke") { rec.isOver }
+        let hosts = try runBlocking { try await p.api.hosts() }
+        XCTAssertFalse(hosts.contains { $0.deviceID == p.host.deviceID }, "a revoked client no longer sees the Mac")
+        paired = nil
+    }
+}

@@ -55,8 +55,9 @@ JSON over HTTPS. Errors are `{ "error": "<code>", "message": "..." }` with an HT
 | `POST /auth/apple` | Bearer | `{ identity_token }` → `{ user_id }`. Links this device to the Apple account. Optional. |
 | `GET /hosts` | Bearer (client) | → `{ hosts: [{ device_id, name, platform, online, last_seen_ms, ed25519_public }] }` for hosts paired with this device |
 | `GET /pairings` | Bearer (host) | → `{ clients: [{ device_id, name, platform, paired_at_ms, last_seen_ms }] }` |
-| `POST /pairings` | Bearer (host) | `{ client_device_id, client_ed25519_public, client_name, client_platform }` → `{ ok }`. Call this after the user approves a pairing. `client_ed25519_public` is required and must be the key the server registered for that device (400 if missing, 409 on mismatch). |
-| `DELETE /pairings/{client_device_id}` | Bearer (host) | → `{ ok }`. Revokes the pairing and drops the client's live socket immediately. |
+| `POST /pairings` | Bearer (host) | `{ client_device_id, client_ed25519_public, client_name, client_platform }` → `{ ok }`. Call this after the user approves a pairing. `client_ed25519_public` is required and must be the key the server registered for that device (400 if missing, 409 `key_mismatch` on mismatch). The client must also have sent a pairing message in this host's currently open pairing window (409 `not_pairing` otherwise), so a host can't pair a device, or undo its revoke, on its own; register the pairing before closing the window. |
+| `DELETE /pairings/{client_device_id}` | Bearer (host) | → `{ ok, revoked }`. Revokes the pairing and drops the client's live socket immediately. |
+| `DELETE /pairings/{host_device_id}?as=client` | Bearer (client) | → `{ ok, revoked }`. The client forgets a host: its pairing with that host is removed on the server. |
 | `GET /ice` | Bearer | → `{ ice_servers: [{ urls, username?, credential? }], force_relay, ttl_seconds }` |
 | `GET /rooms/{host_device_id}/ws` | Bearer | WebSocket upgrade (§3) |
 
@@ -116,7 +117,7 @@ The client must check that `deviceId(k) == h`. The host must check all of the fo
 - `host_device_id` is its own ID.
 - The nonce is 16 bytes.
 
-**Window token.** `window_token = SHA-256(utf8("farhand/v1/pairing-window") || 0x00 || invite_secret)[0..16]`. The host sends it in `PairingWindow`; a guest derives it from the scanned invite and sends it, hex-encoded, in the `X-Farhand-Window` header when joining. Devices that don't hold the invite therefore can't occupy the room's guest slots. The token reveals nothing usable about the secret (one-way, 128-bit secret). The invite (and its window) lasts 120 s; a pending confirmation extends the window by up to 120 s so the result can still be delivered.
+**Window token.** `window_token = SHA-256(utf8("farhand/v1/pairing-window") || 0x00 || invite_secret)[0..16]`. The host sends it in `PairingWindow`, and a window can't be opened without one (error 400); a guest derives it from the scanned invite and sends it, hex-encoded, in the `X-Farhand-Window` header when joining. Devices that don't hold the invite therefore can't occupy the room's guest slots. The token reveals nothing usable about the secret (one-way, 128-bit secret). The invite (and its window) lasts 120 s; a pending confirmation extends the window by up to 120 s so the result can still be delivered.
 
 **SAS (short authentication string):**
 
@@ -152,11 +153,11 @@ The client always makes the offer. One connection attempt runs as follows:
 
 The SDP carries the DTLS certificate fingerprint. Because the SDP is signed, the signaling server can't substitute its own certificate, so it can't MITM the media or data channels. Vectors: `peer-messages.json`. The vectors include tampered SDP, a flipped signature bit, an impostor key, an unpaired sender, a revoked sender, the wrong recipient, a stale timestamp, and a replay.
 
-To recover from a network change, the client sends a new offer with `ice_restart=true` and the same `session_id`. The host keeps the session (and the last frame stays on the client's screen) for up to 30 s while waiting.
+To recover from a network change, the client sends a new offer with `ice_restart=true` and the same `session_id`. The host keeps the session (and the last frame stays on the client's screen) for up to 30 s while waiting. If the host app restarted in the meantime, it has no such session and answers the offer as a new one, from a new DTLS certificate. Media would come back on the old connection, but its data channels belonged to the old process and never reopen. So when the answer to a restart carries a different `a=fingerprint` than the connection had, the client closes that connection and sends a fresh offer (`ice_restart=false`) on a new connection with a new `session_id`, more than 1 s after the restart offer (the host's per-peer offer spacing).
 
 ## 6. Data channels
 
-Every message is one `ChannelMessage`.
+Every message is one `ChannelMessage`, at most 256 KiB serialized (the SCTP max-message-size that libwebrtc negotiates; it closes a channel that is handed a bigger message). Senders must check the size first and never send a bigger one: a closed `fh-r` silently ends all input. `Clipboard` text is at most 240 KiB of UTF-8, so a sender refuses longer text (the apps say it's too long) and a receiver drops it.
 
 - **Pointer.** Positions are absolute and normalized to the captured display: `x, y ∈ [0,1]`, origin top-left. `PointerMove` goes on `fh-u` with a `seq` (serial-number arithmetic, RFC 1982). The host drops moves that aren't newer than the last one it applied. Buttons repeat the position, and `click_count` gives double or triple clicks.
 - **Scroll.** Deltas are in host points. Positive `dy` scrolls content down. The client applies natural or reversed direction before sending. `phase` carries trackpad gesture phases, and `NONE` means a discrete wheel tick.
@@ -164,6 +165,22 @@ Every message is one `ChannelMessage`.
 - **Ctrl↔⌘.** With `SessionOptions.swap_ctrl_cmd`, the host swaps `0xE0↔0xE3` and `0xE4↔0xE7`, and the matching modifier bits.
 - **ReleaseAll.** Send it on focus loss and before ending the session.
 - **Host → client.** The host sends `DisplayInfo` (also after resolution changes), `CursorPosition` (when the cursor moves locally) and `HostStatus`.
+- **HostFeatures** (host → client, once the channels open, again when a setting changes): `files` (accepts file transfer on `fh-f`) and `display_select` (accepts `SelectDisplay`). A host that predates a field leaves it false; clients hide that feature.
+
+### Displays
+
+The host sends `DisplayList{displays, current_display_id}` when the channels open and whenever a display is plugged in, unplugged or resized. Each `DisplayInfo` has `is_main` for the display with the menu bar; mirrored displays are left out. `SelectDisplay{display_id}` (client → host) moves capture to that display: the host answers with `DisplayInfo` and a new `DisplayList` once the stream runs there, and ignores unknown ids. From then on pointer coordinates are normalized to the new display. If the chosen display disappears, the host falls back to the main display.
+
+### Files
+
+File transfer uses a third channel, `fh-f` (reliable, ordered), so bulk data never waits in front of input on `fh-r`. Clients create it with the other two; a host that doesn't know it closes it. Only `FileOffer`, `FileChunk`, `FileEnd`, `FileCancel` and `FileRequest` may travel on it, and they travel nowhere else.
+
+- **Sending** (either direction): `FileOffer{id, name, size, mime_type, purpose, index, count}`, then `FileChunk{id, offset, data}` in order (at most 64 KiB each, `offset` = bytes so far), then `FileEnd{id, sha256}`. Clients use odd ids, hosts even ones. Senders stop reading while the channel has more than 1 MiB queued and resume below 256 KiB.
+- **Receiving:** the receiver strips the name to its last path component (no control or bidi characters, no leading dots), saves to a hidden `.part` file next to the destination and keeps it only if size and SHA-256 match. It then echoes the `FileEnd` back as the confirmation. `FileCancel{id, reason}` from the receiver refuses or aborts a file (turned off, too big, no space, damaged); from the sender it stops sending. Partial files are deleted when a transfer fails or the session ends.
+- **Purpose:** `SAVE` files go to the Mac's Downloads folder, or to the app's Documents on iPhone/iPad (Files › On My iPhone › Farhand). `CLIPBOARD` data (an image, at most 64 MiB) is put on the receiver's clipboard instead.
+- **`FileRequest`** (client → host): "send me what is copied on the Mac". Copied files come back as `SAVE` offers, a copied image as a `CLIPBOARD` offer, copied text as `Clipboard` on `fh-r`, and nothing copied as `FileCancel{id: 0, reason}`.
+- Hosts ignore file messages in terminal-only and paused sessions (as they ignore `Clipboard`). The Mac marks received files as downloaded (quarantine), so Gatekeeper checks them before they first open.
+- Hosts accept files of up to 16 GiB, at most 8 at once. A host with file transfer turned off sends `HostFeatures.files = false` and refuses offers and requests with `FileCancel`.
 
 ### Terminal
 
@@ -182,7 +199,7 @@ Vectors: the `terminal_*` cases in `channel-messages.json` and `offer_terminal_o
 
 ## 7. Video
 
-The video is one H.264 track (profile constrained-baseline or high, `packetization-mode=1`). It has no B-frames, and the host sends a keyframe on PLI/FIR or `KeyframeRequest`. The host sizes the stream from `VideoQuality`: `HIGH` is native resolution at up to 60 fps, `BALANCED` is at most 1920 px wide, and `LOW` is at most 1280 px wide at 30 fps. Audio is not part of v1.
+The video is one track, H.265 (HEVC, Main profile, RFC 7798 packetization) when both ends have hardware HEVC, otherwise H.264 (profile constrained-baseline or high, `packetization-mode=1`). Apple clients put H.265 first in their offer. A host answering an offer that has H.265 leaves out RTX, RED and ULPFEC (libwebrtc's H.265 receive path stalls on RTX padding; NACK retransmits on the video stream itself); H.264 sessions negotiate them as before. It has no B-frames, and the host sends a keyframe on PLI/FIR or `KeyframeRequest`. When the screen stops changing, the Mac host re-encodes the still picture at a lower quantizer over two frames so small text ends up sharp. The host sizes the stream from `VideoQuality`: `HIGH` is native resolution at up to 60 fps, `BALANCED` is at most 1920 px wide, and `LOW` is at most 1280 px wide at 30 fps. Audio is not part of v1.
 
 ## 8. Versioning
 

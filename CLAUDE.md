@@ -35,7 +35,10 @@ apple/      project.yml (XcodeGen; Farhand.xcodeproj is generated, never committ
   Apps/Mac                menu-bar app: host + client, onboarding, permission guide, pairing,
                           remote window, Sparkle updater
   Apps/iOS                client: home (paired Macs), pair sheet, session view, touch surface, terminal
-scripts/    test-all.sh, build-apps.sh, deploy-worker.sh, release-mac.sh, codegen.sh,
+  Apps/iOSUITests         on-demand XCUITest end to end against the VM host (scripts/e2e-vm.sh)
+  E2E                     on-demand end-to-end package: FarhandE2EAgent (runs in the test VM, drives
+                          the Mac side) + FarhandVMTests (FarhandCore client against the real Mac app)
+scripts/    test-all.sh, e2e-vm.sh, build-apps.sh, deploy-worker.sh, release-mac.sh, codegen.sh,
             pull-iphone-metrics.sh, make-icons.swift, site/ (screenshot staging)
 docs/       plan.md (decisions), progress.md (log + MVP table), setup.md (deploy from scratch),
             verification.md (manual test steps), security-review.md,
@@ -52,13 +55,14 @@ docs/       plan.md (decisions), progress.md (log + MVP table), setup.md (deploy
 
 **Sessions.** Every peer message (offer, answer, ICE, end) is a `SignedPeerMessage{body, signature}`. The Ed25519 signature covers `"farhand/v1/peer\0" ‖ body`. The verifier checks the key against the paired list, that `to == me`, a ±120 s clock window and nonce replay. Because the DTLS fingerprint sits inside the signed SDP, the server can't sit in the middle. Tampered SDP is rejected, and a test vector covers it.
 
-**Media.** ScreenCaptureKit feeds a WebRTC screencast source, encoded as H.264 by VideoToolbox (realtime, no B-frames, keyframe on PLI). The client renders through a custom `RTCVideoRenderer` → CVPixelBuffer → Metal (NV12) path with its own zoom and pan, and keeps the last frame, so the view never goes black. On a network change, the client reconnects signaling and does an ICE restart. Outgoing signaling frames are buffered while the socket is down. ICE servers come from `/api/v1/ice`: Cloudflare TURN credentials, or STUN only if TURN isn't configured. `FORCE_RELAY` (Worker var) and the client's "Always relay" setting force TURN, and the badge shows "Relayed".
+**Media.** ScreenCaptureKit feeds a WebRTC screencast source, encoded by VideoToolbox (realtime, no B-frames, keyframe on PLI): HEVC when both ends have it (`HEVC.swift`: our own `RTCVideoEncoder`/`RTCVideoDecoder`, since the pinned WebRTC has none for H.265; RTX/RED/FEC are left out with HEVC because RTX padding stalls libwebrtc's H.265 receiver), otherwise H.264. Setting "Use HEVC video" (`video.hevc`, default on). When the screen goes still, the encoder caps the QP for a couple of repeated frames (`StillRefinePolicy`) so text sharpens. The host captures one display at a time; the client picks it from `DisplayList` with `SelectDisplay`. The client renders through a custom `RTCVideoRenderer` → CVPixelBuffer → Metal (NV12) path with its own zoom and pan, and keeps the last frame, so the view never goes black. On a network change, the client reconnects signaling and does an ICE restart. Outgoing signaling frames are buffered while the socket is down. ICE servers come from `/api/v1/ice`: Cloudflare TURN credentials, or STUN only if TURN isn't configured. `FORCE_RELAY` (Worker var) and the client's "Always relay" setting force TURN, and the badge shows "Relayed".
 
 **Connection path (fallback order).** ICE candidate priorities give the order: same LAN (host) → IPv6 direct (host, v6) → router-mapped IPv4 → STUN srflx → Cloudflare TURN relay. During a session the Mac asks its router to forward the session's UDP port (`RouterPortMapper` in FarhandHost: PCP → NAT-PMP → UPnP IGD, 1-hour lease refreshed at half-life, deleted when the session ends, refused under double NAT) and sends the router's public `ip:port` as an extra signed srflx candidate (`ICECandidateLine.mapped`, priority type-pref 100 / local-pref 65000). Mac setting "Allow direct connections through the router" (default on). `SessionStats.route` labels the selected pair `lan`/`ipv6`/`router`/`internet`/`relay`; the badge shows it (hidden on LAN), and it goes to `metrics.jsonl`, `session_quality.route` and the dashboard ("How sessions connected").
 
 **Data channels.**
 - `fh-u` (unordered, no retransmits) carries pointer moves.
 - `fh-r` (reliable, ordered) carries buttons, scroll, HID keys (usage page 0x07), Unicode `TextInput`, clipboard, control messages and the terminal (`TerminalOpen/Input/Resize/Output/Exit`, ChannelMessage 40–44).
+- `fh-f` (reliable, ordered) carries file transfer both ways (`FileTransfer.swift`: offer → 64 KiB chunks → SHA-256 end, echoed back as the confirmation; clients odd ids, hosts even). Received files go to ~/Downloads on the Mac and Documents on iOS; `CLIPBOARD`-purpose images go on the clipboard; `FileRequest` fetches what is copied on the Mac. Mac setting "Allow file transfer" (`host.allowFileTransfer`, default on); `HostFeatures` tells clients what the host accepts.
 - Terminal-only sessions (`SessionOptions.terminal_only`) work without Screen Recording permission. The host runs the user's login shell in a PTY (`PTYProcess`) with backpressure. The Mac has an "Allow terminal access" setting.
 
 **Host safety.** The Mac shows an amber overlay while it's being controlled. ⌃⌥⌘. ends a session from anywhere (Carbon hotkey). End stops the stream in under 1 s, and that's asserted in a test.
@@ -73,6 +77,8 @@ scripts/test-all.sh            # everything: protocol vectors (240), Worker type
 cd worker && npx vitest run    # Worker only
 swift test --package-path apple/Packages/FarhandCore   # likewise FarhandClient / FarhandHost
 cd protocol/tools && npm run verify                    # protocol vectors
+scripts/e2e-vm.sh run          # on demand, not in test-all: real Mac app in the test VM + FarhandCore
+                               # and iOS Simulator clients (docs/verification.md); --suite mac|probe|ios
 scripts/codegen.sh             # after editing protocol/proto: regenerates JS, Worker TS and Swift code
 scripts/build-apps.sh          # unsigned app builds (xcodegen + pinned Package.resolved)
 scripts/deploy-worker.sh       # Worker + site to production: D1 migrations, tests, deploy, secrets, smoke test
@@ -127,7 +133,9 @@ To install the official build on this Mac, mount the published DMG and copy the 
 - ScreenCaptureKit only sends changed frames, so an idle screen shows a low fps. That's expected, not a regression.
 - The iOS Simulator can't open universal links. Debug builds accept the env var `FARHAND_DEBUG_INVITE` instead (`SIMCTL_CHILD_FARHAND_DEBUG_INVITE=… xcrun simctl launch`).
 - Worktrees for parallel agents live in `.claude/worktrees/`, which is gitignored.
+- macOS ignores a synthesized ⌘⌥Esc (other system shortcuts work), so `InputInjector` opens Force Quit through Finder's Apple menu instead (`ForceQuitPanel`).
+- Test VM: `/Volumes/BotDisk/FarhandVM` (outside the repo; `README.md` there). macOS 27.2.1 guest with root SSH by key, a standard auto-login user, Farhand permissions pre-granted, and screenshots and input over VNC (`vm.sh`). Its Farhand points at a local `wrangler dev`, never production. Stop it when idle: it takes 6 GB. Never delete its `keys/`.
 
 ## Status
 
-The MVP acceptance checks and their evidence are in the table at the bottom of `docs/progress.md`. The Terminal feature (iPhone → Mac shell) has shipped. The Mac client has no terminal screen yet. Telemetry is built (`docs/telemetry.md`, allowlist `protocol/telemetry/events.json`; `/admin` dashboard behind Cloudflare Access). Add telemetry fields only by appending to events.json — the Analytics Engine columns are positional. Out of scope for the MVP: Windows, audio, file transfer, multiple monitors, the login screen, a virtual display, single-app mode.
+The MVP acceptance checks and their evidence are in the table at the bottom of `docs/progress.md`. The Terminal feature (iPhone → Mac shell) has shipped. The Mac client has no terminal screen yet. Telemetry is built (`docs/telemetry.md`, allowlist `protocol/telemetry/events.json`; `/admin` dashboard behind Cloudflare Access). Add telemetry fields only by appending to events.json — the Analytics Engine columns are positional. File transfer (both ways, plus image clipboard), display switching and HEVC have shipped (not released yet). 4:4:4 chroma is not done: the pipeline is NV12 4:2:0 end to end. Out of scope for the MVP: Windows, audio, the login screen, a virtual display, single-app mode.

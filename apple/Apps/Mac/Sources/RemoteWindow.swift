@@ -86,12 +86,23 @@ struct RemoteWindow: View {
             }
             .padding(10)
             .allowsHitTesting(false)
+            TransferPill(model: model)
+                .padding(14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+        // Drop files from Finder onto the window to send them to the other Mac's Downloads.
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(\.isFileURL)
+            guard model.hostFeatures.files, !files.isEmpty else { return false }
+            model.sendFiles(files)
+            return true
         }
         .background(Theme.background)
         .navigationTitle(model.host.name)
         .toolbar { toolbar }
         .onAppear {
             AppActivation.shared.windowOpened()
+            model.incomingDirectory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             model.start()
         }
         .onDisappear {
@@ -119,6 +130,35 @@ struct RemoteWindow: View {
             }
             .pickerStyle(.segmented)
             .help("Fit the remote screen to the window, or show it pixel for pixel")
+
+            if model.displays.count > 1 {
+                Menu {
+                    Picker("Display", selection: Binding(get: { model.currentDisplayID }, set: { model.selectDisplay($0) })) {
+                        ForEach(model.displays, id: \.displayID) { d in
+                            Text(d.isMain ? "\(d.name) (main)" : d.name).tag(d.displayID)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Image(systemName: "display.2")
+                }
+                .help("Choose which of the other Mac's displays to show")
+            }
+
+            if model.hostFeatures.files {
+                Menu {
+                    Button("Send Files…") { pickFiles() }
+                    Button("Send Clipboard") { model.sendClipboard() }
+                    Divider()
+                    Button("Get What's Copied There") { model.getFromHost() }
+                    if let last = model.receivedFiles.last {
+                        Button("Show Received in Finder") { NSWorkspace.shared.activateFileViewerSelecting([last]) }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down.square")
+                }
+                .help("Send files or the clipboard, or get what's copied on the other Mac (you can also drop files on the window)")
+            }
 
             Menu {
                 Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
@@ -148,6 +188,18 @@ struct RemoteWindow: View {
             } label: { Text("End") }
                 .help("End the session")
         }
+    }
+}
+
+extension RemoteWindow {
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Send"
+        panel.message = "Files go to the Downloads folder on \(model.host.name)."
+        guard panel.runModal() == .OK else { return }
+        model.sendFiles(panel.urls)
     }
 }
 

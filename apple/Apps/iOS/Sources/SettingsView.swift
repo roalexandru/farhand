@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("swapCtrlCmd") private var swapCtrlCmd = false
     @AppStorage("forceRelay") private var forceRelay = false
+    @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = true
     @State private var usageData = Telemetry.isEnabled
     @State private var confirmUsageOff = false
     @State private var forgetting: TrustedPeer?
@@ -135,10 +136,16 @@ struct SettingsView: View {
                              detail: "Slower. Only for troubleshooting connections.")
             }
             .accessibilityIdentifier("setting-force-relay")
+            if HEVCSupport.decoderAvailable {
+                Toggle(isOn: $useHEVC) {
+                    SettingLabel("Use HEVC video", symbol: "textformat.size", color: .teal,
+                                 detail: "Sharper text at the same bandwidth. Turn off only if the picture misbehaves; H.264 is used instead.")
+                }
+            }
         } header: {
             Text("Advanced")
         } footer: {
-            Text("Normally your \(deviceKind) connects straight to your Mac and uses the encrypted relay only when it has to. Applies the next time you connect.")
+            Text("Normally your \(deviceKind) connects straight to your Mac and uses the encrypted relay only when it has to. Settings here apply the next time you connect.")
         }
     }
 

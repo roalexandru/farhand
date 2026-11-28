@@ -23,10 +23,14 @@ final class KeyframeOnRequestEncoderFactory: NSObject, RTCVideoEncoderFactory {
     init(base: RTCDefaultVideoEncoderFactory) { self.base = base }
 
     func createEncoder(_ info: RTCVideoCodecInfo) -> (any RTCVideoEncoder)? {
-        base.createEncoder(info).map { KeyframeOnRequestEncoder(base: $0) }
+        if info.name == HEVCSupport.codecName { return HEVCSupport.encoderAvailable ? KeyframeOnRequestEncoder(base: HEVCEncoder()) : nil }
+        return base.createEncoder(info).map { KeyframeOnRequestEncoder(base: $0) }
     }
 
-    func supportedCodecs() -> [RTCVideoCodecInfo] { base.supportedCodecs() }
+    /// HEVC (VideoToolbox, ours) is offered only where a hardware encoder exists.
+    func supportedCodecs() -> [RTCVideoCodecInfo] {
+        (HEVCSupport.encoderAvailable ? [HEVCSupport.codecInfo] : []) + base.supportedCodecs()
+    }
 }
 
 /// Forwards to the real encoder; turns the first frame after a `KeyframeRequests.request()`

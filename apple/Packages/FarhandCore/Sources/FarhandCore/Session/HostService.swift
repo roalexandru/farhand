@@ -11,6 +11,38 @@ public protocol HostMediaProvider: AnyObject {
     func stopVideo()
     func handle(input: FHChannelMessage, options: FHSessionOptions)
     func releaseAllInput()
+    /// The host's displays and which one is captured; nil if it can't switch displays.
+    func displayList() -> FHDisplayList?
+    /// Capture display `id` instead (from `displayList()`); unknown ids are ignored. The
+    /// provider sends the new DisplayInfo/DisplayList itself once capture runs on it.
+    func selectDisplay(_ id: UInt32)
+}
+
+public extension HostMediaProvider {
+    func displayList() -> FHDisplayList? { nil }
+    func selectDisplay(_ id: UInt32) {}
+}
+
+/// What is copied on the host, for a client's FileRequest.
+public enum HostCopiedItems: Sendable {
+    case files([URL])
+    case image(Data, mimeType: String)
+    case text(String)
+    case nothing
+}
+
+/// What the Mac host app plugs in for file transfer (README §6, Files).
+public protocol HostFileProvider: AnyObject {
+    /// nil when files may be sent and received; otherwise the reason shown to the user.
+    func filesBlockedReason() -> String?
+    /// Where received files are saved (~/Downloads).
+    func incomingDirectory() -> URL?
+    /// What is copied on this Mac right now.
+    func copiedItems() -> HostCopiedItems
+    /// A clipboard image from the client: put it on this Mac's clipboard.
+    func setClipboard(data: Data, mimeType: String)
+    /// Progress and results, on the session queue.
+    func fileEvent(_ event: FileTransferEvent)
 }
 
 /// What the Mac host app plugs in for Terminal (README §6, Terminal): a shell on a
@@ -153,6 +185,10 @@ public final class HostService: NSObject, @unchecked Sendable {
     public weak var media: HostMediaProvider?
     /// Terminal support; nil on hosts without it (TerminalOpen is then refused).
     public weak var terminals: HostTerminalProvider?
+    /// File transfer support; nil on hosts without it (no HostFeatures.files).
+    public weak var files: HostFileProvider?
+    /// The current session's transfers (queue).
+    private var transfer: FileTransfer?
     /// Forwards the session's UDP port on the router, so a client behind a carrier NAT
     /// can reach this Mac directly (step 3 of the fallback list: LAN, IPv6, router,
     /// relay). nil when the owner turned it off. Read on the session queue.
@@ -613,8 +649,11 @@ public final class HostService: NSObject, @unchecked Sendable {
         if !mappings.isEmpty || !mappingRequested.isEmpty { portMapper?.releaseAll() }
         mappings.removeAll()
         mappingRequested.removeAll()
-        // Every stop path (End, hotkey, Pause, Revoke, replaced, timeouts) hangs up the shell.
+        // Every stop path (End, hotkey, Pause, Revoke, replaced, timeouts) hangs up the shell
+        // and drops unfinished transfers (their partial files are deleted).
         closeTerminalLocked()
+        transfer?.close()
+        transfer = nil
         guard peerSession != nil || sessionPeer != nil || !sessionID.isEmpty else { return }
         if let ps = peerSession {
             if notify { ps.send(Channel.end(reason)) }
@@ -868,6 +907,7 @@ public final class HostService: NSObject, @unchecked Sendable {
                         ps.addVideoTrack(video.track, maxBitrateBps: video.profile.maxBitrateBps, maxFps: video.profile.fps)
                     }
                     self.peerSession = ps
+                    self.transfer = self.makeTransferLocked(ps)
                     self.lastInbound = Date()
                     self.heartbeatSeen = false
                     for c in self.pendingRemoteCandidates { ps.addRemoteCandidate(c) }
@@ -943,6 +983,22 @@ public final class HostService: NSObject, @unchecked Sendable {
             if let profile = media?.updateVideo(quality: q, clientIsPhone: clientIsPhone) {
                 peerSession?.applyEncoding(maxBitrateBps: profile.maxBitrateBps, maxFps: profile.fps)
             }
+        case .selectDisplay(let d)?:
+            guard screenInput else { return }
+            media?.selectDisplay(d.displayID)
+        case .fileOffer?, .fileChunk?, .fileEnd?, .fileCancel?:
+            // Like the clipboard: never in a terminal-only or paused session.
+            guard screenInput, let transfer else { return }
+            if case .fileOffer(let o)? = msg.kind, let why = filesBlockedLocked() {
+                var c = FHFileCancel(); c.id = o.id; c.reason = why
+                var m = FHChannelMessage(); m.fileCancel = c
+                peerSession?.sendFile(m)
+                return
+            }
+            transfer.handle(msg)
+        case .fileRequest?:
+            guard screenInput else { return }
+            sendCopiedItemsLocked()
         case .keyframeRequest?:
             // The client lost the picture (e.g. after a network switch): send a keyframe
             // now instead of waiting for libwebrtc's own loss detection.
@@ -1184,6 +1240,76 @@ extension HostService: PeerSessionDelegate {
         var c = FHChannelMessage()
         c.hostStatus = status
         session.send(c)
+        sendFeaturesLocked()
+        if !sessionOptions.terminalOnly, let list = media?.displayList() {
+            var m = FHChannelMessage()
+            m.displayList = list
+            session.send(m)
+        }
+    }
+
+    private func sendFeaturesLocked() {
+        guard let ps = peerSession else { return }
+        var f = FHHostFeatures()
+        f.files = !sessionOptions.terminalOnly && files != nil && filesBlockedLocked() == nil
+        f.displaySelect = !sessionOptions.terminalOnly && media?.displayList() != nil
+        var m = FHChannelMessage()
+        m.hostFeatures = f
+        ps.send(m)
+    }
+
+    /// The owner changed "Allow file transfer": tells the client, and stops transfers
+    /// in flight when it was turned off.
+    public func filesSettingChanged() {
+        queue.async {
+            if let why = self.filesBlockedLocked() { self.transfer?.cancelAll(reason: why) }
+            self.sendFeaturesLocked()
+        }
+    }
+
+    /// The host's answer SDP for the current session (tests).
+    var answerSDPForTests: String? { queue.sync { peerSession?.localSDP } }
+
+    // MARK: - Files (queue)
+
+    private func filesBlockedLocked() -> String? {
+        guard let files else { return "This Mac's Farhand doesn't support file transfer." }
+        return files.filesBlockedReason()
+    }
+
+    private func makeTransferLocked(_ ps: PeerSession) -> FileTransfer {
+        let t = FileTransfer(space: .host, queue: queue, send: { [weak ps] in ps?.sendFile($0) ?? false },
+                             bufferedAmount: { [weak ps] in ps?.filesBufferedAmount ?? 0 },
+                             events: { [weak self] event in self?.fileEventLocked(event) })
+        t.incomingDirectory = { [weak self] in self?.files?.incomingDirectory() }
+        t.refusal = { [weak self] _ in self?.filesBlockedLocked() }
+        return t
+    }
+
+    private func fileEventLocked(_ event: FileTransferEvent) {
+        if case .receivedClipboard(let data, let mime) = event { files?.setClipboard(data: data, mimeType: mime) }
+        files?.fileEvent(event)
+    }
+
+    /// FileRequest: copied files go as files, a copied image to the client's clipboard,
+    /// copied text as Clipboard.
+    private func sendCopiedItemsLocked() {
+        guard let transfer, let ps = peerSession else { return }
+        if let why = filesBlockedLocked() { return transfer.notice(why) }
+        switch files?.copiedItems() ?? .nothing {
+        case .files(let urls):
+            let regular = urls.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true }
+            if regular.isEmpty { return transfer.notice("Folders can't be sent yet. Copy the files inside instead.") }
+            transfer.send(regular.map { .file($0) })
+        case .image(let data, let mime):
+            let ext = mime == "image/png" ? "png" : mime == "image/jpeg" ? "jpg" : "tiff"
+            transfer.send([.data(data, name: "Clipboard.\(ext)", mimeType: mime)], purpose: .clipboard)
+        case .text(let text):
+            guard ChannelLimits.clipboardFits(text) else { return transfer.notice("The copied text is too long to send (over 240 KB).") }
+            ps.send(Channel.clipboard(text))
+        case .nothing:
+            transfer.notice("Nothing is copied on the Mac. Copy something there first.")
+        }
     }
 }
 

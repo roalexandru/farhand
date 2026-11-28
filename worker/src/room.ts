@@ -118,6 +118,13 @@ export class HostRoom extends DurableObject<Env> {
         return Response.json(await this.state());
       case "/window":
         return Response.json({ openedAt: (await this.ctx.storage.get<number>("windowOpenedAt")) ?? 0 });
+      case "/took-part": {
+        // Did this device send a pairing message during the current window?
+        const { deviceId } = (await req.json()) as { deviceId: string };
+        const open = (await this.pairingUntil()) > Date.now();
+        const tookPart = open && (await this.ctx.storage.get<number>(`${WINDOW_PREFIX}p:${deviceId}`)) === 1;
+        return Response.json({ tookPart });
+      }
       default:
         return new Response("not found", { status: 404 });
     }
@@ -154,7 +161,9 @@ export class HostRoom extends DurableObject<Env> {
       const open = (await this.pairingUntil()) > now;
       if (!open) return denied();
       const expected = (await this.ctx.storage.get<string>("windowToken")) ?? "";
-      if (expected && !timingSafeEqualHex(req.headers.get(WINDOW_HEADER) ?? "", expected)) {
+      // A window always has a token (the host refuses to open one without); an empty one
+      // admits nobody rather than everybody.
+      if (!expected || !timingSafeEqualHex(req.headers.get(WINDOW_HEADER) ?? "", expected)) {
         await this.pairFailed(subject, "bad_window");
         return denied();
       }
@@ -288,6 +297,9 @@ export class HostRoom extends DurableObject<Env> {
           }
           const host = this.socketsFor(Role.HOST)[0];
           if (!host) return this.error(ws, 404, "host offline");
+          // Evidence that this device took part in the open window: POST /pairings needs it,
+          // so a host can't create a pairing to a device on its own. Cleared with the window.
+          if ((await this.pairingUntil()) > now) await this.ctx.storage.put(`${WINDOW_PREFIX}p:${att.deviceId}`, 1);
           this.sendFrame(host, { case: "pairing", value: { toDeviceId: this.att(host).deviceId, fromDeviceId: att.deviceId, message: v.message } });
         } else if (att.role === Role.HOST) {
           const target = this.liveSocket(v.toDeviceId);
@@ -310,6 +322,7 @@ export class HostRoom extends DurableObject<Env> {
         if (att.role !== Role.HOST) return this.error(ws, 403, "host only");
         const ttl = Math.min(frame.kind.value.ttlSeconds, MAX_PAIRING_TTL_S);
         const token = hexOf(frame.kind.value.windowToken);
+        if (ttl > 0 && !token) return this.error(ws, 400, "pairing window needs a token");
         if (ttl > 0) {
           const previous = (await this.ctx.storage.get<string>("windowToken")) ?? "";
           const wasOpen = (await this.pairingUntil()) > now;

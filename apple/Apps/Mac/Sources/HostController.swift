@@ -48,6 +48,16 @@ final class HostController: NSObject, ObservableObject {
         }
     }
     private let portMapper = RouterPortMapper()
+    /// "Allow file transfer" (Settings): paired devices can send files to Downloads and
+    /// fetch what is copied on this Mac. Turning it off stops transfers in flight.
+    @Published var allowFileTransfer = FileTransferDefaults.allowed {
+        didSet {
+            guard allowFileTransfer != oldValue else { return }
+            UserDefaults.standard.set(allowFileTransfer, forKey: FileTransferDefaults.allowKey)
+            service.filesSettingChanged()
+        }
+    }
+    let hostFiles = HostFiles()
     /// "Allow terminal access" (Settings). Stored, like Pause, in the HMAC-authenticated
     /// trust store rather than UserDefaults, so another process can't quietly turn shell
     /// access back on (F-01). Turning it off hangs up a running terminal.
@@ -129,6 +139,14 @@ final class HostController: NSObject, ObservableObject {
         terminalHost.isAllowed = { [trust] in !trust.flag(Self.terminalDisabledFlag) }
         allowTerminal = !trust.flag(Self.terminalDisabledFlag)
         service.terminals = terminalHost
+        service.files = hostFiles
+        hostFiles.onEvent = { event in
+            switch event {
+            case .receivedFile(_, _, let index, let count) where index == count - 1: Telemetry.feature(.filesReceived)
+            case .sent(_, let index, let count) where index == count - 1: Telemetry.feature(.filesSent)
+            default: break
+            }
+        }
         service.portMapper = allowRouterMapping ? portMapper : nil
         service.delegate = self
         service.paused = paused

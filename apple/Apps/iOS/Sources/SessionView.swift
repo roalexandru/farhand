@@ -1,5 +1,6 @@
 import FarhandClient
 import FarhandCore
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -13,6 +14,9 @@ struct SessionView: View {
     /// Mode to return to when leaving pan mode from its pill.
     @AppStorage("lastPointerMode") private var lastPointerMode = TrackpadInterpreter.Mode.trackpad.rawValue
     @State private var modeToast: String?
+    @State private var pickingFiles = false
+    @State private var pickingPhotos = false
+    @State private var photoItems: [PhotosPickerItem] = []
     @Environment(\.scenePhase) private var scenePhase
 
     init(model: @autoclosure @escaping () -> RemoteSessionModel, onClose: @escaping () -> Void) {
@@ -27,6 +31,12 @@ struct SessionView: View {
             // vertical system bar on iPhone Duo or iPad) so nothing you touch sits under them.
             Surface(model: model, keyboardUp: $keyboardUp)
                 .ignoresSafeArea(.container, edges: .vertical)
+                // iPad: drop files from another app onto the session to send them to the Mac.
+                .dropDestination(for: PickedFile.self) { files, _ in
+                    guard model.hostFeatures.files, !files.isEmpty else { return false }
+                    model.sendFiles(files.map(\.url))
+                    return true
+                }
             ConnectingOverlay(model: model).allowsHitTesting(false)
             VStack {
                 HStack(alignment: .top) {
@@ -38,8 +48,10 @@ struct SessionView: View {
                 if inputMode == TrackpadInterpreter.Mode.pan.rawValue { panPill }
                 if let modeToast { toast(modeToast) }
                 Spacer()
+                TransferPill(model: model).padding(.horizontal, 12)
                 SessionToolbar(model: model, expanded: $toolbarExpanded, keyboardUp: $keyboardUp,
-                               inputMode: $inputMode, showHUD: $showHUD) {
+                               inputMode: $inputMode, showHUD: $showHUD,
+                               pickFiles: { pickingFiles = true }, pickPhotos: { pickingPhotos = true }) {
                     model.end()
                     onClose()
                 }
@@ -51,11 +63,27 @@ struct SessionView: View {
             // live remote screen so it isn't kept there sharp (F-12/F-31 follow-up).
             if scenePhase != .active { privacyCover }
         }
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            Task { model.sendFiles(await PickedFile.importScoped(urls)) }
+        }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: 20, matching: .any(of: [.images, .videos]))
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            Task {
+                var urls: [URL] = []
+                for item in items { if let f = try? await item.loadTransferable(type: PickedFile.self) { urls.append(f.url) } }
+                model.sendFiles(urls)
+            }
+        }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .onAppear {
             model.interpreter.mode = TrackpadInterpreter.Mode(rawValue: inputMode) ?? .trackpad
             model.onFirstFrame = { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            model.incomingDirectory = ReceivedFiles.directory
+            PickedFile.clearOutbox()
             model.start()
             UIApplication.shared.isIdleTimerDisabled = true
         }
@@ -181,6 +209,8 @@ struct SessionToolbar: View {
     @Binding var keyboardUp: Bool
     @Binding var inputMode: String
     @Binding var showHUD: Bool
+    var pickFiles: () -> Void
+    var pickPhotos: () -> Void
     var onEnd: () -> Void
 
     var body: some View {
@@ -230,7 +260,15 @@ struct SessionToolbar: View {
             inputMode = mode.next.rawValue
             UISelectionFeedbackGenerator().selectionChanged()
         }
+        if model.hostFeatures.files { filesMenu }
         Menu {
+            if model.displays.count > 1 {
+                Picker("Display", selection: Binding(get: { model.currentDisplayID }, set: { model.selectDisplay($0) })) {
+                    ForEach(model.displays, id: \.displayID) { d in
+                        Text(d.isMain ? "\(d.name) (main)" : d.name).tag(d.displayID)
+                    }
+                }
+            }
             Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
                 Text("Auto").tag(FHQualityPreset.auto)
                 Text("High").tag(FHQualityPreset.high)
@@ -249,6 +287,23 @@ struct SessionToolbar: View {
         }
         .accessibilityLabel("End session")
         collapseButton
+    }
+
+    /// Files and clipboard, both ways (shown when the Mac allows file transfer).
+    private var filesMenu: some View {
+        Menu {
+            Button { pickFiles() } label: { Label("Send Files…", systemImage: "doc") }
+            Button { pickPhotos() } label: { Label("Send Photos…", systemImage: "photo") }
+            Button { model.sendClipboard() } label: { Label("Send Clipboard", systemImage: "doc.on.clipboard") }
+            Divider()
+            Button { model.getFromHost() } label: { Label("Get What's Copied on the Mac", systemImage: "square.and.arrow.down") }
+            if !model.receivedFiles.isEmpty {
+                ShareLink(items: model.receivedFiles) {
+                    Label("Share Received Files (\(model.receivedFiles.count))", systemImage: "square.and.arrow.up")
+                }
+            }
+        } label: { icon("arrow.up.arrow.down.square") }
+            .accessibilityLabel("Files and clipboard")
     }
 
     private var specialKeys: some View {

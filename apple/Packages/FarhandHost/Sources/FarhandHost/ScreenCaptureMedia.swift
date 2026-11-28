@@ -98,6 +98,11 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     private var firstFrameLogged = false
     private var lastSentCursor: CGPoint?
     private var displayID: CGDirectDisplayID = CGMainDisplayID()
+    /// The display the client picked (SelectDisplay); nil = the main display. Kept for
+    /// later sessions while that display stays connected (lock).
+    private var preferredDisplayID: CGDirectDisplayID?
+    /// The display set last sent to the client, to notice plugs and unplugs (lock).
+    private var lastListSignature: [UInt32] = []
     private var awakeAssertion: IOPMAssertionID?
     /// Re-declared user activity while a session is live (`DisplayPower.declareActivity`).
     private var activityTimer: DispatchSourceTimer?
@@ -156,7 +161,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         DisplayPower.wake()
         debugLog("capture: display wake requested")
         // Up to ~4 s for a sleeping display to come back and be listed.
-        guard let (content, display) = try await Self.findMainDisplay(attempts: 16) else { throw CaptureError.noDisplay }
+        guard let (content, display) = try await Self.findDisplay(preferred: lock.withLock { preferredDisplayID }, attempts: 16) else { throw CaptureError.noDisplay }
         debugLog("capture: display \(display.displayID) listed")
         displayID = display.displayID
         cursorInVideo = clientIsPhone
@@ -228,20 +233,93 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         info.heightPx = UInt32(size.height)
         info.widthPt = UInt32(display.width)
         info.heightPt = UInt32(display.height)
-        info.name = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID }?.localizedName ?? "Display"
+        info.name = screenName(display.displayID)
+        info.isMain = display.displayID == CGMainDisplayID()
         return info
     }
 
-    /// The main display, once ScreenCaptureKit lists it (a display that is waking up
-    /// takes a moment). nil if it doesn't appear within `attempts` x 250 ms.
-    private static func findMainDisplay(attempts: Int) async throws -> (SCShareableContent, SCDisplay)? {
-        let main = CGMainDisplayID()
-        return try await DisplayPower.waitFor(attempts: attempts, interval: .milliseconds(250)) {
+    private static func screenName(_ id: CGDirectDisplayID) -> String {
+        NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id }?.localizedName ?? "Display"
+    }
+
+    /// Connected displays, asleep or not (capture wakes them), mirrors left out (they show
+    /// another display's picture).
+    static func activeDisplays() -> [CGDirectDisplayID] {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).filter { CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+    }
+
+    /// The display to capture: the preferred one if connected, else the main display.
+    static func target(preferred: CGDirectDisplayID?, active: [CGDirectDisplayID], main: CGDirectDisplayID) -> CGDirectDisplayID {
+        if let p = preferred, active.contains(p) { return p }
+        return main
+    }
+
+    /// The target display, once ScreenCaptureKit lists it (a display that is waking up
+    /// takes a moment). nil if no display appears within `attempts` x 250 ms.
+    private static func findDisplay(preferred: CGDirectDisplayID?, attempts: Int) async throws -> (SCShareableContent, SCDisplay)? {
+        try await DisplayPower.waitFor(attempts: attempts, interval: .milliseconds(250)) {
             () async throws -> (SCShareableContent, SCDisplay)? in
             let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let d = c.displays.first(where: { $0.displayID == main }) ?? c.displays.first else { return nil }
+            let want = target(preferred: preferred, active: c.displays.map(\.displayID), main: CGMainDisplayID())
+            guard let d = c.displays.first(where: { $0.displayID == want }) ?? c.displays.first else { return nil }
             return (c, d)
         }
+    }
+
+    // MARK: displays
+
+    public func displayList() -> FHDisplayList? {
+        let main = CGMainDisplayID()
+        var list = FHDisplayList()
+        for id in Self.activeDisplays() {
+            var d = FHDisplayInfo()
+            d.displayID = id
+            let b = CGDisplayBounds(id)
+            d.widthPt = UInt32(max(0, b.width))
+            d.heightPt = UInt32(max(0, b.height))
+            if let mode = CGDisplayCopyDisplayMode(id) {
+                d.widthPx = UInt32(mode.pixelWidth)
+                d.heightPx = UInt32(mode.pixelHeight)
+            }
+            d.name = Self.screenName(id)
+            d.isMain = id == main
+            list.displays.append(d)
+        }
+        // Main display first, then left to right.
+        list.displays.sort { a, b in
+            a.isMain != b.isMain ? a.isMain : CGDisplayBounds(a.displayID).minX < CGDisplayBounds(b.displayID).minX
+        }
+        list.currentDisplayID = lock.withLock { stream != nil } ? displayID : Self.target(preferred: lock.withLock { preferredDisplayID }, active: Self.activeDisplays(), main: main)
+        return list
+    }
+
+    /// Sends the display list if the set of displays changed since the last one sent.
+    private func sendDisplayList(force: Bool) {
+        guard let list = displayList() else { return }
+        let sig = list.displays.map(\.displayID) + [list.currentDisplayID]
+        let changed = lock.withLock { () -> Bool in
+            defer { lastListSignature = sig }
+            return sig != lastListSignature
+        }
+        guard force || changed else { return }
+        var m = FHChannelMessage()
+        m.displayList = list
+        sendToClient?(m)
+    }
+
+    public func selectDisplay(_ id: UInt32) {
+        guard Self.activeDisplays().contains(id) else { return }
+        let restart = lock.withLock { () -> Bool in
+            preferredDisplayID = id
+            return stream != nil && id != displayID
+        }
+        guard restart else { return }
+        Telemetry.feature(.displaySwitched)
+        restartCapture(reason: "display \(id) selected", failed: nil, counted: false)
     }
 
     private func install(source: RTCVideoSource, capturer: RTCVideoCapturer, stream: SCStream) {
@@ -332,17 +410,18 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
 
     // MARK: restart
 
-    /// Restarts capture on the current main display, keeping the WebRTC source and
+    /// Restarts capture on the target display (the picked one, else the main), keeping the WebRTC source and
     /// track, so the client keeps the last frame (re-sent by the repeat timer) and
     /// carries on when new frames arrive. `failed`: the stream that stopped, or nil for
     /// a display change. Ends the session (`onError`) if the restart fails or capture
     /// keeps stopping (`CaptureRestartBudget`).
-    private func restartCapture(reason: String, failed: SCStream?) {
+    /// `counted: false` for a display the user picked: that isn't capture trouble.
+    private func restartCapture(reason: String, failed: SCStream?, counted: Bool = true) {
         enum Decision { case ignore, restart(SCStream), giveUp }
         let decision: Decision = lock.withLock {
             guard let current = stream, source != nil, !restarting else { return .ignore }
             if let failed, failed !== current { return .ignore }       // a stale stream
-            guard restartBudget.allow(now: CACurrentMediaTime()) else { return .giveUp }
+            guard !counted || restartBudget.allow(now: CACurrentMediaTime()) else { return .giveUp }
             restarting = true
             return .restart(current)
         }
@@ -353,7 +432,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
             onError?(CaptureError.stopped.description)
         case .restart(let old):
             log.notice("capture restarting: \(reason, privacy: .public)")
-            Telemetry.error(.captureRestarted)
+            if counted { Telemetry.error(.captureRestarted) }
             Task { [weak self] in await self?.performRestart(replacing: old, wasStopped: failed != nil) }
         }
     }
@@ -362,7 +441,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         if !wasStopped { try? await old.stopCapture() }
         DisplayPower.wake()
         // Up to ~10 s: a display coming back from sleep, or a new display arrangement.
-        let found = try? await Self.findMainDisplay(attempts: 40)
+        let found = try? await Self.findDisplay(preferred: lock.withLock { preferredDisplayID }, attempts: 40)
         guard lock.withLock({ stream === old && source != nil }) else { return }   // session ended meanwhile
         guard let (content, display) = found else { return restartFailed(old, "no display") }
 
@@ -403,6 +482,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         var m = FHChannelMessage()
         m.display = Self.displayInfo(display, size: size)
         sendToClient?(m)
+        sendDisplayList(force: true)
     }
 
     private func restartFailed(_ stream: SCStream, _ why: String) {
@@ -444,11 +524,12 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
 
     private func checkDisplayChange() {
         guard lock.withLock({ stream != nil && !restarting }) else { return }
-        let main = CGMainDisplayID()
-        let mode = CGDisplayCopyDisplayMode(main)
-        let now = DisplayGeometry(id: main, bounds: CGDisplayBounds(main), pixelWidth: mode?.pixelWidth ?? 0)
+        let want = Self.target(preferred: lock.withLock { preferredDisplayID }, active: Self.activeDisplays(), main: CGMainDisplayID())
+        let mode = CGDisplayCopyDisplayMode(want)
+        let now = DisplayGeometry(id: want, bounds: CGDisplayBounds(want), pixelWidth: mode?.pixelWidth ?? 0)
         let was = DisplayGeometry(id: displayID, bounds: injector.displayBounds, pixelWidth: nativePixels.width)
-        guard now.differs(from: was) else { return }
+        // A display plugged in or out elsewhere: the client's menu needs the new list.
+        guard now.differs(from: was) else { return sendDisplayList(force: false) }
         restartCapture(reason: "display changed", failed: nil)
     }
 

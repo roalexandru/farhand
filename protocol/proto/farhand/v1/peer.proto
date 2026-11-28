@@ -116,4 +116,5 @@ message DisplayInfo {
   uint32 width_pt = 4;           // logical points on the host
   uint32 height_pt = 5;
   string name = 6;
+  bool is_main = 7;              // the host's main display (menu bar)
 }

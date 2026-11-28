@@ -57,13 +57,17 @@ final class KeyframeOnRequestTests: XCTestCase {
         XCTAssertEqual(KeyframeOnRequestEncoder.frameTypes([Self.delta], forceKey: false), [Self.delta])
     }
 
-    func testFactoryWrapsH264AndKeepsItFirst() throws {
+    /// HEVC first when this machine can encode it, then H.264 ahead of the rest; both wrapped.
+    func testFactoryWrapsHEVCAndH264AndKeepsThemFirst() throws {
         let base = RTCDefaultVideoEncoderFactory()
         if let h264 = base.supportedCodecs().first(where: { $0.name == kRTCVideoCodecH264Name }) { base.preferredCodec = h264 }
         let f = KeyframeOnRequestEncoderFactory(base: base)
-        XCTAssertEqual(f.supportedCodecs().first?.name, kRTCVideoCodecH264Name)
-        let info = try XCTUnwrap(f.supportedCodecs().first)
-        XCTAssertTrue(f.createEncoder(info) is KeyframeOnRequestEncoder)
+        let names = f.supportedCodecs().map(\.name)
+        let expected = HEVCSupport.encoderAvailable ? [HEVCSupport.codecName, kRTCVideoCodecH264Name] : [kRTCVideoCodecH264Name]
+        XCTAssertEqual(Array(names.prefix(expected.count)), expected)
+        for info in f.supportedCodecs().prefix(expected.count) {
+            XCTAssertTrue(f.createEncoder(info) is KeyframeOnRequestEncoder, info.name)
+        }
     }
 
     /// The real VideoToolbox H.264 encoder emits a keyframe for the forced frame.

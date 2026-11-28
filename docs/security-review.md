@@ -733,6 +733,8 @@ The transient-failure trigger is speculative, hence plausible. The planted-file 
 
 **Effort.** S.
 
+**Status (2026-11-28).** Fixed. `readJson` reads bytes (`arrayBuffer`) and checks `byteLength`, and anything but a JSON object is a 400. Found again by the security pass in `docs/progress.md`; covered by `worker/test/hardening.test.ts`.
+
 ### F-36 (Low): Public pages lack security headers; update bucket not in committed config
 
 **Description.** `/pair` has no CSP, `frame-ancestors`, nosniff or referrer policy. AASA, `/pair`, `/appcast.xml` and `/downloads` ignore the HTTP method. Downloads have no nosniff. `wrangler.jsonc` declares no `UPDATES` R2 binding while `SUFeedURL` points at this Worker. Either updates are not deliverable, or the config lives outside the repo.

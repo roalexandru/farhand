@@ -448,6 +448,9 @@ public nonisolated struct FHDisplayInfo: Sendable {
 
   public var name: String = String()
 
+  /// the host's main display (menu bar)
+  public var isMain: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -931,7 +934,7 @@ nonisolated extension FHVideoQuality: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 nonisolated extension FHDisplayInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DisplayInfo"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}display_id\0\u{3}width_px\0\u{3}height_px\0\u{3}width_pt\0\u{3}height_pt\0\u{1}name\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}display_id\0\u{3}width_px\0\u{3}height_px\0\u{3}width_pt\0\u{3}height_pt\0\u{1}name\0\u{3}is_main\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -945,6 +948,7 @@ nonisolated extension FHDisplayInfo: SwiftProtobuf.Message, SwiftProtobuf._Messa
       case 4: try { try decoder.decodeSingularUInt32Field(value: &self.widthPt) }()
       case 5: try { try decoder.decodeSingularUInt32Field(value: &self.heightPt) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.isMain) }()
       default: break
       }
     }
@@ -969,6 +973,9 @@ nonisolated extension FHDisplayInfo: SwiftProtobuf.Message, SwiftProtobuf._Messa
     if !self.name.isEmpty {
       try visitor.visitSingularStringField(value: self.name, fieldNumber: 6)
     }
+    if self.isMain != false {
+      try visitor.visitSingularBoolField(value: self.isMain, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -979,6 +986,7 @@ nonisolated extension FHDisplayInfo: SwiftProtobuf.Message, SwiftProtobuf._Messa
     if lhs.widthPt != rhs.widthPt {return false}
     if lhs.heightPt != rhs.heightPt {return false}
     if lhs.name != rhs.name {return false}
+    if lhs.isMain != rhs.isMain {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -2,7 +2,10 @@
 //
 // Channels (created by the client, negotiated in-band, binary messages):
 //   "fh-u"  ordered=false, maxRetransmits=0  -> only PointerMove
-//   "fh-r"  ordered=true, reliable           -> everything else
+//   "fh-r"  ordered=true, reliable           -> everything else, except:
+//   "fh-f"  ordered=true, reliable           -> file transfer (FileOffer..FileCancel),
+//           so bulk data never queues in front of input. Optional: a host that
+//           doesn't know it closes it and sends no HostFeatures.files.
 // Each data channel message is exactly one serialized ChannelMessage.
 // Data channels are protected by DTLS whose fingerprint is inside the signed
 // SDP, so messages here are not individually signed.
@@ -107,6 +110,12 @@ export declare type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
     case: "quality";
   } | {
     /**
+     * @generated from field: farhand.v1.SelectDisplay select_display = 22;
+     */
+    value: SelectDisplay;
+    case: "selectDisplay";
+  } | {
+    /**
      * host -> client
      *
      * @generated from field: farhand.v1.DisplayInfo display = 30;
@@ -125,6 +134,18 @@ export declare type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
      */
     value: HostStatus;
     case: "hostStatus";
+  } | {
+    /**
+     * @generated from field: farhand.v1.DisplayList display_list = 33;
+     */
+    value: DisplayList;
+    case: "displayList";
+  } | {
+    /**
+     * @generated from field: farhand.v1.HostFeatures host_features = 34;
+     */
+    value: HostFeatures;
+    case: "hostFeatures";
   } | {
     /**
      * Terminal (reliable "fh-r" channel only; README §6, Terminal)
@@ -167,6 +188,39 @@ export declare type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
      */
     value: TerminalExit;
     case: "terminalExit";
+  } | {
+    /**
+     * Files ("fh-f" channel only; README §6, Files). Either direction, except
+     * FileRequest (client -> host).
+     *
+     * @generated from field: farhand.v1.FileOffer file_offer = 50;
+     */
+    value: FileOffer;
+    case: "fileOffer";
+  } | {
+    /**
+     * @generated from field: farhand.v1.FileChunk file_chunk = 51;
+     */
+    value: FileChunk;
+    case: "fileChunk";
+  } | {
+    /**
+     * @generated from field: farhand.v1.FileEnd file_end = 52;
+     */
+    value: FileEnd;
+    case: "fileEnd";
+  } | {
+    /**
+     * @generated from field: farhand.v1.FileCancel file_cancel = 53;
+     */
+    value: FileCancel;
+    case: "fileCancel";
+  } | {
+    /**
+     * @generated from field: farhand.v1.FileRequest file_request = 54;
+     */
+    value: FileRequest;
+    case: "fileRequest";
   } | { case: undefined; value?: undefined };
 };
 
@@ -597,6 +651,226 @@ export declare type TerminalExit = Message<"farhand.v1.TerminalExit"> & {
 export declare const TerminalExitSchema: GenMessage<TerminalExit>;
 
 /**
+ * Host -> client, once the channels open: what this host supports. A host that
+ * predates a field leaves it false, and the client hides that feature.
+ *
+ * @generated from message farhand.v1.HostFeatures
+ */
+export declare type HostFeatures = Message<"farhand.v1.HostFeatures"> & {
+  /**
+   * accepts FileOffer / FileRequest on "fh-f"
+   *
+   * @generated from field: bool files = 1;
+   */
+  files: boolean;
+
+  /**
+   * accepts SelectDisplay, sends DisplayList
+   *
+   * @generated from field: bool display_select = 2;
+   */
+  displaySelect: boolean;
+};
+
+/**
+ * Describes the message farhand.v1.HostFeatures.
+ * Use `create(HostFeaturesSchema)` to create a new message.
+ */
+export declare const HostFeaturesSchema: GenMessage<HostFeatures>;
+
+/**
+ * Host -> client: the host's active displays, sent when the channels open and
+ * whenever displays are added, removed or resized. `current_display_id` is the
+ * captured one.
+ *
+ * @generated from message farhand.v1.DisplayList
+ */
+export declare type DisplayList = Message<"farhand.v1.DisplayList"> & {
+  /**
+   * @generated from field: repeated farhand.v1.DisplayInfo displays = 1;
+   */
+  displays: DisplayInfo[];
+
+  /**
+   * @generated from field: uint32 current_display_id = 2;
+   */
+  currentDisplayId: number;
+};
+
+/**
+ * Describes the message farhand.v1.DisplayList.
+ * Use `create(DisplayListSchema)` to create a new message.
+ */
+export declare const DisplayListSchema: GenMessage<DisplayList>;
+
+/**
+ * Client -> host: capture this display instead (an id from DisplayList). The host
+ * answers with DisplayInfo and DisplayList once capture runs on it; an unknown id
+ * is ignored. Pointer coordinates are normalized to the newly captured display.
+ *
+ * @generated from message farhand.v1.SelectDisplay
+ */
+export declare type SelectDisplay = Message<"farhand.v1.SelectDisplay"> & {
+  /**
+   * @generated from field: uint32 display_id = 1;
+   */
+  displayId: number;
+};
+
+/**
+ * Describes the message farhand.v1.SelectDisplay.
+ * Use `create(SelectDisplaySchema)` to create a new message.
+ */
+export declare const SelectDisplaySchema: GenMessage<SelectDisplay>;
+
+/**
+ * Starts sending one file. `id` is chosen by the sender and unique for the
+ * session: clients use odd ids, hosts even ones, so every FileEnd/FileCancel names
+ * exactly one transfer. `name` is a bare file name (the receiver strips any path
+ * and makes it unique). `index`/`count` group files sent together (0-based).
+ * Data follows as FileChunk in order, then FileEnd. The receiver answers with
+ * FileEnd (same id and digest) once the file is kept, or FileCancel to refuse or
+ * abort it. Senders pace themselves on the channel's buffered amount.
+ *
+ * @generated from message farhand.v1.FileOffer
+ */
+export declare type FileOffer = Message<"farhand.v1.FileOffer"> & {
+  /**
+   * @generated from field: uint32 id = 1;
+   */
+  id: number;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: uint64 size = 3;
+   */
+  size: bigint;
+
+  /**
+   * @generated from field: string mime_type = 4;
+   */
+  mimeType: string;
+
+  /**
+   * @generated from field: farhand.v1.FilePurpose purpose = 5;
+   */
+  purpose: FilePurpose;
+
+  /**
+   * @generated from field: uint32 index = 6;
+   */
+  index: number;
+
+  /**
+   * @generated from field: uint32 count = 7;
+   */
+  count: number;
+};
+
+/**
+ * Describes the message farhand.v1.FileOffer.
+ * Use `create(FileOfferSchema)` to create a new message.
+ */
+export declare const FileOfferSchema: GenMessage<FileOffer>;
+
+/**
+ * Consecutive bytes of file `id`; `offset` must equal the bytes received so far.
+ * At most 64 KiB of data per chunk.
+ *
+ * @generated from message farhand.v1.FileChunk
+ */
+export declare type FileChunk = Message<"farhand.v1.FileChunk"> & {
+  /**
+   * @generated from field: uint32 id = 1;
+   */
+  id: number;
+
+  /**
+   * @generated from field: uint64 offset = 2;
+   */
+  offset: bigint;
+
+  /**
+   * @generated from field: bytes data = 3;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message farhand.v1.FileChunk.
+ * Use `create(FileChunkSchema)` to create a new message.
+ */
+export declare const FileChunkSchema: GenMessage<FileChunk>;
+
+/**
+ * Sender -> receiver: all of file `id` was sent. `sha256` is the digest of the
+ * whole file; the receiver keeps the file only if the size and digest match, and
+ * then echoes this message back as the confirmation.
+ *
+ * @generated from message farhand.v1.FileEnd
+ */
+export declare type FileEnd = Message<"farhand.v1.FileEnd"> & {
+  /**
+   * @generated from field: uint32 id = 1;
+   */
+  id: number;
+
+  /**
+   * @generated from field: bytes sha256 = 2;
+   */
+  sha256: Uint8Array;
+};
+
+/**
+ * Describes the message farhand.v1.FileEnd.
+ * Use `create(FileEndSchema)` to create a new message.
+ */
+export declare const FileEndSchema: GenMessage<FileEnd>;
+
+/**
+ * Either side stops file `id` (refused, cancelled, disk full, bad data). id 0
+ * answers a FileRequest that had nothing to send. `reason` is shown to the user.
+ *
+ * @generated from message farhand.v1.FileCancel
+ */
+export declare type FileCancel = Message<"farhand.v1.FileCancel"> & {
+  /**
+   * @generated from field: uint32 id = 1;
+   */
+  id: number;
+
+  /**
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message farhand.v1.FileCancel.
+ * Use `create(FileCancelSchema)` to create a new message.
+ */
+export declare const FileCancelSchema: GenMessage<FileCancel>;
+
+/**
+ * Client -> host: send what is copied on the Mac. Copied files arrive as SAVE
+ * offers, a copied image as a CLIPBOARD offer, copied text as Clipboard.
+ *
+ * @generated from message farhand.v1.FileRequest
+ */
+export declare type FileRequest = Message<"farhand.v1.FileRequest"> & {
+};
+
+/**
+ * Describes the message farhand.v1.FileRequest.
+ * Use `create(FileRequestSchema)` to create a new message.
+ */
+export declare const FileRequestSchema: GenMessage<FileRequest>;
+
+/**
  * @generated from enum farhand.v1.MouseButton
  */
 export enum MouseButton {
@@ -667,4 +941,28 @@ export enum ScrollPhase {
  * Describes the enum farhand.v1.ScrollPhase.
  */
 export declare const ScrollPhaseSchema: GenEnum<ScrollPhase>;
+
+/**
+ * @generated from enum farhand.v1.FilePurpose
+ */
+export enum FilePurpose {
+  /**
+   * save as a file (Mac: ~/Downloads; iPhone: Files app)
+   *
+   * @generated from enum value: FILE_PURPOSE_SAVE = 0;
+   */
+  SAVE = 0,
+
+  /**
+   * put on the receiver's clipboard (images)
+   *
+   * @generated from enum value: FILE_PURPOSE_CLIPBOARD = 1;
+   */
+  CLIPBOARD = 1,
+}
+
+/**
+ * Describes the enum farhand.v1.FilePurpose.
+ */
+export declare const FilePurposeSchema: GenEnum<FilePurpose>;
 

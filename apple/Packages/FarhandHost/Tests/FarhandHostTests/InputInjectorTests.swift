@@ -176,4 +176,36 @@ final class InputInjectorTests: XCTestCase {
         ok.isPaused = { true }
         XCTAssertEqual(ok.hostingBlockedReason(), .hostPaused)
     }
+
+    /// ⌘⌥Esc opens Force Quit instead of posting an Esc macOS would ignore; the
+    /// modifiers still go through and are released, and other Esc chords are untouched.
+    func testCommandOptionEscapeOpensForceQuit() {
+        var opened = 0
+        inj.openForceQuit = { opened += 1 }
+        func key(_ u: UInt32, _ down: Bool) { inj.handle(Channel.key(usage: u, down: down, modifiers: 0), options: opts) }
+        key(0xE3, true); key(0xE2, true); key(0x29, true); key(0x29, false); key(0xE2, false); key(0xE3, false)
+        XCTAssertEqual(opened, 1)
+        let keyEvents = sink.events.filter { $0.type == .keyDown || $0.type == .keyUp }
+        XCTAssertTrue(keyEvents.isEmpty, "no Esc posted")
+        XCTAssertEqual(sink.events.filter { $0.type == .flagsChanged }.count, 4)
+        XCTAssertEqual(sink.events.last?.flags.intersection([.maskCommand, .maskAlternate]), [])
+
+        // Right-hand modifiers count too.
+        key(0xE7, true); key(0xE6, true); key(0x29, true); key(0x29, false); key(0xE6, false); key(0xE7, false)
+        XCTAssertEqual(opened, 2)
+
+        // ⌘⌥⇧Esc, ⌘Esc and plain Esc are ordinary keys.
+        sink.events.removeAll()
+        key(0xE3, true); key(0xE2, true); key(0xE1, true); key(0x29, true); key(0x29, false); key(0xE1, false); key(0xE2, false); key(0xE3, false)
+        key(0xE3, true); key(0x29, true); key(0x29, false); key(0xE3, false)
+        key(0x29, true); key(0x29, false)
+        XCTAssertEqual(opened, 2)
+        XCTAssertEqual(sink.events.filter { $0.type == .keyDown }.count, 3)
+    }
+
+    func testForceQuitMenuItemMatchesOnShortcut() {
+        XCTAssertTrue(ForceQuitPanel.isForceQuitShortcut(virtualKey: 0x35, character: nil))
+        XCTAssertTrue(ForceQuitPanel.isForceQuitShortcut(virtualKey: nil, character: "\u{1B}"))
+        XCTAssertFalse(ForceQuitPanel.isForceQuitShortcut(virtualKey: 0x0C, character: "Q"))
+    }
 }

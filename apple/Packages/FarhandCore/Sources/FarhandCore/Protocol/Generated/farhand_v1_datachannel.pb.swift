@@ -12,7 +12,10 @@
 ///
 /// Channels (created by the client, negotiated in-band, binary messages):
 ///   "fh-u"  ordered=false, maxRetransmits=0  -> only PointerMove
-///   "fh-r"  ordered=true, reliable           -> everything else
+///   "fh-r"  ordered=true, reliable           -> everything else, except:
+///   "fh-f"  ordered=true, reliable           -> file transfer (FileOffer..FileCancel),
+///           so bulk data never queues in front of input. Optional: a host that
+///           doesn't know it closes it and sends no HostFeatures.files.
 /// Each data channel message is exactly one serialized ChannelMessage.
 /// Data channels are protected by DTLS whose fingerprint is inside the signed
 /// SDP, so messages here are not individually signed.
@@ -128,6 +131,44 @@ public nonisolated enum FHScrollPhase: SwiftProtobuf.Enum, Swift.CaseIterable {
 
 }
 
+public nonisolated enum FHFilePurpose: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+
+  /// save as a file (Mac: ~/Downloads; iPhone: Files app)
+  case save // = 0
+
+  /// put on the receiver's clipboard (images)
+  case clipboard // = 1
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .save
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .save
+    case 1: self = .clipboard
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .save: return 0
+    case .clipboard: return 1
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [FHFilePurpose] = [
+    .save,
+    .clipboard,
+  ]
+
+}
+
 public nonisolated struct FHChannelMessage: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -234,6 +275,14 @@ public nonisolated struct FHChannelMessage: Sendable {
     set {kind = .quality(newValue)}
   }
 
+  public var selectDisplay: FHSelectDisplay {
+    get {
+      if case .selectDisplay(let v)? = kind {return v}
+      return FHSelectDisplay()
+    }
+    set {kind = .selectDisplay(newValue)}
+  }
+
   /// host -> client
   public var display: FHDisplayInfo {
     get {
@@ -257,6 +306,22 @@ public nonisolated struct FHChannelMessage: Sendable {
       return FHHostStatus()
     }
     set {kind = .hostStatus(newValue)}
+  }
+
+  public var displayList: FHDisplayList {
+    get {
+      if case .displayList(let v)? = kind {return v}
+      return FHDisplayList()
+    }
+    set {kind = .displayList(newValue)}
+  }
+
+  public var hostFeatures: FHHostFeatures {
+    get {
+      if case .hostFeatures(let v)? = kind {return v}
+      return FHHostFeatures()
+    }
+    set {kind = .hostFeatures(newValue)}
   }
 
   /// Terminal (reliable "fh-r" channel only; README §6, Terminal)
@@ -304,6 +369,48 @@ public nonisolated struct FHChannelMessage: Sendable {
     set {kind = .terminalExit(newValue)}
   }
 
+  /// Files ("fh-f" channel only; README §6, Files). Either direction, except
+  /// FileRequest (client -> host).
+  public var fileOffer: FHFileOffer {
+    get {
+      if case .fileOffer(let v)? = kind {return v}
+      return FHFileOffer()
+    }
+    set {kind = .fileOffer(newValue)}
+  }
+
+  public var fileChunk: FHFileChunk {
+    get {
+      if case .fileChunk(let v)? = kind {return v}
+      return FHFileChunk()
+    }
+    set {kind = .fileChunk(newValue)}
+  }
+
+  public var fileEnd: FHFileEnd {
+    get {
+      if case .fileEnd(let v)? = kind {return v}
+      return FHFileEnd()
+    }
+    set {kind = .fileEnd(newValue)}
+  }
+
+  public var fileCancel: FHFileCancel {
+    get {
+      if case .fileCancel(let v)? = kind {return v}
+      return FHFileCancel()
+    }
+    set {kind = .fileCancel(newValue)}
+  }
+
+  public var fileRequest: FHFileRequest {
+    get {
+      if case .fileRequest(let v)? = kind {return v}
+      return FHFileRequest()
+    }
+    set {kind = .fileRequest(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Kind: Equatable, Sendable {
@@ -322,10 +429,13 @@ public nonisolated struct FHChannelMessage: Sendable {
     /// client -> host control
     case keyframeRequest(FHKeyframeRequest)
     case quality(FHVideoQuality)
+    case selectDisplay(FHSelectDisplay)
     /// host -> client
     case display(FHDisplayInfo)
     case cursor(FHCursorPosition)
     case hostStatus(FHHostStatus)
+    case displayList(FHDisplayList)
+    case hostFeatures(FHHostFeatures)
     /// Terminal (reliable "fh-r" channel only; README §6, Terminal)
     case terminalOpen(FHTerminalOpen)
     /// client -> host
@@ -336,6 +446,13 @@ public nonisolated struct FHChannelMessage: Sendable {
     case terminalOutput(FHTerminalOutput)
     /// host -> client
     case terminalExit(FHTerminalExit)
+    /// Files ("fh-f" channel only; README §6, Files). Either direction, except
+    /// FileRequest (client -> host).
+    case fileOffer(FHFileOffer)
+    case fileChunk(FHFileChunk)
+    case fileEnd(FHFileEnd)
+    case fileCancel(FHFileCancel)
+    case fileRequest(FHFileRequest)
 
   }
 
@@ -618,6 +735,150 @@ public nonisolated struct FHTerminalExit: Sendable {
   public init() {}
 }
 
+/// Host -> client, once the channels open: what this host supports. A host that
+/// predates a field leaves it false, and the client hides that feature.
+public nonisolated struct FHHostFeatures: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// accepts FileOffer / FileRequest on "fh-f"
+  public var files: Bool = false
+
+  /// accepts SelectDisplay, sends DisplayList
+  public var displaySelect: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Host -> client: the host's active displays, sent when the channels open and
+/// whenever displays are added, removed or resized. `current_display_id` is the
+/// captured one.
+public nonisolated struct FHDisplayList: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var displays: [FHDisplayInfo] = []
+
+  public var currentDisplayID: UInt32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Client -> host: capture this display instead (an id from DisplayList). The host
+/// answers with DisplayInfo and DisplayList once capture runs on it; an unknown id
+/// is ignored. Pointer coordinates are normalized to the newly captured display.
+public nonisolated struct FHSelectDisplay: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var displayID: UInt32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Starts sending one file. `id` is chosen by the sender and unique for the
+/// session: clients use odd ids, hosts even ones, so every FileEnd/FileCancel names
+/// exactly one transfer. `name` is a bare file name (the receiver strips any path
+/// and makes it unique). `index`/`count` group files sent together (0-based).
+/// Data follows as FileChunk in order, then FileEnd. The receiver answers with
+/// FileEnd (same id and digest) once the file is kept, or FileCancel to refuse or
+/// abort it. Senders pace themselves on the channel's buffered amount.
+public nonisolated struct FHFileOffer: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var id: UInt32 = 0
+
+  public var name: String = String()
+
+  public var size: UInt64 = 0
+
+  public var mimeType: String = String()
+
+  public var purpose: FHFilePurpose = .save
+
+  public var index: UInt32 = 0
+
+  public var count: UInt32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Consecutive bytes of file `id`; `offset` must equal the bytes received so far.
+/// At most 64 KiB of data per chunk.
+public nonisolated struct FHFileChunk: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var id: UInt32 = 0
+
+  public var offset: UInt64 = 0
+
+  public var data: Data = Data()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Sender -> receiver: all of file `id` was sent. `sha256` is the digest of the
+/// whole file; the receiver keeps the file only if the size and digest match, and
+/// then echoes this message back as the confirmation.
+public nonisolated struct FHFileEnd: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var id: UInt32 = 0
+
+  public var sha256: Data = Data()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Either side stops file `id` (refused, cancelled, disk full, bad data). id 0
+/// answers a FileRequest that had nothing to send. `reason` is shown to the user.
+public nonisolated struct FHFileCancel: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var id: UInt32 = 0
+
+  public var reason: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Client -> host: send what is copied on the Mac. Copied files arrive as SAVE
+/// offers, a copied image as a CLIPBOARD offer, copied text as Clipboard.
+public nonisolated struct FHFileRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "farhand.v1"
@@ -630,9 +891,13 @@ nonisolated extension FHScrollPhase: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SCROLL_PHASE_NONE\0\u{1}SCROLL_PHASE_BEGAN\0\u{1}SCROLL_PHASE_CHANGED\0\u{1}SCROLL_PHASE_ENDED\0\u{1}SCROLL_PHASE_MOMENTUM\0")
 }
 
+nonisolated extension FHFilePurpose: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0FILE_PURPOSE_SAVE\0\u{1}FILE_PURPOSE_CLIPBOARD\0")
+}
+
 nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ChannelMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pointer_move\0\u{3}pointer_button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{2}\u{4}clipboard\0\u{1}ping\0\u{1}pong\0\u{1}end\0\u{4}\u{7}keyframe_request\0\u{1}quality\0\u{2}\u{9}display\0\u{1}cursor\0\u{3}host_status\0\u{4}\u{8}terminal_open\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_output\0\u{3}terminal_exit\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pointer_move\0\u{3}pointer_button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{2}\u{4}clipboard\0\u{1}ping\0\u{1}pong\0\u{1}end\0\u{4}\u{7}keyframe_request\0\u{1}quality\0\u{3}select_display\0\u{2}\u{8}display\0\u{1}cursor\0\u{3}host_status\0\u{3}display_list\0\u{3}host_features\0\u{4}\u{6}terminal_open\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_output\0\u{3}terminal_exit\0\u{4}\u{6}file_offer\0\u{3}file_chunk\0\u{3}file_end\0\u{3}file_cancel\0\u{3}file_request\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -796,6 +1061,19 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
           self.kind = .quality(v)
         }
       }()
+      case 22: try {
+        var v: FHSelectDisplay?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .selectDisplay(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .selectDisplay(v)
+        }
+      }()
       case 30: try {
         var v: FHDisplayInfo?
         var hadOneofValue = false
@@ -833,6 +1111,32 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
         if let v = v {
           if hadOneofValue {try decoder.handleConflictingOneOf()}
           self.kind = .hostStatus(v)
+        }
+      }()
+      case 33: try {
+        var v: FHDisplayList?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .displayList(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .displayList(v)
+        }
+      }()
+      case 34: try {
+        var v: FHHostFeatures?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .hostFeatures(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .hostFeatures(v)
         }
       }()
       case 40: try {
@@ -900,6 +1204,71 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
           self.kind = .terminalExit(v)
         }
       }()
+      case 50: try {
+        var v: FHFileOffer?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .fileOffer(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .fileOffer(v)
+        }
+      }()
+      case 51: try {
+        var v: FHFileChunk?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .fileChunk(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .fileChunk(v)
+        }
+      }()
+      case 52: try {
+        var v: FHFileEnd?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .fileEnd(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .fileEnd(v)
+        }
+      }()
+      case 53: try {
+        var v: FHFileCancel?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .fileCancel(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .fileCancel(v)
+        }
+      }()
+      case 54: try {
+        var v: FHFileRequest?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .fileRequest(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .fileRequest(v)
+        }
+      }()
       default: break
       }
     }
@@ -959,6 +1328,10 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
       guard case .quality(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 21)
     }()
+    case .selectDisplay?: try {
+      guard case .selectDisplay(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 22)
+    }()
     case .display?: try {
       guard case .display(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 30)
@@ -970,6 +1343,14 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
     case .hostStatus?: try {
       guard case .hostStatus(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 32)
+    }()
+    case .displayList?: try {
+      guard case .displayList(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 33)
+    }()
+    case .hostFeatures?: try {
+      guard case .hostFeatures(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 34)
     }()
     case .terminalOpen?: try {
       guard case .terminalOpen(let v)? = self.kind else { preconditionFailure() }
@@ -990,6 +1371,26 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
     case .terminalExit?: try {
       guard case .terminalExit(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 44)
+    }()
+    case .fileOffer?: try {
+      guard case .fileOffer(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 50)
+    }()
+    case .fileChunk?: try {
+      guard case .fileChunk(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 51)
+    }()
+    case .fileEnd?: try {
+      guard case .fileEnd(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 52)
+    }()
+    case .fileCancel?: try {
+      guard case .fileCancel(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 53)
+    }()
+    case .fileRequest?: try {
+      guard case .fileRequest(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 54)
     }()
     case nil: break
     }
@@ -1596,6 +1997,295 @@ nonisolated extension FHTerminalExit: SwiftProtobuf.Message, SwiftProtobuf._Mess
   public static func ==(lhs: FHTerminalExit, rhs: FHTerminalExit) -> Bool {
     if lhs.status != rhs.status {return false}
     if lhs.reason != rhs.reason {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".HostFeatures"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.files) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.displaySelect) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.files != false {
+      try visitor.visitSingularBoolField(value: self.files, fieldNumber: 1)
+    }
+    if self.displaySelect != false {
+      try visitor.visitSingularBoolField(value: self.displaySelect, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHHostFeatures, rhs: FHHostFeatures) -> Bool {
+    if lhs.files != rhs.files {return false}
+    if lhs.displaySelect != rhs.displaySelect {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHDisplayList: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DisplayList"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}displays\0\u{3}current_display_id\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.displays) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.currentDisplayID) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.displays.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.displays, fieldNumber: 1)
+    }
+    if self.currentDisplayID != 0 {
+      try visitor.visitSingularUInt32Field(value: self.currentDisplayID, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHDisplayList, rhs: FHDisplayList) -> Bool {
+    if lhs.displays != rhs.displays {return false}
+    if lhs.currentDisplayID != rhs.currentDisplayID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHSelectDisplay: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SelectDisplay"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}display_id\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.displayID) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.displayID != 0 {
+      try visitor.visitSingularUInt32Field(value: self.displayID, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHSelectDisplay, rhs: FHSelectDisplay) -> Bool {
+    if lhs.displayID != rhs.displayID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHFileOffer: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FileOffer"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}size\0\u{3}mime_type\0\u{1}purpose\0\u{1}index\0\u{1}count\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularUInt64Field(value: &self.size) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.mimeType) }()
+      case 5: try { try decoder.decodeSingularEnumField(value: &self.purpose) }()
+      case 6: try { try decoder.decodeSingularUInt32Field(value: &self.index) }()
+      case 7: try { try decoder.decodeSingularUInt32Field(value: &self.count) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.id != 0 {
+      try visitor.visitSingularUInt32Field(value: self.id, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if self.size != 0 {
+      try visitor.visitSingularUInt64Field(value: self.size, fieldNumber: 3)
+    }
+    if !self.mimeType.isEmpty {
+      try visitor.visitSingularStringField(value: self.mimeType, fieldNumber: 4)
+    }
+    if self.purpose != .save {
+      try visitor.visitSingularEnumField(value: self.purpose, fieldNumber: 5)
+    }
+    if self.index != 0 {
+      try visitor.visitSingularUInt32Field(value: self.index, fieldNumber: 6)
+    }
+    if self.count != 0 {
+      try visitor.visitSingularUInt32Field(value: self.count, fieldNumber: 7)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHFileOffer, rhs: FHFileOffer) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.size != rhs.size {return false}
+    if lhs.mimeType != rhs.mimeType {return false}
+    if lhs.purpose != rhs.purpose {return false}
+    if lhs.index != rhs.index {return false}
+    if lhs.count != rhs.count {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHFileChunk: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FileChunk"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}offset\0\u{1}data\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularUInt64Field(value: &self.offset) }()
+      case 3: try { try decoder.decodeSingularBytesField(value: &self.data) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.id != 0 {
+      try visitor.visitSingularUInt32Field(value: self.id, fieldNumber: 1)
+    }
+    if self.offset != 0 {
+      try visitor.visitSingularUInt64Field(value: self.offset, fieldNumber: 2)
+    }
+    if !self.data.isEmpty {
+      try visitor.visitSingularBytesField(value: self.data, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHFileChunk, rhs: FHFileChunk) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.offset != rhs.offset {return false}
+    if lhs.data != rhs.data {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHFileEnd: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FileEnd"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}sha256\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularBytesField(value: &self.sha256) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.id != 0 {
+      try visitor.visitSingularUInt32Field(value: self.id, fieldNumber: 1)
+    }
+    if !self.sha256.isEmpty {
+      try visitor.visitSingularBytesField(value: self.sha256, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHFileEnd, rhs: FHFileEnd) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.sha256 != rhs.sha256 {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHFileCancel: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FileCancel"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}reason\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.reason) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.id != 0 {
+      try visitor.visitSingularUInt32Field(value: self.id, fieldNumber: 1)
+    }
+    if !self.reason.isEmpty {
+      try visitor.visitSingularStringField(value: self.reason, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHFileCancel, rhs: FHFileCancel) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.reason != rhs.reason {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHFileRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FileRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHFileRequest, rhs: FHFileRequest) -> Bool {
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

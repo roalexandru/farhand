@@ -211,16 +211,32 @@ public enum HID {
     }
 }
 
+extension FHChannelMessage {
+    /// File-transfer messages travel only on the files channel, everything else never does.
+    public var isFileTransfer: Bool {
+        switch kind {
+        case .fileOffer?, .fileChunk?, .fileEnd?, .fileCancel?, .fileRequest?: true
+        default: false
+        }
+    }
+}
+
 /// Upper bounds for peer-supplied values (security review F-15, F-29). Anything
 /// a paired peer sends is checked against these before it reaches CGEvent or
 /// libwebrtc, so one malformed message can't trap or stall the host.
 public enum ChannelLimits {
-    /// Largest data-channel message accepted (clipboard is the biggest legitimate one).
-    public static let maxMessageBytes = 1 << 20
+    /// Largest data-channel message, sent or accepted: the SCTP max-message-size libwebrtc
+    /// negotiates. libwebrtc closes a channel that is handed a bigger message, which would
+    /// silently end all input on `fh-r`, so `PeerSession` refuses to send one.
+    public static let maxMessageBytes = 256 * 1024
     /// TextInput is typed as synthetic key events under the injector lock; keep it bounded.
     public static let maxTextUTF16 = 4096
-    /// Clipboard text (UTF-16 units). 256 Ki units is at most 768 KiB of UTF-8, under maxMessageBytes.
-    public static let maxClipboardUTF16 = 256 * 1024
+    /// Clipboard text, in UTF-8 bytes (what goes on the wire), with room for the message
+    /// framing under maxMessageBytes.
+    public static let maxClipboardUTF8 = 240 * 1024
+
+    /// True if `text` fits in one Clipboard message.
+    public static func clipboardFits(_ text: String) -> Bool { text.utf8.count <= maxClipboardUTF8 }
     /// Per-event scroll delta in points; real trackpads stay far below this.
     public static let maxScrollDelta: Float = 10_000
     /// macOS only distinguishes single, double and triple clicks.
@@ -265,7 +281,16 @@ public enum ChannelValidator {
             out.text = t
         case .clipboard(let c)?:
             // A truncated clipboard would paste something the user never copied: drop it.
-            guard c.text.utf16.count <= ChannelLimits.maxClipboardUTF16 else { return nil }
+            guard ChannelLimits.clipboardFits(c.text) else { return nil }
+        case .fileOffer(var o)?:
+            guard o.name.utf8.count <= FileLimits.maxNameBytes, o.mimeType.utf8.count <= FileLimits.maxMimeBytes, o.count <= 10_000 else { return nil }
+            o.name = FileName.sanitize(o.name)
+            out.fileOffer = o
+        case .fileChunk(let c)?:
+            guard !c.data.isEmpty, c.data.count <= FileLimits.chunkBytes else { return nil }
+        case .fileCancel(var c)?:
+            c.reason = truncateUTF16(c.reason, max: FileLimits.maxReasonUTF16)
+            out.fileCancel = c
         case .terminalOpen(var t)?:
             if t.cols == 0 || t.rows == 0 {
                 t.cols = UInt32(TerminalDefaults.cols)

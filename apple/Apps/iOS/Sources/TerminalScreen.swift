@@ -11,6 +11,8 @@ struct TerminalScreen: View {
     var onClose: () -> Void
     @AppStorage("terminalFontSize") private var fontSize: Double = TerminalTheme.defaultFontSize
     @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var textSource = TerminalTextSource()
+    @State private var selecting: TerminalText?
 
     init(model: @autoclosure @escaping () -> TerminalSessionModel, onClose: @escaping () -> Void) {
         _model = StateObject(wrappedValue: model())
@@ -21,11 +23,11 @@ struct TerminalScreen: View {
         ZStack {
             Theme.background.ignoresSafeArea()
             VStack(spacing: 0) {
-                TerminalTopBar(model: model) {
+                TerminalTopBar(model: model, onSelect: { selecting = TerminalText(text: textSource.text()) }) {
                     model.end()
                     onClose()
                 }
-                TerminalPane(model: model, fontSize: $fontSize)
+                TerminalPane(model: model, fontSize: $fontSize, textSource: textSource)
                     .padding(.leading, 8).padding(.trailing, 4)
                     .opacity(model.state.isOver ? 0.35 : 1)
                     .animation(.easeOut(duration: 0.25), value: model.state.isOver)
@@ -36,6 +38,7 @@ struct TerminalScreen: View {
             // the terminal's contents there (same rule as the remote screen, F-12).
             if scenePhase != .active { privacyCover }
         }
+        .sheet(item: $selecting) { t in TerminalTextSheet(text: t.text, fontSize: fontSize) }
         .preferredColorScheme(.dark)
         .statusBarHidden(false)
         .onAppear {
@@ -118,6 +121,7 @@ struct TerminalScreen: View {
 /// Host name, connection dot, and Done.
 struct TerminalTopBar: View {
     @ObservedObject var model: TerminalSessionModel
+    var onSelect: () -> Void = {}
     var onDone: () -> Void
 
     var body: some View {
@@ -134,6 +138,14 @@ struct TerminalTopBar: View {
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             PathBadge(route: model.route)
+            Button(action: onSelect) {
+                Image(systemName: "text.cursor").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(Theme.surfaceRaised, in: Circle())
+                    .overlay(Circle().strokeBorder(Theme.stroke))
+            }
+            .accessibilityLabel("Select text")
+            .accessibilityIdentifier("terminal-select-text")
             Button(action: onDone) {
                 Text("Done").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                     .padding(.horizontal, 14).frame(height: 32)
@@ -218,6 +230,7 @@ enum TerminalTheme {
 struct TerminalPane: UIViewRepresentable {
     let model: TerminalSessionModel
     @Binding var fontSize: Double
+    var textSource: TerminalTextSource? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model, fontSize: $fontSize) }
 
@@ -227,6 +240,12 @@ struct TerminalPane: UIViewRepresentable {
         tv.terminalDelegate = context.coordinator
         tv.optionAsMetaKey = true
         context.coordinator.attach(tv)
+        textSource?.view = tv
+        #if DEBUG
+        // UI tests: a steady caret (DECSCUSR 2). The blinking one is a repeating animation,
+        // and XCUITest waits for the app to go idle before every step.
+        if ProcessInfo.processInfo.arguments.contains("-steadyCaret") { tv.feed(text: "\u{1b}[2 q") }
+        #endif
         return tv
     }
 
@@ -351,6 +370,97 @@ extension TerminalPane.Coordinator: @preconcurrency TerminalViewDelegate {
     }
 
     func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
+}
+
+// MARK: - Selecting text
+
+/// The terminal view's text, for the Select Text sheet. SwiftTerm's own selection on iOS
+/// only reaches a word (long press) or a line (triple tap): extending it needs a drag that
+/// starts on an invisible selection end, and the scroll view takes the drag first.
+@MainActor
+final class TerminalTextSource: ObservableObject {
+    weak var view: TerminalView?
+
+    /// Scrollback plus screen, without trailing blank lines.
+    func text() -> String {
+        guard let t = view?.getTerminal() else { return "" }
+        let s = String(decoding: t.getBufferAsData(), as: UTF8.self)
+        return Self.trimmed(s)
+    }
+
+    nonisolated static func trimmed(_ s: String) -> String {
+        var lines = s.components(separatedBy: "\n").map { line in
+            var l = Substring(line)
+            while let last = l.last, last == " " || last == "\r" { l = l.dropLast() }
+            return String(l)
+        }
+        while let last = lines.last, last.isEmpty { lines.removeLast() }
+        while let first = lines.first, first.isEmpty { lines.removeFirst() }
+        return lines.joined(separator: "\n")
+    }
+}
+
+struct TerminalText: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
+/// The terminal's output in a native text view: selection handles, the magnifier,
+/// Select All and Copy across any number of lines.
+struct TerminalTextSheet: View {
+    let text: String
+    let fontSize: Double
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            SelectableText(text: text.isEmpty ? "No output yet." : text, fontSize: fontSize)
+                .background(SwiftUI.Color(uiColor: TerminalTheme.uiColor(TerminalTheme.background)))
+                .navigationTitle("Select Text")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(copied ? "Copied" : "Copy All") {
+                            UIPasteboard.general.string = text
+                            copied = true
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        }
+                        .disabled(text.isEmpty)
+                        .accessibilityIdentifier("terminal-copy-all")
+                    }
+                }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct SelectableText: UIViewRepresentable {
+    let text: String
+    let fontSize: Double
+
+    func makeUIView(context: Context) -> UITextView {
+        let v = UITextView()
+        v.isEditable = false
+        v.isSelectable = true
+        v.text = text
+        v.font = TerminalTheme.font(fontSize)
+        v.textColor = TerminalTheme.uiColor(TerminalTheme.foreground)
+        v.backgroundColor = TerminalTheme.uiColor(TerminalTheme.background)
+        v.tintColor = TerminalTheme.uiColor(TerminalTheme.accent)
+        v.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 24, right: 10)
+        v.dataDetectorTypes = []
+        v.accessibilityIdentifier = "terminal-text"
+        // Newest output at the bottom, where the terminal was.
+        DispatchQueue.main.async { [weak v] in
+            guard let v, !v.text.isEmpty else { return }
+            v.scrollRangeToVisible(NSRange(location: (v.text as NSString).length - 1, length: 1))
+        }
+        return v
+    }
+
+    func updateUIView(_ v: UITextView, context: Context) {}
 }
 
 // MARK: - Key row above the keyboard

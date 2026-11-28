@@ -173,6 +173,10 @@ public final class ClientDirectory: NSObject, ObservableObject {
     @discardableResult
     public func forget(_ host: TrustedPeer) -> Bool {
         let saved = trust.remove(host.deviceID)
+        // Best effort: the local trust list is what guards sessions; this also drops the
+        // pairing on the server so the Mac stops being listed and can't restore it.
+        let api = api(for: host.apiBase)
+        Task { try? await api.removeHost(hostID: host.deviceID) }
         SnapshotStore.remove(hostID: host.deviceID)
         saveProblem = saved ? nil : "Farhand couldn't save the change to your paired Macs. \(host.name) may reappear after a restart."
         trustProblem = trust.problem?.message ?? saveProblem

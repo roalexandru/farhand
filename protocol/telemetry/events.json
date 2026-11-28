@@ -225,7 +225,10 @@
           "ctrl_cmd_swap_on",
           "check_updates",
           "fullscreen",
-          "clipboard_sync"
+          "clipboard_sync",
+          "display_switched",
+          "files_sent",
+          "files_received"
         ]
       },
       "numbers": {

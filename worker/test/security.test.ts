@@ -9,7 +9,7 @@ import {
 } from "../src/security";
 import { RULES } from "../src/ratelimit";
 import { b64url } from "../src/crypto";
-import { api, connect, loggedIn, mustConnect, randomIp, type TestDevice } from "./helpers";
+import { api, pairDevices, connect, loggedIn, mustConnect, randomIp, type TestDevice } from "./helpers";
 
 const E = env as unknown as Env;
 const DB = E.DB;
@@ -28,7 +28,7 @@ function fromIp(ip: string, path: string, init: RequestInit = {}, token?: string
 }
 
 async function pair(host: TestDevice, client: TestDevice) {
-  expect((await api("/pairings", { method: "POST", body: JSON.stringify({ client_device_id: client.id, client_ed25519_public: b64url(client.pub) }) }, host.token)).status).toBe(200);
+  expect((await pairDevices(host, client)).status).toBe(200);
 }
 
 async function cron(at = Date.now()) {

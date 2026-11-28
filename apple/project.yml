@@ -71,6 +71,7 @@ targets:
         NSHumanReadableCopyright: "© 2026 pmnotes.ai"
         NSScreenCaptureUsageDescription: Farhand sends your screen to devices you paired so they can control this Mac.
         NSLocalNetworkUsageDescription: Farhand talks to your router to open a direct path for sessions, and connects directly to devices on the same network.
+        NSDownloadsFolderUsageDescription: Files your paired devices send to this Mac are saved in Downloads.
         SUFeedURL: https://farhand.pmnotes.ai/appcast.xml
         SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
         SUEnableAutomaticChecks: true
@@ -111,6 +112,9 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSCameraUsageDescription: Farhand uses the camera to scan the pairing code shown on your Mac.
         NSLocalNetworkUsageDescription: Farhand connects directly to your Mac when it's on the same network.
+        # Files received from a Mac show up in Files > On My iPhone > Farhand.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
         # No custom URL scheme: pairing links arrive only as https universal links
         # (security review F-04). Debug builds still parse farhand:// if you register it locally.
@@ -144,3 +148,20 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"   # iPhone + iPad
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+
+  # On-demand end-to-end UI test against the Farhand Mac app in the test VM
+  # (scripts/e2e-vm.sh run --suite ios). Skips itself without FARHAND_E2E_AGENT. Not run
+  # by test-all; it runs in the autocreated FarhandiOSUITests scheme.
+  FarhandiOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Apps/iOSUITests
+    dependencies:
+      - target: FarhandiOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.pmnotes.farhand.ios.e2e-uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: FarhandiOS
+        TARGETED_DEVICE_FAMILY: "1,2"

@@ -27,6 +27,26 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     @Published public private(set) var lastRecoveryMs: Double?
     @Published public var sticky = StickyModifiers()
     @Published public private(set) var quality: FHQualityPreset = .auto
+    /// The host's displays (DisplayList) and the captured one; a menu shows when there are several.
+    @Published public private(set) var displays: [FHDisplayInfo] = []
+    @Published public private(set) var currentDisplayID: UInt32 = 0
+    /// What the host supports (files, display switching); all false for older hosts.
+    @Published public private(set) var hostFeatures = FHHostFeatures()
+    /// The latest file or clipboard transfer, for a status pill; nil when there is nothing to say.
+    @Published public private(set) var transferStatus: TransferStatus?
+    /// Files received from the host in this session, newest last.
+    @Published public private(set) var receivedFiles: [URL] = []
+    /// Where files from the host are saved (iPhone: Documents, shown in the Files app;
+    /// Mac: Downloads). Set before `start()`.
+    public var incomingDirectory: URL?
+
+    public struct TransferStatus: Equatable {
+        public var text: String
+        /// 0...1 while a transfer runs, nil for a result.
+        public var fraction: Double?
+        public var isError = false
+        public var canCancel: Bool { fraction != nil }
+    }
 
     public let host: TrustedPeer
     public let videoView = FarhandVideoView()
@@ -68,6 +88,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         guard session == nil else { return }
         let s = makeSession()
         s.delegate = self
+        s.incomingDirectory = incomingDirectory
         session = s
         zoomReported = false
         quality = s.options.quality.preset
@@ -86,6 +107,96 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     public func setQuality(_ p: FHQualityPreset) {
         quality = p
         session?.setQuality(p)
+    }
+
+    // MARK: displays and files
+
+    /// Shows display `id` of the host instead (from `displays`).
+    public func selectDisplay(_ id: UInt32) {
+        guard id != currentDisplayID else { return }
+        currentDisplayID = id
+        session?.selectDisplay(id)
+    }
+
+    /// Sends files to the host's Downloads folder.
+    public func sendFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        transferStatus = TransferStatus(text: "Sending…", fraction: 0)
+        session?.sendFiles(urls)
+    }
+
+    /// Sends what is copied on this device: an image to the host's clipboard, or text.
+    public func sendClipboard() {
+        switch LocalPasteboard.read() {
+        case .image(let data, let mime):
+            transferStatus = TransferStatus(text: "Sending the copied image…", fraction: 0)
+            session?.sendClipboard(data, name: "Clipboard.png", mimeType: mime)
+        case .text(let text):
+            guard ChannelLimits.clipboardFits(text) else {
+                return show(TransferStatus(text: "The copied text is too long to send (over 240 KB).", isError: true))
+            }
+            send([Channel.clipboard(text)])
+            Telemetry.feature(.clipboardSync)
+            show(TransferStatus(text: "Copied text is on the Mac's clipboard"))
+        case .nothing:
+            show(TransferStatus(text: "Nothing is copied on this device.", isError: true))
+        }
+    }
+
+    /// Fetches what is copied on the host: files are saved here, an image or text goes
+    /// on this device's clipboard.
+    public func getFromHost() {
+        transferStatus = TransferStatus(text: "Asking the Mac…", fraction: 0)
+        session?.requestHostClipboard()
+    }
+
+    public func cancelTransfers() {
+        session?.cancelTransfers()
+        show(TransferStatus(text: "Cancelled"))
+    }
+
+    public func dismissTransferStatus() { transferStatus = nil }
+
+    private var statusClear: Task<Void, Never>?
+    /// Shows a result, cleared after a few seconds unless something newer replaced it.
+    private func show(_ status: TransferStatus) {
+        transferStatus = status
+        statusClear?.cancel()
+        statusClear = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(status.isError ? 6 : 4))
+            guard !Task.isCancelled, self?.transferStatus == status else { return }
+            self?.transferStatus = nil
+        }
+    }
+
+    func handleFileEvent(_ e: FileTransferEvent) {
+        func of(_ index: Int, _ count: Int) -> String { count > 1 ? " (\(index + 1) of \(count))" : "" }
+        switch e {
+        case .progress(let p):
+            statusClear?.cancel()
+            let verb = p.direction == .sending ? "Sending" : "Receiving"
+            transferStatus = TransferStatus(text: "\(verb) \(p.name)\(of(p.index, p.count))", fraction: p.fraction)
+        case .receivedFile(let url, let name, let index, let count):
+            receivedFiles.append(url)
+            if index == count - 1 {
+                Telemetry.feature(.filesReceived)
+                show(TransferStatus(text: count > 1 ? "Saved \(count) files from the Mac" : "Saved \(name)"))
+            }
+        case .receivedClipboard(let data, _):
+            show(LocalPasteboard.write(image: data)
+                 ? TransferStatus(text: "Image from the Mac copied to this device")
+                 : TransferStatus(text: "The Mac sent an image this device can't read.", isError: true))
+        case .sent(let name, let index, let count):
+            if index == count - 1 {
+                Telemetry.feature(.filesSent)
+                show(TransferStatus(text: name.hasPrefix("Clipboard.") ? "The copied image is on the Mac's clipboard"
+                                    : count > 1 ? "Sent \(count) files to the Mac's Downloads" : "Sent \(name) to the Mac's Downloads"))
+            }
+        case .failed(let name, let reason, _, _):
+            show(TransferStatus(text: "\(name): \(reason)", isError: true))
+        case .notice(let text):
+            show(TransferStatus(text: text, isError: true))
+        }
     }
 
     // MARK: viewport
@@ -265,6 +376,17 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             interpreter.setCursor(CGPoint(x: CGFloat(c.x), y: CGFloat(c.y)))
         case .hostStatus(let s)?:
             hostStatus = s
+        case .hostFeatures(let f)?:
+            hostFeatures = f
+        case .displayList(let l)?:
+            displays = l.displays
+            currentDisplayID = l.currentDisplayID
+        case .display(let d)?:
+            currentDisplayID = d.displayID
+        case .clipboard(let c)?:
+            // Only arrives in answer to "Get from Mac".
+            LocalPasteboard.write(text: c.text)
+            show(TransferStatus(text: "Text from the Mac copied to this device"))
         default:
             break
         }
@@ -295,6 +417,10 @@ extension RemoteSessionModel: ClientSessionDelegate {
 
     nonisolated public func client(_ session: ClientSession, didReceive message: FHChannelMessage) {
         MainActor.assumeIsolated { self.handleMessage(message) }
+    }
+
+    nonisolated public func client(_ session: ClientSession, fileEvent event: FileTransferEvent) {
+        MainActor.assumeIsolated { self.handleFileEvent(event) }
     }
 
     nonisolated public func client(_ session: ClientSession, didUpdate stats: SessionStats) {

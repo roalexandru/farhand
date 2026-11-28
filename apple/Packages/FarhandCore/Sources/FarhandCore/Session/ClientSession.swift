@@ -19,10 +19,13 @@ public protocol ClientSessionDelegate: AnyObject {
     func client(_ session: ClientSession, didUpdate stats: SessionStats)
     /// Both data channels are open: messages sent from now on reach the host.
     func clientChannelsDidOpen(_ session: ClientSession)
+    /// File transfer progress and results (README §6, Files).
+    func client(_ session: ClientSession, fileEvent event: FileTransferEvent)
 }
 
 public extension ClientSessionDelegate {
     func clientChannelsDidOpen(_ session: ClientSession) {}
+    func client(_ session: ClientSession, fileEvent event: FileTransferEvent) {}
 }
 
 /// Timing marks for the acceptance checks (first frame, recovery).
@@ -76,6 +79,9 @@ public final class ClientSession: NSObject, @unchecked Sendable {
     private var lastPathSignature = ""
     private var moveSeq: UInt32 = 0
     private var restarting = false
+    /// When the last offer (new or restart) went out: the host refuses offers from one
+    /// peer closer than 1 s apart (F-29).
+    private var lastOfferSentAt: Date?
     /// When the host answered the current ICE restart; nil until it does.
     private var restartAnsweredAt: Date?
     private var linkFailed = false
@@ -160,6 +166,8 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         }
         peerSession?.close()
         peerSession = nil
+        transfer?.close()
+        transfer = nil
         // Give the signed end a moment to leave before closing the socket.
         let t = transport
         queue.asyncAfter(deadline: .now() + 0.3) { t.stop() }
@@ -204,6 +212,57 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         queue.async { self.peerSession?.send(message) }
     }
 
+    // MARK: - files and displays
+
+    /// Where files from the host are saved; nil refuses them. Set before connecting.
+    public var incomingDirectory: URL?
+    /// What the host said it supports (queue; also delivered as a HostFeatures message).
+    public private(set) var hostFeatures = FHHostFeatures()
+    private var transfer: FileTransfer?
+
+    private func makeTransfer(_ ps: PeerSession) -> FileTransfer {
+        let t = FileTransfer(space: .client, queue: queue, send: { [weak ps] in ps?.sendFile($0) ?? false },
+                             bufferedAmount: { [weak ps] in ps?.filesBufferedAmount ?? 0 },
+                             events: { [weak self] e in
+                                 guard let self else { return }
+                                 self.delegateQueue.async { self.delegate?.client(self, fileEvent: e) }
+                             })
+        t.incomingDirectory = { [weak self] in self?.incomingDirectory }
+        return t
+    }
+
+    /// Sends files to the host's Downloads folder.
+    public func sendFiles(_ urls: [URL]) {
+        queue.async { self.transfer?.send(urls.map { .file($0) }) }
+    }
+
+    /// Puts data (an image) on the host's clipboard.
+    public func sendClipboard(_ data: Data, name: String, mimeType: String) {
+        queue.async { self.transfer?.send([.data(data, name: name, mimeType: mimeType)], purpose: .clipboard) }
+    }
+
+    /// Asks the host for what is copied there: files arrive in `incomingDirectory`, an
+    /// image as a clipboard event, text as a Clipboard message.
+    public func requestHostClipboard() {
+        var m = FHChannelMessage()
+        m.fileRequest = FHFileRequest()
+        queue.async { self.peerSession?.sendFile(m) }
+    }
+
+    /// Stops all transfers in both directions.
+    public func cancelTransfers() {
+        queue.async { self.transfer?.cancelAll() }
+    }
+
+    /// Switches the host to display `id` (from its DisplayList).
+    public func selectDisplay(_ id: UInt32) {
+        var d = FHSelectDisplay()
+        d.displayID = id
+        var m = FHChannelMessage()
+        m.selectDisplay = d
+        send(m)
+    }
+
     public func setQuality(_ preset: FHQualityPreset) {
         var q = FHVideoQuality()
         q.preset = preset
@@ -238,6 +297,49 @@ public final class ClientSession: NSObject, @unchecked Sendable {
 
     // MARK: - negotiation (queue)
 
+    /// True when the answer to an ICE restart comes from a different DTLS identity than the
+    /// connection it restarts: Farhand restarted on the Mac and took the restart as a new
+    /// session. Media would come back on the old connection, but its data channels belonged
+    /// to the old process and never reopen, so input would be lost.
+    static func hostRestarted(previousSDP: String?, answerSDP: String) -> Bool {
+        guard let previousSDP, let old = PeerSession.dtlsFingerprint(previousSDP),
+              let new = PeerSession.dtlsFingerprint(answerSDP) else { return false }
+        return old != new
+    }
+
+    /// Starts over on a new connection while staying in `.reconnecting` (the frozen frame
+    /// stays up). A new session id keeps the host's end of its half-made session from ending
+    /// this one (queue).
+    private func reconnectFresh(_ old: PeerSession) {
+        guard old === peerSession, started else { return }
+        log.info("new connection: the host restarted or its channels closed")
+        timings.markRecovery("fresh_connection")
+        if case .reconnecting = phase {} else {
+            timings.lastRecoveryStarted = timings.lastRecoveryStarted ?? Date()
+            phase = .reconnecting
+        }
+        restartTimer?.cancel()
+        answerTimer?.cancel()
+        restarting = false
+        old.close()
+        peerSession = nil
+        transfer?.close()
+        transfer = nil
+        pendingLocalCandidates.removeAll()
+        sessionID = Data.random(16).hex
+        // The restarted host counted the restart offer as a session offer; keep the new one
+        // more than its 1 s minimum spacing after it.
+        let wait = max(0, 1.2 - (lastOfferSentAt.map { Date().timeIntervalSince($0) } ?? 1.2))
+        queue.asyncAfter(deadline: .now() + wait) { [weak self] in self?.tryOffer() }
+        // recovered() cancels this once the new connection is up.
+        let t = DispatchWorkItem { [weak self] in
+            guard let self, case .reconnecting = self.phase else { return }
+            self.fail("Lost the connection to \(self.host.name).", code: .signalingTimeout, end: .timeout)
+        }
+        restartTimer = t
+        queue.asyncAfter(deadline: .now() + 20, execute: t)
+    }
+
     private func tryOffer() {
         guard started, peerSession == nil, hostOnline, let ice = iceConfig else { return }
         if case .connected(let role) = transport.state, role != .client {
@@ -248,8 +350,9 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         options.forceRelay = ice2.forceRelay
         let ps = PeerSession(role: .client, ice: ice2, queue: queue, delegate: self)
         peerSession = ps
+        transfer = makeTransfer(ps)
         offerSent = false
-        phase = .connecting("Starting secure session…")
+        if case .reconnecting = phase {} else { phase = .connecting("Starting secure session…") }
         let opts = options
         Task {
             do {
@@ -260,6 +363,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
                     o.sdp = sdp
                     o.options = opts
                     self.sendSigned(.offer(o))
+                    self.lastOfferSentAt = Date()
                     self.offerSent = true
                     for c in self.pendingLocalCandidates { self.sendSigned(.ice(c)) }
                     self.pendingLocalCandidates.removeAll()
@@ -302,6 +406,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
                     o.iceRestart = true
                     o.options = opts
                     self.sendSigned(.offer(o))
+                    self.lastOfferSentAt = Date()
                 }
             } catch {
                 self.queue.async { self.restarting = false }
@@ -402,6 +507,9 @@ public final class ClientSession: NSObject, @unchecked Sendable {
             }
             let isRestart = restarting
             if isRestart { restartAnsweredAt = Date(); timings.markRecovery("answer") }
+            if isRestart, Self.hostRestarted(previousSDP: ps.remoteSDP, answerSDP: a.sdp) {
+                return reconnectFresh(ps)
+            }
             Task {
                 do {
                     try await ps.applyAnswer(sdp: a.sdp)
@@ -568,6 +676,13 @@ extension ClientSession: PeerSessionDelegate {
             return
         case .display(let d)?:
             display = d
+        case .hostFeatures(let f)?:
+            hostFeatures = f
+        case .fileOffer?, .fileChunk?, .fileEnd?, .fileCancel?:
+            // Validated like everything the host sends to the client's disk.
+            guard let m = ChannelValidator.validate(message) else { return }
+            transfer?.handle(m)
+            return
         default:
             break
         }
@@ -576,6 +691,14 @@ extension ClientSession: PeerSessionDelegate {
 
     public func peer(_ session: PeerSession, didReceiveVideoTrack track: RTCVideoTrack) {
         delegateQueue.async { self.delegate?.client(self, didReceiveVideo: track) }
+    }
+
+    public func peerReliableChannelDidClose(_ session: PeerSession) {
+        guard session === peerSession else { return }
+        switch phase {
+        case .live, .reconnecting: reconnectFresh(session)
+        default: break
+        }
     }
 
     public func peerChannelsDidOpen(_ session: PeerSession) {

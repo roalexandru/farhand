@@ -84,6 +84,20 @@ final class FakeMedia: HostMediaProvider, @unchecked Sendable {
 
     func releaseAllInput() {}
 
+    var selectedDisplays: [UInt32] = []
+    func displayList() -> FHDisplayList? {
+        var list = FHDisplayList()
+        for (id, main) in [(UInt32(1), true), (UInt32(2), false)] {
+            var d = FHDisplayInfo()
+            d.displayID = id; d.isMain = main; d.name = main ? "Built-in" : "External"
+            d.widthPt = 1512; d.heightPt = 982
+            list.displays.append(d)
+        }
+        list.currentDisplayID = lock.withLock { selectedDisplays.last ?? 1 }
+        return list
+    }
+    func selectDisplay(_ id: UInt32) { lock.withLock { selectedDisplays.append(id) } }
+
     var inputCount: Int { lock.lock(); defer { lock.unlock() }; return inputs.count }
 }
 
@@ -134,6 +148,9 @@ final class ClientRecorder: ClientSessionDelegate, @unchecked Sendable {
     func client(_ session: ClientSession, didUpdate stats: SessionStats) { lock.lock(); lastStats = stats; lock.unlock() }
     var channelsOpened = false
     func clientChannelsDidOpen(_ session: ClientSession) { lock.lock(); channelsOpened = true; lock.unlock() }
+    var fileEvents: [FileTransferEvent] = []
+    func client(_ session: ClientSession, fileEvent event: FileTransferEvent) { lock.withLock { fileEvents.append(event) } }
+    var events: [FileTransferEvent] { lock.withLock { fileEvents } }
     var channelsAreOpen: Bool { lock.lock(); defer { lock.unlock() }; return channelsOpened }
 
     var phase: ClientPhase? { lock.lock(); defer { lock.unlock() }; return phases.last }
@@ -151,7 +168,8 @@ final class HostRecorder: HostServiceDelegate, @unchecked Sendable {
     var rejected: [PeerMessageError] { lock.lock(); defer { lock.unlock() }; return rejections }
 }
 
-final class LoopbackTests: XCTestCase {
+/// Shared rig for loopback sessions (no tests of its own, so subclasses don't re-run any).
+class LoopbackHarness: XCTestCase {
     override func setUp() {
         signal(SIGPIPE, SIG_IGN)
         WebRTCEngine.useLoopbackAdapter = ProcessInfo.processInfo.environment["FARHAND_LAN_TESTS"] != "1"
@@ -167,6 +185,7 @@ final class LoopbackTests: XCTestCase {
         let hostRec: HostRecorder
         let clientRec: ClientRecorder
         let hostTrust: TrustStore
+        var hostIdentity: DeviceIdentity?
     }
 
     func tempTrust() -> TrustStore {
@@ -196,7 +215,7 @@ final class LoopbackTests: XCTestCase {
         clientRec.session = client
         client.delegate = clientRec
         client.delegateQueue = DispatchQueue(label: "client.delegate")
-        let rig = Rig(room: room, host: host, client: client, media: media, hostRec: hostRec, clientRec: clientRec, hostTrust: hostTrust)
+        let rig = Rig(room: room, host: host, client: client, media: media, hostRec: hostRec, clientRec: clientRec, hostTrust: hostTrust, hostIdentity: hostID)
         lastRig = rig
         return rig
     }
@@ -210,6 +229,9 @@ final class LoopbackTests: XCTestCase {
         XCTFail("timed out waiting for \(what); client phases: \(lastRig?.clientRec.phases ?? []) host phases: \(lastRig?.hostRec.phases ?? []) rejections: \(lastRig?.hostRec.rejected ?? []) inputs: \(lastRig?.media.inputCount ?? -1) pushed: \(lastRig?.media.framesPushed ?? -1)")
     }
 
+}
+
+final class LoopbackTests: LoopbackHarness {
     /// Checks 2/5/7 analogs on loopback: first frame, input delivery, latency, end < 1 s.
     func testFullSessionOverLoopback() throws {
         let rig = makeRig()
@@ -258,7 +280,8 @@ final class LoopbackTests: XCTestCase {
         let stats = rig.clientRec.lastStats
         print("METRIC loopback stats path=\(stats.path) codec=\(stats.codec) rtt=\(stats.rttMs ?? -1) decode=\(stats.avgDecodeMs ?? -1) jitter=\(stats.jitterBufferMs ?? -1) est_latency=\(stats.estimatedLatencyMs ?? -1)")
         XCTAssertEqual(stats.path, .direct)
-        XCTAssertTrue(stats.codec.lowercased().contains("h264"), "codec was \(stats.codec)")
+        // HEVC where this Mac has it (both ends are this Mac here), else H.264.
+        XCTAssertTrue(stats.codec.lowercased().contains(HEVCSupport.enabled ? "h265" : "h264"), "codec was \(stats.codec)")
 
         // Host hotkey: stream must stop on the client within 1 s.
         let t0 = Date()
