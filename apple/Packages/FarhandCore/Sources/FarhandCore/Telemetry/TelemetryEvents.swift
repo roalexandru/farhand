@@ -162,6 +162,8 @@ public enum TelemetryErrorCode: String, CaseIterable, Codable, Sendable {
     case terminalFailed = "terminal_failed"
     case updateFailed = "update_failed"
     case other
+    /// Capture stopped mid-session (display slept, locked or changed) and was restarted.
+    case captureRestarted = "capture_restarted"
 }
 
 public enum TelemetryDiagnosticKind: String, CaseIterable, Codable, Sendable {

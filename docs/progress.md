@@ -3,6 +3,18 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Hotfix 0.1.6: sessions survive the display sleeping, the screen locking and display changes (2026-11-28)
+
+- **Symptom:** a phone session ended "by an error" about 11 s after it started (07:45:09 → 07:45:20).
+- **Cause (from the Mac's logs):** the session woke the sleeping display, as designed, and held `PreventUserIdleDisplaySleep`. Ten seconds later the lock screen turned the display off anyway: `pmset -g log` shows "Display is turned off" while Farhand's assertion was still active, and loginwindow logged `kLWLockFromDisplayDim`. ScreenCaptureKit stopped the stream (`didStopWithError`), and the host treated any stop as fatal and ended the session with `error`. The wake fix (80d5046) was only checked for the session starting, never for a session running past the first seconds after a wake.
+- **Fixes (`ScreenCaptureMedia.swift`):**
+  - While a session is live, the host re-declares local user activity every 4 s (`DisplayPower.declareActivity`, one reused assertion, released at the end). User activity is the signal that keeps a woken display on; the screen stays locked.
+  - A stream that stops mid-session is restarted instead of ending the session: wake the display, wait up to ~10 s for it to be listed, start a new `SCStream` into the same WebRTC source and track. The client keeps the last frame meanwhile and gets the display info again. At most 3 restarts a minute (`CaptureRestartBudget`); after that, or if the restart fails, the session ends with a readable message (`CaptureError.stopped`).
+  - Display changes (resolution, a display plugged in or out, a new main display) restart capture on the current main display, so the picture size and input mapping follow. Debounced 1 s; ignored when nothing changed (`DisplayGeometry`).
+  - Errors from a stream that was already replaced are ignored. The stop reason's error code is now logged in public.
+  - New telemetry error code `capture_restarted` (appended to events.json).
+- **Evidence:** `CaptureRestartTests` (8, real ScreenCaptureKit): a stopped stream is replaced and frames flow again without ending the session; a stale stream's error is ignored; four stops in a row end the session with `CaptureError.stopped`; stopping releases the activity assertion; the restart budget and the display-change check. Not yet seen on a real lock-screen session; to confirm on the next phone session after a long idle.
+
 ## Hotfix 0.1.5: pill crash fix; Debug builds kept out of real data; idle install seen live (2026-11-28) ✅
 
 - **Contents:** the session-pill crash fix (below); Debug Mac builds and `swift test` use `Application Support/Farhand-Debug`; a rejected trust list never overwrites an earlier `.rejected` file (test added). `scripts/test-all.sh` passed.

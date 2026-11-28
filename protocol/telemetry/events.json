@@ -240,7 +240,8 @@
           "decode_failed",
           "terminal_failed",
           "update_failed",
-          "other"
+          "other",
+          "capture_restarted"
         ]
       },
       "numbers": {}
