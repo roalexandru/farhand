@@ -158,6 +158,7 @@ public enum TelemetryFeature: String, CaseIterable, Codable, Sendable {
     case displaySwitched = "display_switched"
     case filesSent = "files_sent"
     case filesReceived = "files_received"
+    case resolutionChanged = "resolution_changed"
 }
 
 public enum TelemetryErrorCode: String, CaseIterable, Codable, Sendable {

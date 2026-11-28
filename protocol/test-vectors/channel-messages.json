@@ -276,6 +276,30 @@
       }
     },
     {
+      "name": "set_resolution",
+      "note": "client asks the host to run the captured display at 1280x800 points, HiDPI",
+      "hex": "ba010a0a0808800a10a0061801",
+      "json": {
+        "setResolution": {
+          "mode": {
+            "widthPt": 1280,
+            "heightPt": 800,
+            "hidpi": true
+          }
+        }
+      }
+    },
+    {
+      "name": "set_resolution_restore",
+      "note": "zero-size mode: back to the owner's own resolution",
+      "hex": "ba01020a00",
+      "json": {
+        "setResolution": {
+          "mode": {}
+        }
+      }
+    },
+    {
       "name": "terminal_exit_refused",
       "note": "host refused TerminalOpen; negative int32 is a 10-byte varint",
       "hex": "e2023708ffffffffffffffffff01122a5465726d696e616c20616363657373206973207475726e6564206f6666206f6e2074686973204d61632e",

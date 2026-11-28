@@ -147,6 +147,30 @@ final class FileTransferLoopbackTests: LoopbackHarness {
         rig.client.end()
     }
 
+    func testResolutionRequestsReachTheHostOnlyWhenAllowed() throws {
+        let rig = liveRig(files: FakeFiles())
+        waitUntil(3, "features") { self.features(rig) != nil }
+        XCTAssertEqual(features(rig)?.resolution, true)
+        var mode = FHDisplayMode()
+        mode.widthPt = 1280; mode.heightPt = 800; mode.hidpi = true
+        rig.client.setResolution(mode)
+        rig.client.setResolution(FHDisplayMode())
+        waitUntil(3, "host asked twice") { rig.media.lock.withLock { rig.media.resolutions.count } == 2 }
+        XCTAssertEqual(rig.media.lock.withLock { rig.media.resolutions }, [mode, FHDisplayMode()])
+
+        // The owner turns it off: the client is told, the display is put back, and
+        // later requests are ignored.
+        rig.media.lock.withLock { rig.media.allowResolution = false }
+        rig.host.resolutionSettingChanged()
+        waitUntil(3, "feature off") { self.features(rig)?.resolution == false }
+        XCTAssertEqual(rig.media.lock.withLock { rig.media.resolutions.last }, FHDisplayMode(), "restored")
+        let before = rig.media.lock.withLock { rig.media.resolutions.count }
+        rig.client.setResolution(mode)
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(rig.media.lock.withLock { rig.media.resolutions.count }, before)
+        rig.client.end()
+    }
+
     func testRefusedWhenFileTransferIsOff() throws {
         let files = FakeFiles()
         files.blocked = "File transfer is turned off on this Mac."

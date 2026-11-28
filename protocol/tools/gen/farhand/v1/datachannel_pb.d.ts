@@ -116,6 +116,12 @@ export declare type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
     case: "selectDisplay";
   } | {
     /**
+     * @generated from field: farhand.v1.SetResolution set_resolution = 23;
+     */
+    value: SetResolution;
+    case: "setResolution";
+  } | {
+    /**
      * host -> client
      *
      * @generated from field: farhand.v1.DisplayInfo display = 30;
@@ -670,6 +676,13 @@ export declare type HostFeatures = Message<"farhand.v1.HostFeatures"> & {
    * @generated from field: bool display_select = 2;
    */
   displaySelect: boolean;
+
+  /**
+   * accepts SetResolution, lists DisplayList.modes
+   *
+   * @generated from field: bool resolution = 3;
+   */
+  resolution: boolean;
 };
 
 /**
@@ -695,6 +708,22 @@ export declare type DisplayList = Message<"farhand.v1.DisplayList"> & {
    * @generated from field: uint32 current_display_id = 2;
    */
   currentDisplayId: number;
+
+  /**
+   * Resolutions the captured display can switch to (HostFeatures.resolution), largest
+   * first, one per point size. Empty when the host doesn't allow changing it.
+   *
+   * @generated from field: repeated farhand.v1.DisplayMode modes = 3;
+   */
+  modes: DisplayMode[];
+
+  /**
+   * The captured display runs at a resolution a client asked for (SetResolution), not
+   * the owner's own; the host puts it back when the session ends.
+   *
+   * @generated from field: bool resolution_changed = 4;
+   */
+  resolutionChanged: boolean;
 };
 
 /**
@@ -702,6 +731,35 @@ export declare type DisplayList = Message<"farhand.v1.DisplayList"> & {
  * Use `create(DisplayListSchema)` to create a new message.
  */
 export declare const DisplayListSchema: GenMessage<DisplayList>;
+
+/**
+ * One resolution of a display, in points (what apps lay out in). `hidpi` modes render
+ * at twice the pixels for sharp text.
+ *
+ * @generated from message farhand.v1.DisplayMode
+ */
+export declare type DisplayMode = Message<"farhand.v1.DisplayMode"> & {
+  /**
+   * @generated from field: uint32 width_pt = 1;
+   */
+  widthPt: number;
+
+  /**
+   * @generated from field: uint32 height_pt = 2;
+   */
+  heightPt: number;
+
+  /**
+   * @generated from field: bool hidpi = 3;
+   */
+  hidpi: boolean;
+};
+
+/**
+ * Describes the message farhand.v1.DisplayMode.
+ * Use `create(DisplayModeSchema)` to create a new message.
+ */
+export declare const DisplayModeSchema: GenMessage<DisplayMode>;
 
 /**
  * Client -> host: capture this display instead (an id from DisplayList). The host
@@ -722,6 +780,29 @@ export declare type SelectDisplay = Message<"farhand.v1.SelectDisplay"> & {
  * Use `create(SelectDisplaySchema)` to create a new message.
  */
 export declare const SelectDisplaySchema: GenMessage<SelectDisplay>;
+
+/**
+ * Client -> host: run the captured display at `mode` (one of DisplayList.modes) for the
+ * rest of the session; a zero-size mode goes back to the owner's own resolution. The
+ * host switches only for a session with full control, puts the display back when the
+ * session ends or switches displays (and macOS does when Farhand quits), and answers
+ * with DisplayInfo and DisplayList once capture runs at the new size. A mode that isn't
+ * listed is ignored.
+ *
+ * @generated from message farhand.v1.SetResolution
+ */
+export declare type SetResolution = Message<"farhand.v1.SetResolution"> & {
+  /**
+   * @generated from field: farhand.v1.DisplayMode mode = 1;
+   */
+  mode?: DisplayMode | undefined;
+};
+
+/**
+ * Describes the message farhand.v1.SetResolution.
+ * Use `create(SetResolutionSchema)` to create a new message.
+ */
+export declare const SetResolutionSchema: GenMessage<SetResolution>;
 
 /**
  * Starts sending one file. `id` is chosen by the sender and unique for the

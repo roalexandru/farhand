@@ -51,3 +51,15 @@ public struct AccentButtonStyle: ButtonStyle {
             .background(Theme.accent.opacity(configuration.isPressed ? 0.75 : 1), in: Capsule())
     }
 }
+
+/// Terminal colours shared by the iPhone and Mac terminals (0xRRGGBB).
+public enum TerminalPalette {
+    public static let background: UInt32 = 0x0B0D10
+    public static let foreground: UInt32 = 0xE3E7EC
+    public static let accent: UInt32 = 0x2DD4BF
+    /// Black, red, green, yellow, blue, magenta, cyan, white; then the bright variants.
+    public static let ansi: [UInt32] = [
+        0x1E2228, 0xF0605D, 0x5ED39A, 0xF5A524, 0x5B9DF5, 0xC08BF7, 0x2DD4BF, 0xC6CCD4,
+        0x5C6573, 0xFF8481, 0x8BE8B6, 0xFFC45E, 0x8CBBFF, 0xD7B1FF, 0x76EADB, 0xF4F6F8,
+    ]
+}

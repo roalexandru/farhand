@@ -76,6 +76,8 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     public let injector: InputInjector
     public let permissions: () -> PermissionsSnapshot
     public var isPaused: () -> Bool = { false }
+    /// The owner's "Allow devices to change the resolution" setting.
+    public var allowResolution: () -> Bool = { true }
     /// Sends host->client messages (cursor moves by the local user).
     public var sendToClient: ((FHChannelMessage) -> Void)?
     public var onError: ((String) -> Void)?
@@ -103,6 +105,10 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     private var preferredDisplayID: CGDirectDisplayID?
     /// The display set last sent to the client, to notice plugs and unplugs (lock).
     private var lastListSignature: [UInt32] = []
+    /// The display a client switched to another resolution (SetResolution), to put back (lock).
+    private var changedResolutionDisplay: CGDirectDisplayID?
+    /// Display changes until then are our own resolution switch, not a fault (lock).
+    private var ownReconfigUntil: CFTimeInterval = 0
     private var awakeAssertion: IOPMAssertionID?
     /// Re-declared user activity while a session is live (`DisplayPower.declareActivity`).
     private var activityTimer: DispatchSourceTimer?
@@ -294,7 +300,51 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
             a.isMain != b.isMain ? a.isMain : CGDisplayBounds(a.displayID).minX < CGDisplayBounds(b.displayID).minX
         }
         list.currentDisplayID = lock.withLock { stream != nil } ? displayID : Self.target(preferred: lock.withLock { preferredDisplayID }, active: Self.activeDisplays(), main: main)
+        if allowResolution() { list.modes = DisplayModes.list(list.currentDisplayID) }
+        list.resolutionChanged = lock.withLock { changedResolutionDisplay } == list.currentDisplayID
         return list
+    }
+
+    // MARK: resolution
+
+    public var allowsResolutionChange: Bool { allowResolution() }
+
+    public func setResolution(_ mode: FHDisplayMode) {
+        let restoreOnly = mode.widthPt == 0 || mode.heightPt == 0
+        guard restoreOnly || allowResolution() else { return }
+        let (id, live) = lock.withLock { (displayID, stream != nil) }
+        guard live else { return }
+        if restoreOnly {
+            restoreResolution()
+        } else {
+            lock.withLock { ownReconfigUntil = CACurrentMediaTime() + 6 }
+            guard DisplayModes.apply(mode, to: id) else {
+                log.error("resolution \(mode.widthPt)x\(mode.heightPt) refused on display \(id)")
+                return sendDisplayList(force: true)
+            }
+            lock.withLock { changedResolutionDisplay = id }
+            // Input maps to the new size at once; capture catches up when it restarts.
+            injector.displayBounds = CGDisplayBounds(id)
+            Telemetry.feature(.resolutionChanged)
+            log.notice("resolution set to \(mode.widthPt)x\(mode.heightPt) (hidpi \(mode.hidpi)) on display \(id)")
+        }
+        // Capture restarts at the new size from the reconfiguration callback and sends
+        // DisplayInfo and DisplayList then; this one tells the client what was chosen now.
+        sendDisplayList(force: true)
+    }
+
+    /// Puts back a resolution a client chose. Safe to call any time.
+    private func restoreResolution() {
+        let had = lock.withLock { () -> Bool in
+            defer { changedResolutionDisplay = nil }
+            guard changedResolutionDisplay != nil else { return false }
+            ownReconfigUntil = CACurrentMediaTime() + 6
+            return true
+        }
+        guard had else { return }
+        DisplayModes.restore()
+        if lock.withLock({ stream != nil }) { injector.displayBounds = CGDisplayBounds(displayID) }
+        log.notice("resolution restored")
     }
 
     /// Sends the display list if the set of displays changed since the last one sent.
@@ -313,6 +363,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
 
     public func selectDisplay(_ id: UInt32) {
         guard Self.activeDisplays().contains(id) else { return }
+        if lock.withLock({ id != displayID }) { restoreResolution() }
         let restart = lock.withLock { () -> Bool in
             preferredDisplayID = id
             return stream != nil && id != displayID
@@ -382,6 +433,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         if let assertion { IOPMAssertionRelease(assertion) }
         if activity != 0 { IOPMAssertionRelease(activity) }
         if let stream { stream.stopCapture { _ in } }
+        restoreResolution()
     }
 
     public func handle(input: FHChannelMessage, options: FHSessionOptions) {
@@ -405,7 +457,8 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         log.error("stream stopped (\(code, privacy: .public)): \(error.localizedDescription, privacy: .public)")
         // The display slept, the screen locked, the display was unplugged or switched:
         // restart capture instead of ending the session. Ends it only if that fails.
-        restartCapture(reason: "stream stopped (\(code))", failed: stream)
+        let own = lock.withLock { CACurrentMediaTime() < ownReconfigUntil }
+        restartCapture(reason: "stream stopped (\(code))", failed: stream, counted: !own)
     }
 
     // MARK: restart
@@ -530,7 +583,8 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         let was = DisplayGeometry(id: displayID, bounds: injector.displayBounds, pixelWidth: nativePixels.width)
         // A display plugged in or out elsewhere: the client's menu needs the new list.
         guard now.differs(from: was) else { return sendDisplayList(force: false) }
-        restartCapture(reason: "display changed", failed: nil)
+        let own = lock.withLock { CACurrentMediaTime() < ownReconfigUntil }
+        restartCapture(reason: own ? "resolution changed" : "display changed", failed: nil, counted: !own)
     }
 
     private func deliver(_ pb: CVPixelBuffer) {

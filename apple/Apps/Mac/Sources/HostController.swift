@@ -58,6 +58,15 @@ final class HostController: NSObject, ObservableObject {
         }
     }
     let hostFiles = HostFiles()
+    /// "Allow devices to change the resolution" (Settings): a client may run the shown
+    /// display at another resolution during its session. Turning it off puts it back.
+    @Published var allowResolutionChange = ResolutionDefaults.allowed {
+        didSet {
+            guard allowResolutionChange != oldValue else { return }
+            UserDefaults.standard.set(allowResolutionChange, forKey: ResolutionDefaults.allowKey)
+            service.resolutionSettingChanged()
+        }
+    }
     /// "Allow terminal access" (Settings). Stored, like Pause, in the HMAC-authenticated
     /// trust store rather than UserDefaults, so another process can't quietly turn shell
     /// access back on (F-01). Turning it off hangs up a running terminal.
@@ -151,6 +160,7 @@ final class HostController: NSObject, ObservableObject {
         service.delegate = self
         service.paused = paused
         media.isPaused = { [weak self] in self?.service.paused ?? false }
+        media.allowResolution = { ResolutionDefaults.allowed }
         media.sendToClient = { [weak service] m in service?.sendToClient(m) }
         media.onError = { [weak self] msg in
             Telemetry.error(.captureFailed)

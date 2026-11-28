@@ -185,8 +185,62 @@ final class FarhandVMTests: VMTestCase {
         try waitFor(5, "terminal exit") { rec.messages.contains { if case .terminalExit? = $0.kind { true } else { false } } }
     }
 
+    /// A client can run the Mac's display at another resolution: capture, video and input
+    /// follow it, and the Mac's own resolution comes back when the session ends.
+    func test10_resolution() throws {
+        let own = try agent.call(AgentAPI.Path.health, as: Health.self).screen
+        let (s, rec) = try connect()
+        XCTAssertEqual(rec.features?.resolution, true)
+        let list = try XCTUnwrap(rec.displayList)
+        print("E2E display \(Int(own.w))x\(Int(own.h)) pt; modes: \(list.modes.map { "\($0.widthPt)x\($0.heightPt)\($0.hidpi ? "@2x" : "")" })")
+        XCTAssertFalse(list.resolutionChanged)
+        guard let target = list.modes.first(where: { Double($0.widthPt) != own.w || Double($0.heightPt) != own.h }) else {
+            throw XCTSkip("the VM's display offers only its current resolution")
+        }
+        let t0 = Date()
+        s.setResolution(target)
+        try waitFor(10, "the Mac runs at \(target.widthPt)x\(target.heightPt)") {
+            let now = try agent.call(AgentAPI.Path.health, as: Health.self).screen
+            return now.w == Double(target.widthPt) && now.h == Double(target.heightPt)
+        }
+        try waitFor(10, "the client is told the new size") {
+            guard let l = rec.displayList, l.resolutionChanged, let size = try? displaySize(rec) else { return false }
+            return size.w == Double(target.widthPt) && size.h == Double(target.heightPt)
+        }
+        print("METRIC e2e resolution_switch_ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+        // Capture restarts at the new size and says so with DisplayInfo.
+        try waitFor(10, "capture at the new size") {
+            rec.messages.contains { if case .display(let d)? = $0.kind { d.widthPt == target.widthPt && d.heightPt == target.heightPt } else { false } }
+        }
+        print("METRIC e2e resolution_capture_ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+        XCTAssertEqual(rec.phase, .live, "the session carries on at the new resolution")
+
+        // Video keeps coming, and a click lands where it was aimed on the resized screen.
+        let frames = rec.counter.frames
+        let target2: TargetState = try agent.call(AgentAPI.Path.targetShow)
+        try waitFor(5, "frames at the new size") { rec.counter.frames > frames }
+        try click(s, rec, at: target2.pad.midX, target2.pad.midY)
+        let c = try wait(5, "click at the new resolution") { () -> Click? in
+            (try agent.call(AgentAPI.Path.targetState) as TargetState).clicks.first
+        }
+        XCTAssertEqual(c.x, target2.pad.midX, accuracy: 3)
+        XCTAssertEqual(c.y, target2.pad.midY, accuracy: 3)
+
+        // A mode the display doesn't offer is ignored.
+        var bogus = FHDisplayMode(); bogus.widthPt = 1234; bogus.heightPt = 567
+        s.setResolution(bogus)
+        pump(1.5)
+        XCTAssertEqual(try agent.call(AgentAPI.Path.health, as: Health.self).screen.w, Double(target.widthPt))
+
+        s.end()
+        try waitFor(10, "the Mac's own resolution is back after End") {
+            let now = try agent.call(AgentAPI.Path.health, as: Health.self).screen
+            return now.w == own.w && now.h == own.h
+        }
+    }
+
     /// End stops the session and the banner; the emergency shortcut ends one from the Mac.
-    func test10_endAndHotkey() throws {
+    func test11_endAndHotkey() throws {
         var (s, rec) = try connect()
         try waitFor(5, "banner") { (try agent.call(AgentAPI.Path.farhand) as FarhandState).bannerVisible }
         let t0 = Date()
@@ -208,7 +262,7 @@ final class FarhandVMTests: VMTestCase {
     }
 
     /// Revoking on the Mac ends the live session and removes the Mac from the client's list.
-    func test11_revoke() throws {
+    func test12_revoke() throws {
         let p = try requirePaired()
         let (_, rec) = try connect()
         let revoked: Names = try agent.call(AgentAPI.Path.revoke, Names(names: [Self.clientName]))

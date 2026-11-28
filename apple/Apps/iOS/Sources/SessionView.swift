@@ -275,6 +275,13 @@ struct SessionToolbar: View {
                 Text("Balanced").tag(FHQualityPreset.balanced)
                 Text("Low").tag(FHQualityPreset.low)
             }
+            if model.canChangeResolution {
+                Menu {
+                    ResolutionPicker(model: model, fitTitle: "Fit This Screen")
+                } label: {
+                    Label("Resolution", systemImage: "rectangle.dashed")
+                }
+            }
             Button(model.viewport.zoom > 1 ? "Reset zoom" : "Fit screen") { model.resetZoom() }
             Toggle("Show stats", isOn: $showHUD)
             Button("Reconnect") { model.reconnect() }

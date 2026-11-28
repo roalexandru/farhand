@@ -68,6 +68,13 @@ final class AppServices {
         o.forceRelay = UserDefaults.standard.bool(forKey: "client.forceRelay")
         return directory.makeSession(for: peer, options: o)
     }
+
+    func terminalModel(for hostID: String) -> TerminalSessionModel? {
+        guard let peer = directory.trust.peer(hostID) else { return nil }
+        var o = FHSessionOptions()
+        o.forceRelay = UserDefaults.standard.bool(forKey: "client.forceRelay")
+        return TerminalSessionModel(host: peer, identity: identity, api: directory.api(for: peer.apiBase), options: o)
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -76,6 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.accessory)
             #if DEBUG
             if ControlledOverlayDemo.requested { ControlledOverlayDemo.run(); return }
+            // A terminal window on a pretend local shell, for UI work: no host, no network.
+            if ProcessInfo.processInfo.arguments.contains("-FarhandTerminalDemo") { OpenWindowBridge.request("terminal-demo"); return }
             #endif
             let s = AppServices.shared
             s.host.start()
@@ -173,6 +182,25 @@ struct FarhandMacApp: App {
             }
         }
         .defaultSize(width: 1280, height: 800)
+
+        WindowGroup("Terminal", id: "terminal", for: String.self) { $hostID in
+            if let hostID, let model = AppServices.shared.terminalModel(for: hostID) {
+                TerminalWindow(model: model)
+                    .frame(minWidth: 480, minHeight: 280)
+            } else {
+                Text("This Mac is no longer paired.").padding(40)
+            }
+        }
+        .defaultSize(width: 820, height: 520)
+
+        #if DEBUG
+        Window("Terminal Demo", id: "terminal-demo") {
+            TerminalWindow(model: TerminalSessionModel(hostName: "Studio") {
+                DemoTerminalLink(script: ["ls", "colors"])
+            })
+        }
+        .defaultSize(width: 820, height: 520)
+        #endif
 
         Settings {
             SettingsView().environmentObject(host).environmentObject(directory)

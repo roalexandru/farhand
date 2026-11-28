@@ -283,6 +283,14 @@ public nonisolated struct FHChannelMessage: Sendable {
     set {kind = .selectDisplay(newValue)}
   }
 
+  public var setResolution: FHSetResolution {
+    get {
+      if case .setResolution(let v)? = kind {return v}
+      return FHSetResolution()
+    }
+    set {kind = .setResolution(newValue)}
+  }
+
   /// host -> client
   public var display: FHDisplayInfo {
     get {
@@ -430,6 +438,7 @@ public nonisolated struct FHChannelMessage: Sendable {
     case keyframeRequest(FHKeyframeRequest)
     case quality(FHVideoQuality)
     case selectDisplay(FHSelectDisplay)
+    case setResolution(FHSetResolution)
     /// host -> client
     case display(FHDisplayInfo)
     case cursor(FHCursorPosition)
@@ -748,6 +757,9 @@ public nonisolated struct FHHostFeatures: Sendable {
   /// accepts SelectDisplay, sends DisplayList
   public var displaySelect: Bool = false
 
+  /// accepts SetResolution, lists DisplayList.modes
+  public var resolution: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -764,6 +776,32 @@ public nonisolated struct FHDisplayList: Sendable {
   public var displays: [FHDisplayInfo] = []
 
   public var currentDisplayID: UInt32 = 0
+
+  /// Resolutions the captured display can switch to (HostFeatures.resolution), largest
+  /// first, one per point size. Empty when the host doesn't allow changing it.
+  public var modes: [FHDisplayMode] = []
+
+  /// The captured display runs at a resolution a client asked for (SetResolution), not
+  /// the owner's own; the host puts it back when the session ends.
+  public var resolutionChanged: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// One resolution of a display, in points (what apps lay out in). `hidpi` modes render
+/// at twice the pixels for sharp text.
+public nonisolated struct FHDisplayMode: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var widthPt: UInt32 = 0
+
+  public var heightPt: UInt32 = 0
+
+  public var hidpi: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -783,6 +821,33 @@ public nonisolated struct FHSelectDisplay: Sendable {
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+}
+
+/// Client -> host: run the captured display at `mode` (one of DisplayList.modes) for the
+/// rest of the session; a zero-size mode goes back to the owner's own resolution. The
+/// host switches only for a session with full control, puts the display back when the
+/// session ends or switches displays (and macOS does when Farhand quits), and answers
+/// with DisplayInfo and DisplayList once capture runs at the new size. A mode that isn't
+/// listed is ignored.
+public nonisolated struct FHSetResolution: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var mode: FHDisplayMode {
+    get {_mode ?? FHDisplayMode()}
+    set {_mode = newValue}
+  }
+  /// Returns true if `mode` has been explicitly set.
+  public var hasMode: Bool {self._mode != nil}
+  /// Clears the value of `mode`. Subsequent reads from it will return its default value.
+  public mutating func clearMode() {self._mode = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _mode: FHDisplayMode? = nil
 }
 
 /// Starts sending one file. `id` is chosen by the sender and unique for the
@@ -897,7 +962,7 @@ nonisolated extension FHFilePurpose: SwiftProtobuf._ProtoNameProviding {
 
 nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ChannelMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pointer_move\0\u{3}pointer_button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{2}\u{4}clipboard\0\u{1}ping\0\u{1}pong\0\u{1}end\0\u{4}\u{7}keyframe_request\0\u{1}quality\0\u{3}select_display\0\u{2}\u{8}display\0\u{1}cursor\0\u{3}host_status\0\u{3}display_list\0\u{3}host_features\0\u{4}\u{6}terminal_open\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_output\0\u{3}terminal_exit\0\u{4}\u{6}file_offer\0\u{3}file_chunk\0\u{3}file_end\0\u{3}file_cancel\0\u{3}file_request\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pointer_move\0\u{3}pointer_button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{2}\u{4}clipboard\0\u{1}ping\0\u{1}pong\0\u{1}end\0\u{4}\u{7}keyframe_request\0\u{1}quality\0\u{3}select_display\0\u{3}set_resolution\0\u{2}\u{7}display\0\u{1}cursor\0\u{3}host_status\0\u{3}display_list\0\u{3}host_features\0\u{4}\u{6}terminal_open\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_output\0\u{3}terminal_exit\0\u{4}\u{6}file_offer\0\u{3}file_chunk\0\u{3}file_end\0\u{3}file_cancel\0\u{3}file_request\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1072,6 +1137,19 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
         if let v = v {
           if hadOneofValue {try decoder.handleConflictingOneOf()}
           self.kind = .selectDisplay(v)
+        }
+      }()
+      case 23: try {
+        var v: FHSetResolution?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .setResolution(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .setResolution(v)
         }
       }()
       case 30: try {
@@ -1331,6 +1409,10 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
     case .selectDisplay?: try {
       guard case .selectDisplay(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 22)
+    }()
+    case .setResolution?: try {
+      guard case .setResolution(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 23)
     }()
     case .display?: try {
       guard case .display(let v)? = self.kind else { preconditionFailure() }
@@ -2004,7 +2086,7 @@ nonisolated extension FHTerminalExit: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HostFeatures"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0\u{1}resolution\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2014,6 +2096,7 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularBoolField(value: &self.files) }()
       case 2: try { try decoder.decodeSingularBoolField(value: &self.displaySelect) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.resolution) }()
       default: break
       }
     }
@@ -2026,12 +2109,16 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if self.displaySelect != false {
       try visitor.visitSingularBoolField(value: self.displaySelect, fieldNumber: 2)
     }
+    if self.resolution != false {
+      try visitor.visitSingularBoolField(value: self.resolution, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: FHHostFeatures, rhs: FHHostFeatures) -> Bool {
     if lhs.files != rhs.files {return false}
     if lhs.displaySelect != rhs.displaySelect {return false}
+    if lhs.resolution != rhs.resolution {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2039,7 +2126,7 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 nonisolated extension FHDisplayList: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DisplayList"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}displays\0\u{3}current_display_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}displays\0\u{3}current_display_id\0\u{1}modes\0\u{3}resolution_changed\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2049,6 +2136,8 @@ nonisolated extension FHDisplayList: SwiftProtobuf.Message, SwiftProtobuf._Messa
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.displays) }()
       case 2: try { try decoder.decodeSingularUInt32Field(value: &self.currentDisplayID) }()
+      case 3: try { try decoder.decodeRepeatedMessageField(value: &self.modes) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.resolutionChanged) }()
       default: break
       }
     }
@@ -2061,12 +2150,60 @@ nonisolated extension FHDisplayList: SwiftProtobuf.Message, SwiftProtobuf._Messa
     if self.currentDisplayID != 0 {
       try visitor.visitSingularUInt32Field(value: self.currentDisplayID, fieldNumber: 2)
     }
+    if !self.modes.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.modes, fieldNumber: 3)
+    }
+    if self.resolutionChanged != false {
+      try visitor.visitSingularBoolField(value: self.resolutionChanged, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: FHDisplayList, rhs: FHDisplayList) -> Bool {
     if lhs.displays != rhs.displays {return false}
     if lhs.currentDisplayID != rhs.currentDisplayID {return false}
+    if lhs.modes != rhs.modes {return false}
+    if lhs.resolutionChanged != rhs.resolutionChanged {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHDisplayMode: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DisplayMode"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}width_pt\0\u{3}height_pt\0\u{1}hidpi\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.widthPt) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.heightPt) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.hidpi) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.widthPt != 0 {
+      try visitor.visitSingularUInt32Field(value: self.widthPt, fieldNumber: 1)
+    }
+    if self.heightPt != 0 {
+      try visitor.visitSingularUInt32Field(value: self.heightPt, fieldNumber: 2)
+    }
+    if self.hidpi != false {
+      try visitor.visitSingularBoolField(value: self.hidpi, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHDisplayMode, rhs: FHDisplayMode) -> Bool {
+    if lhs.widthPt != rhs.widthPt {return false}
+    if lhs.heightPt != rhs.heightPt {return false}
+    if lhs.hidpi != rhs.hidpi {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2097,6 +2234,40 @@ nonisolated extension FHSelectDisplay: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
   public static func ==(lhs: FHSelectDisplay, rhs: FHSelectDisplay) -> Bool {
     if lhs.displayID != rhs.displayID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHSetResolution: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SetResolution"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}mode\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._mode) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._mode {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHSetResolution, rhs: FHSetResolution) -> Bool {
+    if lhs._mode != rhs._mode {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

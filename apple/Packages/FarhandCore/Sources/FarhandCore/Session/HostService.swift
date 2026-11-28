@@ -16,11 +16,18 @@ public protocol HostMediaProvider: AnyObject {
     /// Capture display `id` instead (from `displayList()`); unknown ids are ignored. The
     /// provider sends the new DisplayInfo/DisplayList itself once capture runs on it.
     func selectDisplay(_ id: UInt32)
+    /// Whether clients may change the captured display's resolution (SetResolution).
+    var allowsResolutionChange: Bool { get }
+    /// Runs the captured display at `mode` (from `DisplayList.modes`; zero size = the
+    /// owner's own) until the session ends. The provider sends DisplayInfo/DisplayList.
+    func setResolution(_ mode: FHDisplayMode)
 }
 
 public extension HostMediaProvider {
     func displayList() -> FHDisplayList? { nil }
     func selectDisplay(_ id: UInt32) {}
+    var allowsResolutionChange: Bool { false }
+    func setResolution(_ mode: FHDisplayMode) {}
 }
 
 /// What is copied on the host, for a client's FileRequest.
@@ -986,6 +993,9 @@ public final class HostService: NSObject, @unchecked Sendable {
         case .selectDisplay(let d)?:
             guard screenInput else { return }
             media?.selectDisplay(d.displayID)
+        case .setResolution(let r)?:
+            guard screenInput, media?.allowsResolutionChange == true else { return }
+            media?.setResolution(r.mode)
         case .fileOffer?, .fileChunk?, .fileEnd?, .fileCancel?:
             // Like the clipboard: never in a terminal-only or paused session.
             guard screenInput, let transfer else { return }
@@ -1253,6 +1263,7 @@ extension HostService: PeerSessionDelegate {
         var f = FHHostFeatures()
         f.files = !sessionOptions.terminalOnly && files != nil && filesBlockedLocked() == nil
         f.displaySelect = !sessionOptions.terminalOnly && media?.displayList() != nil
+        f.resolution = !sessionOptions.terminalOnly && media?.allowsResolutionChange == true
         var m = FHChannelMessage()
         m.hostFeatures = f
         ps.send(m)
@@ -1263,6 +1274,15 @@ extension HostService: PeerSessionDelegate {
     public func filesSettingChanged() {
         queue.async {
             if let why = self.filesBlockedLocked() { self.transfer?.cancelAll(reason: why) }
+            self.sendFeaturesLocked()
+        }
+    }
+
+    /// The owner changed "Allow devices to change the resolution": tells the client, and
+    /// puts the display back when it was turned off.
+    public func resolutionSettingChanged() {
+        queue.async {
+            if self.media?.allowsResolutionChange == false { self.media?.setResolution(FHDisplayMode()) }
             self.sendFeaturesLocked()
         }
     }

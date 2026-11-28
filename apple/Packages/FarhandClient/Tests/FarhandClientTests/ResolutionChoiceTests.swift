@@ -1,0 +1,60 @@
+import CoreGraphics
+@testable import FarhandClient
+import FarhandCore
+import XCTest
+
+final class ResolutionChoiceTests: XCTestCase {
+    private func m(_ w: UInt32, _ h: UInt32, hidpi: Bool = true) -> FHDisplayMode {
+        var x = FHDisplayMode()
+        x.widthPt = w; x.heightPt = h; x.hidpi = hidpi
+        return x
+    }
+
+    /// A 16:10 MacBook-style list plus a few 16:9 modes, largest first like the host sends.
+    private lazy var modes = [m(2560, 1600), m(1920, 1080, hidpi: false), m(1680, 1050), m(1440, 900),
+                              m(1280, 800), m(1280, 720), m(1024, 640), m(1024, 576)]
+
+    func testStoredFormRoundTrips() {
+        for c: ResolutionChoice in [.host, .fit, .mode(width: 1280, height: 800, hidpi: true), .mode(width: 1920, height: 1080, hidpi: false)] {
+            XCTAssertEqual(ResolutionChoice(stored: c.stored), c, c.stored)
+        }
+        XCTAssertEqual(ResolutionChoice(stored: nil), .host, "default: the Mac's own")
+        XCTAssertEqual(ResolutionChoice(stored: "garbage"), .host)
+        XCTAssertEqual(ResolutionChoice(stored: "0x0"), .host)
+    }
+
+    func testSavedPerHost() {
+        let d = UserDefaults(suiteName: "ResolutionChoiceTests-\(UUID().uuidString)")!
+        ResolutionChoice.fit.save(hostID: "a", defaults: d)
+        XCTAssertEqual(ResolutionChoice.load(hostID: "a", defaults: d), .fit)
+        XCTAssertEqual(ResolutionChoice.load(hostID: "b", defaults: d), .host)
+        ResolutionChoice.host.save(hostID: "a", defaults: d)
+        XCTAssertEqual(ResolutionChoice.load(hostID: "a", defaults: d), .host)
+    }
+
+    func testHostSendsNothing() {
+        XCTAssertNil(ResolutionChoice.host.wanted(from: modes, fit: CGSize(width: 800, height: 600)))
+    }
+
+    func testFitPicksTheShapeThenTheSize() {
+        // iPhone in landscape (19.5:9): the widest shape on offer, 16:9, at the smallest
+        // usable width.
+        XCTAssertEqual(ResolutionChoice.bestFit(modes, for: CGSize(width: 874, height: 402)), m(1024, 576))
+        // The same phone held upright is matched as if turned sideways.
+        XCTAssertEqual(ResolutionChoice.bestFit(modes, for: CGSize(width: 402, height: 874)), m(1024, 576))
+        // An iPad (about 4:3 -> 16:10 is closest), sized near its own width.
+        XCTAssertEqual(ResolutionChoice.bestFit(modes, for: CGSize(width: 1180, height: 820)), m(1280, 800))
+        // A big 16:10 Mac window.
+        XCTAssertEqual(ResolutionChoice.bestFit(modes, for: CGSize(width: 1700, height: 1060)), m(1680, 1050))
+        XCTAssertNil(ResolutionChoice.bestFit([], for: CGSize(width: 800, height: 600)))
+        XCTAssertNil(ResolutionChoice.bestFit(modes, for: .zero))
+    }
+
+    func testExactModeOrSameSize() {
+        XCTAssertEqual(ResolutionChoice.mode(width: 1440, height: 900, hidpi: true).wanted(from: modes, fit: .zero), m(1440, 900))
+        // Offered only at another density: still that size.
+        XCTAssertEqual(ResolutionChoice.mode(width: 1920, height: 1080, hidpi: true).wanted(from: modes, fit: .zero), m(1920, 1080, hidpi: false))
+        // Not offered by this display: nothing.
+        XCTAssertNil(ResolutionChoice.mode(width: 3000, height: 2000, hidpi: true).wanted(from: modes, fit: .zero))
+    }
+}

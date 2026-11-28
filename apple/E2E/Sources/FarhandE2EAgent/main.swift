@@ -77,7 +77,8 @@ func handle(_ method: String, _ path: String, _ data: Data) -> (Int, Data) {
     do {
         switch path {
         case AgentAPI.Path.health:
-            let s = NSScreen.screens[0].frame
+            // CoreGraphics, not NSScreen: it reflects a resolution change at once.
+            let s = CGDisplayBounds(CGMainDisplayID())
             return reply(Health(ok: true, axTrusted: AXIsProcessTrusted(), postEventAllowed: CGPreflightPostEventAccess(),
                                 screen: Rect(x: 0, y: 0, w: Double(s.width), h: Double(s.height)), user: NSUserName()))
         case AgentAPI.Path.prompts:

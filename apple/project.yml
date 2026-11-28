@@ -21,7 +21,7 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.1
-  # Terminal emulator for the iPhone Terminal screen (MIT). Exact pin (F-14). 1.11.2 is the
+  # Terminal emulator for the iPhone and Mac Terminal screens (MIT). Exact pin (F-14). 1.11.2 is the
   # newest release that builds with a stock Xcode: 1.12-1.18 compile a Metal shader (needs
   # the separately downloaded Metal Toolchain) and 1.19+ add a build-tool plugin that Xcode
   # makes every builder trust interactively. Its swift-argument-parser pin is only for
@@ -58,6 +58,7 @@ targets:
       - package: FarhandClient
       - package: FarhandHost
       - package: Sparkle
+      - package: SwiftTerm
     info:
       path: Apps/Mac/Info.plist
       properties:

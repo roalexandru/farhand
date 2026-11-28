@@ -32,6 +32,12 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     @Published public private(set) var currentDisplayID: UInt32 = 0
     /// What the host supports (files, display switching); all false for older hosts.
     @Published public private(set) var hostFeatures = FHHostFeatures()
+    /// Resolutions the shown display can run at (empty if the host doesn't allow it).
+    @Published public private(set) var resolutionModes: [FHDisplayMode] = []
+    /// The host's display runs at a resolution this client asked for.
+    @Published public private(set) var resolutionChanged = false
+    /// The resolution wanted for this host (kept per host); `.host` by default.
+    @Published public private(set) var resolution: ResolutionChoice
     /// The latest file or clipboard transfer, for a status pill; nil when there is nothing to say.
     @Published public private(set) var transferStatus: TransferStatus?
     /// Files received from the host in this session, newest last.
@@ -60,11 +66,17 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     private var zoomReported = false
     private let makeSession: () -> ClientSession
     private var track: RTCVideoTrack?
+    /// The view's size in points: what "Fit" targets.
+    private var viewSize: CGSize = .zero
+    /// The last SetResolution sent ("display:choice") and when, so a host that refuses
+    /// it isn't asked again on every DisplayList.
+    private var sentResolution: (key: String, at: Date)?
 
     public init(host: TrustedPeer, makeSession: @escaping () -> ClientSession) {
         self.host = host
         self.makeSession = makeSession
         self.placeholder = SnapshotStore.load(hostID: host.deviceID)
+        self.resolution = ResolutionChoice.load(hostID: host.deviceID)
         super.init()
         videoView.onFrame = { [weak self] in self?.frameDrawn() }
         videoView.onVideoSize = { [weak self] size in self?.videoSizeChanged(size) }
@@ -116,6 +128,36 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         guard id != currentDisplayID else { return }
         currentDisplayID = id
         session?.selectDisplay(id)
+    }
+
+    /// Whether the host lets this client change its display's resolution.
+    public var canChangeResolution: Bool { hostFeatures.resolution && !resolutionModes.isEmpty }
+
+    /// Runs the host's display at `choice` (and remembers it for this host). `.host`
+    /// puts the Mac's own resolution back.
+    public func setResolution(_ choice: ResolutionChoice) {
+        resolution = choice
+        choice.save(hostID: host.deviceID)
+        sentResolution = nil
+        applyResolution()
+    }
+
+    /// The mode "Fit" would pick right now, for the menu.
+    public var fitMode: FHDisplayMode? { ResolutionChoice.bestFit(resolutionModes, for: viewSize) }
+
+    private func applyResolution() {
+        guard hostFeatures.resolution, !resolutionModes.isEmpty, let session else { return }
+        let want = resolution.wanted(from: resolutionModes, fit: viewSize)
+        let key = "\(currentDisplayID):\(want.map { ResolutionChoice($0).stored } ?? "host")"
+        // Nothing to undo when the host already shows its own resolution.
+        if want == nil && !resolutionChanged { sentResolution = (key, Date()); return }
+        // Already asked: again only if the host lost it (it restarted) and not too often.
+        if let sent = sentResolution, sent.key == key {
+            if want != nil && resolutionChanged { return }
+            if Date().timeIntervalSince(sent.at) < 10 { return }
+        }
+        sentResolution = (key, Date())
+        session.setResolution(want ?? FHDisplayMode())
     }
 
     /// Sends files to the host's Downloads folder.
@@ -202,6 +244,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     // MARK: viewport
 
     public func layout(viewSize: CGSize, backingScale: CGFloat) {
+        self.viewSize = viewSize
         interpreter.viewport.viewSize = viewSize
         interpreter.viewport.viewScale = backingScale
         interpreter.viewport.clampCenter()
@@ -378,9 +421,14 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             hostStatus = s
         case .hostFeatures(let f)?:
             hostFeatures = f
+            if !f.resolution { resolutionModes = []; resolutionChanged = false }
+            applyResolution()
         case .displayList(let l)?:
             displays = l.displays
             currentDisplayID = l.currentDisplayID
+            resolutionModes = l.modes
+            resolutionChanged = l.resolutionChanged
+            applyResolution()
         case .display(let d)?:
             currentDisplayID = d.displayID
         case .clipboard(let c)?:

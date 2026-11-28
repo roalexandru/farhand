@@ -3,6 +3,20 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Terminal on the Mac client; clients can choose the Mac's resolution (2026-11-28)
+
+**Terminal window on the Mac client.** Open it from the Connect window (terminal button next to Connect) or from a remote window's toolbar.
+- Built on SwiftTerm, the same pinned MIT package as the iPhone terminal, over the shared `TerminalSessionModel`. Ghostty was considered: its stable library (libghostty-vt 1.0) only parses terminal output, and the part that draws and handles input isn't a stable API yet, needs the Zig toolchain or a third-party prebuilt binary.
+- Native mouse selection across lines, ⌘C/⌘V/⌘A, ⌘F find, ⌘G/⇧⌘G, ⌘K clear, ⌘+/⌘−/⌘0 text size (kept), OSC 52 copy, web links, reconnect after sleep. The shell's title names the window.
+- Checked in the test VM on the Debug demo shell (`-FarhandTerminalDemo`): colours and prompt render; typing works; real ⌘= key events enlarge the text and type nothing (a first build typed "=": SwiftTerm's `keyDown` sends ⌘ chords to the shell, so the shortcuts now come from a local key monitor); a mouse drag across four lines plus ⌘C put all four lines on the clipboard.
+
+**Resolution chosen by the client.** By default the Mac keeps its own resolution. In the session menu (iPhone/iPad) or the options menu (Mac), Resolution offers "The Mac's Own", "Fit This Screen/Window" or any listed mode; the choice is kept per Mac and re-applied on the next session.
+- Protocol: `DisplayList.modes` / `resolution_changed`, `SetResolution{DisplayMode}` (ChannelMessage 23), `HostFeatures.resolution`; 4 new vectors (244).
+- Host (`DisplayModes.swift`): one mode per point size, HiDPI preferred, nothing under 800 pt wide; only listed modes are accepted; switched with `.forAppOnly`, so macOS undoes it if Farhand quits or crashes. Farhand restores it when the session ends, on a display switch, and when the new Mac setting "Allow devices to change the resolution" (default on) is turned off. Its own capture restart isn't counted as a capture fault.
+- "Fit": the mode closest to the client's shape (a portrait phone is matched as if sideways), then the width closest to the client's but at least 1024 pt.
+- Tests: `DisplayModesTests` (4), `ResolutionChoiceTests` (5), loopback `testResolutionRequestsReachTheHostOnlyWhenAllowed`.
+- **VM end to end** (`scripts/e2e-vm.sh run --suite mac`, run 20261128-230727): 12 of 12 passed. New test10 switched the VM's display to another listed mode: the Mac changed in **118 ms**, capture followed at the new size in **1153 ms**, a click landed within 3 pt, an unlisted mode was ignored, and End restored the Mac's own resolution. The first run found a bug: a click right after the switch landed at 960 instead of 800, because input mapping waited for the capture restart. Fixed by updating it at the moment of the switch.
+
 ## Security and exploratory testing, and fixes for what it found (2026-11-28)
 
 Everything ran against the test VM and a local `wrangler dev`, never production. Every finding below is fixed and has a test. The Worker changes go live with the next `scripts/deploy-worker.sh`, and the app changes with the next release.

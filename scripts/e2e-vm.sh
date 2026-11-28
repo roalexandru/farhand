@@ -5,7 +5,7 @@
 # FarhandE2EAgent (apple/E2E), which watches the Mac and plays the person at it. Clients:
 #   mac  apple/E2E/Tests/FarhandVMTests: FarhandCore in this process (pairing with a wrong
 #        and a right code, video, pointer, keyboard, ⌘⌥Esc, clipboard, files, "Allow file
-#        transfer" off, terminal, End, ⌃⌥⌘., revoke)
+#        transfer" off, terminal, resolution, End, ⌃⌥⌘., revoke)
 #   probe  FarhandVMProbeTests, same process: security and exploratory checks (invite reuse,
 #        unpaired and revoked devices, Pause, hostile input and file names, 32 MB file,
 #        second session, host restart)

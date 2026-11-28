@@ -49,6 +49,10 @@ struct ConnectView: View {
                     .font(Theme.body(12)).foregroundStyle(row.online == true ? Theme.accent : Theme.textTertiary)
             }
             Spacer()
+            Button { openWindow(id: "terminal", value: row.peer.deviceID) } label: { Image(systemName: "terminal") }
+                .help("Open a terminal on \(row.peer.name)")
+                .accessibilityLabel("Terminal")
+                .disabled(row.online == false)
             Button("Connect") { openWindow(id: "remote", value: row.peer.deviceID) }
                 .buttonStyle(AccentButtonStyle())
                 .disabled(row.online == false)

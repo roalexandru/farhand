@@ -66,6 +66,7 @@ struct RemoteWindow: View {
     @AppStorage("client.showHUD") private var showHUD = false
     @State private var tapHint = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openWindow) private var openWindow
 
     init(model: @autoclosure @escaping () -> RemoteSessionModel) {
         _model = StateObject(wrappedValue: model())
@@ -167,6 +168,11 @@ struct RemoteWindow: View {
                     Text("Balanced").tag(FHQualityPreset.balanced)
                     Text("Low").tag(FHQualityPreset.low)
                 }
+                if model.canChangeResolution {
+                    Menu("Resolution") {
+                        ResolutionPicker(model: model, fitTitle: "Fit This Window")
+                    }
+                }
                 Toggle("Send ⌘Tab and system shortcuts", isOn: $passSystemShortcuts)
                 Toggle("Show stats", isOn: $showHUD)
                 Divider()
@@ -175,6 +181,9 @@ struct RemoteWindow: View {
                 Image(systemName: "slider.horizontal.3")
             }
             .help("Session options")
+
+            Button { openWindow(id: "terminal", value: model.host.deviceID) } label: { Image(systemName: "terminal") }
+                .help("Open a terminal on \(model.host.name)")
 
             Button {
                 Telemetry.feature(.fullscreen)

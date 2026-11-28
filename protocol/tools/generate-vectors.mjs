@@ -248,6 +248,8 @@ write("channel-messages.json", {
     ch("terminal_resize", { case: "terminalResize", value: { cols: 120, rows: 40 } }, ""),
     ch("terminal_output", { case: "terminalOutput", value: { data: new TextEncoder().encode("\u001b[1;36mhi\u001b[0m\r\n") } }, "raw PTY bytes incl. escape sequences"),
     ch("terminal_exit_status", { case: "terminalExit", value: { status: 3, reason: "" } }, "shell exited with status 3"),
+    ch("set_resolution", { case: "setResolution", value: { mode: { widthPt: 1280, heightPt: 800, hidpi: true } } }, "client asks the host to run the captured display at 1280x800 points, HiDPI"),
+    ch("set_resolution_restore", { case: "setResolution", value: { mode: {} } }, "zero-size mode: back to the owner's own resolution"),
     ch("terminal_exit_refused", { case: "terminalExit", value: { status: -1, reason: "Terminal access is turned off on this Mac." } }, "host refused TerminalOpen; negative int32 is a 10-byte varint"),
   ],
   seq_newer: {

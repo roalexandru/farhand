@@ -263,6 +263,16 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         send(m)
     }
 
+    /// Asks the host to run the captured display at `mode` (from DisplayList.modes); a
+    /// zero-size mode goes back to the host's own resolution.
+    public func setResolution(_ mode: FHDisplayMode) {
+        var r = FHSetResolution()
+        r.mode = mode
+        var m = FHChannelMessage()
+        m.setResolution = r
+        send(m)
+    }
+
     public func setQuality(_ preset: FHQualityPreset) {
         var q = FHVideoQuality()
         q.preset = preset

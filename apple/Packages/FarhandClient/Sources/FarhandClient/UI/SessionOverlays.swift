@@ -130,3 +130,27 @@ public struct TransferPill: View {
         }
     }
 }
+
+/// The Resolution choices for a session menu: the Mac's own (default), the mode that
+/// fits this screen or window, or one of the display's modes.
+public struct ResolutionPicker: View {
+    @ObservedObject var model: RemoteSessionModel
+    let fitTitle: String
+
+    public init(model: RemoteSessionModel, fitTitle: String) {
+        self.model = model
+        self.fitTitle = fitTitle
+    }
+
+    public var body: some View {
+        Picker("Resolution", selection: Binding(get: { model.resolution }, set: { model.setResolution($0) })) {
+            Text("The Mac's Own").tag(ResolutionChoice.host)
+            Text(model.fitMode.map { "\(fitTitle) (\($0.widthPt) × \($0.heightPt))" } ?? fitTitle).tag(ResolutionChoice.fit)
+            Divider()
+            ForEach(model.resolutionModes, id: \.self) { m in
+                Text(ResolutionChoice.label(m)).tag(ResolutionChoice(m))
+            }
+        }
+        .pickerStyle(.inline)
+    }
+}

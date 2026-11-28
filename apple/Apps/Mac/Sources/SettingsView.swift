@@ -62,6 +62,10 @@ private struct GeneralSettings: View {
                     SettingLabel("Allow file transfer", symbol: "doc.on.doc.fill", color: .blue,
                                  detail: "Paired devices can send files to your Downloads folder and fetch what you copied on this Mac (files, an image or text) during a session.")
                 }
+                Toggle(isOn: $host.allowResolutionChange) {
+                    SettingLabel("Allow devices to change the resolution", symbol: "rectangle.dashed", color: .purple,
+                                 detail: "A paired device can run the shown display at a resolution that suits its screen during a session. Your own resolution comes back when the session ends or Farhand quits.")
+                }
                 LabeledContent {
                     Text(host.hotkeyProblem == nil ? GlobalHotkey.displayString : "Unavailable")
                         .font(Theme.mono(13))

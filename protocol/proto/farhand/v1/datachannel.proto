@@ -37,6 +37,7 @@ message ChannelMessage {
     KeyframeRequest keyframe_request = 20;
     VideoQuality quality = 21;
     SelectDisplay select_display = 22;
+    SetResolution set_resolution = 23;
 
     // host -> client
     DisplayInfo display = 30;
@@ -203,6 +204,7 @@ message TerminalExit {
 message HostFeatures {
   bool files = 1;            // accepts FileOffer / FileRequest on "fh-f"
   bool display_select = 2;   // accepts SelectDisplay, sends DisplayList
+  bool resolution = 3;       // accepts SetResolution, lists DisplayList.modes
 }
 
 // Host -> client: the host's active displays, sent when the channels open and
@@ -211,6 +213,20 @@ message HostFeatures {
 message DisplayList {
   repeated DisplayInfo displays = 1;
   uint32 current_display_id = 2;
+  // Resolutions the captured display can switch to (HostFeatures.resolution), largest
+  // first, one per point size. Empty when the host doesn't allow changing it.
+  repeated DisplayMode modes = 3;
+  // The captured display runs at a resolution a client asked for (SetResolution), not
+  // the owner's own; the host puts it back when the session ends.
+  bool resolution_changed = 4;
+}
+
+// One resolution of a display, in points (what apps lay out in). `hidpi` modes render
+// at twice the pixels for sharp text.
+message DisplayMode {
+  uint32 width_pt = 1;
+  uint32 height_pt = 2;
+  bool hidpi = 3;
 }
 
 // Client -> host: capture this display instead (an id from DisplayList). The host
@@ -218,6 +234,16 @@ message DisplayList {
 // is ignored. Pointer coordinates are normalized to the newly captured display.
 message SelectDisplay {
   uint32 display_id = 1;
+}
+
+// Client -> host: run the captured display at `mode` (one of DisplayList.modes) for the
+// rest of the session; a zero-size mode goes back to the owner's own resolution. The
+// host switches only for a session with full control, puts the display back when the
+// session ends or switches displays (and macOS does when Farhand quits), and answers
+// with DisplayInfo and DisplayList once capture runs at the new size. A mode that isn't
+// listed is ignored.
+message SetResolution {
+  DisplayMode mode = 1;
 }
 
 enum FilePurpose {

@@ -186,15 +186,10 @@ struct TerminalTopBar: View {
 enum TerminalTheme {
     static let defaultFontSize: Double = 13
     static let fontRange: ClosedRange<Double> = 9...24
-    static let background: UInt32 = 0x0B0D10
-    static let foreground: UInt32 = 0xE3E7EC
-    static let accent: UInt32 = 0x2DD4BF
-
-    /// Black, red, green, yellow, blue, magenta, cyan, white; then the bright variants.
-    static let ansi: [UInt32] = [
-        0x1E2228, 0xF0605D, 0x5ED39A, 0xF5A524, 0x5B9DF5, 0xC08BF7, 0x2DD4BF, 0xC6CCD4,
-        0x5C6573, 0xFF8481, 0x8BE8B6, 0xFFC45E, 0x8CBBFF, 0xD7B1FF, 0x76EADB, 0xF4F6F8,
-    ]
+    static let background = TerminalPalette.background
+    static let foreground = TerminalPalette.foreground
+    static let accent = TerminalPalette.accent
+    static let ansi = TerminalPalette.ansi
 
     static func uiColor(_ hex: UInt32, alpha: CGFloat = 1) -> UIColor {
         UIColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,

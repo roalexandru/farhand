@@ -165,11 +165,13 @@ Every message is one `ChannelMessage`, at most 256 KiB serialized (the SCTP max-
 - **Ctrl↔⌘.** With `SessionOptions.swap_ctrl_cmd`, the host swaps `0xE0↔0xE3` and `0xE4↔0xE7`, and the matching modifier bits.
 - **ReleaseAll.** Send it on focus loss and before ending the session.
 - **Host → client.** The host sends `DisplayInfo` (also after resolution changes), `CursorPosition` (when the cursor moves locally) and `HostStatus`.
-- **HostFeatures** (host → client, once the channels open, again when a setting changes): `files` (accepts file transfer on `fh-f`) and `display_select` (accepts `SelectDisplay`). A host that predates a field leaves it false; clients hide that feature.
+- **HostFeatures** (host → client, once the channels open, again when a setting changes): `files` (accepts file transfer on `fh-f`), `display_select` (accepts `SelectDisplay`) and `resolution` (accepts `SetResolution`). A host that predates a field leaves it false; clients hide that feature.
 
 ### Displays
 
 The host sends `DisplayList{displays, current_display_id}` when the channels open and whenever a display is plugged in, unplugged or resized. Each `DisplayInfo` has `is_main` for the display with the menu bar; mirrored displays are left out. `SelectDisplay{display_id}` (client → host) moves capture to that display: the host answers with `DisplayInfo` and a new `DisplayList` once the stream runs there, and ignores unknown ids. From then on pointer coordinates are normalized to the new display. If the chosen display disappears, the host falls back to the main display.
+
+**Resolution.** By default the host's display keeps the owner's resolution, and a client sends nothing. When the host allows changes (`HostFeatures.resolution`, the Mac setting "Allow devices to change the resolution", on by default), `DisplayList.modes` lists the captured display's resolutions as `DisplayMode{width_pt, height_pt, hidpi}`, largest first, one per point size (HiDPI preferred), none narrower than 800 pt. `SetResolution{mode}` (client → host, full-control sessions only) runs the display at one of those modes. The host ignores a mode it didn't list. It answers with a `DisplayList` whose `resolution_changed` is true, then `DisplayInfo` and another `DisplayList` once capture runs at the new size. A zero-size mode puts the owner's resolution back. The host also puts it back when the session ends, when it switches displays, and when the owner turns the setting off; macOS undoes it if the host app quits or crashes. Clients pick modes from the list: the reference clients offer "the Mac's own" (default), "fit this screen or window" (the mode closest in shape to the client's view, matched in landscape, then closest in width but at least 1024 pt), or a listed mode, and remember the choice per host.
 
 ### Files
 

@@ -98,6 +98,11 @@ final class FakeMedia: HostMediaProvider, @unchecked Sendable {
     }
     func selectDisplay(_ id: UInt32) { lock.withLock { selectedDisplays.append(id) } }
 
+    var allowResolution = true
+    var resolutions: [FHDisplayMode] = []
+    var allowsResolutionChange: Bool { lock.withLock { allowResolution } }
+    func setResolution(_ mode: FHDisplayMode) { lock.withLock { resolutions.append(mode) } }
+
     var inputCount: Int { lock.lock(); defer { lock.unlock() }; return inputs.count }
 }
 

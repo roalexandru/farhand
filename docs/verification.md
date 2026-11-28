@@ -138,7 +138,7 @@ The agent runs in the VM as a LaunchAgent of the test user. It has Accessibility
 
 It types only after checking that the focused element is the pairing code field.
 
-**Mac client** (`apple/E2E/Tests/FarhandVMTests`, 11 tests in order on one pairing):
+**Mac client** (`apple/E2E/Tests/FarhandVMTests`, 12 tests in order on one pairing):
 
 | Test | What it checks |
 | --- | --- |
@@ -151,8 +151,9 @@ It types only after checking that the focused element is the pairing code field.
 | 07 files | 700 KB to ~/Downloads (SHA-256 and quarantine), a copied file back, a clipboard image |
 | 08 file transfer off | the offer is refused and nothing is written |
 | 09 terminal | terminal-only session runs a command; files are not offered |
-| 10 End and ⌃⌥⌘. | End removes the banner; the hotkey ends the session and pauses the host; turning Pause off makes it Ready |
-| 11 revoke | the live session ends and the client no longer sees the Mac |
+| 10 resolution | the client switches the Mac to another listed resolution: the screen, video and clicks follow it; an unlisted one is ignored; End puts the Mac's own back |
+| 11 End and ⌃⌥⌘. | End removes the banner; the hotkey ends the session and pauses the host; turning Pause off makes it Ready |
+| 12 revoke | the live session ends and the client no longer sees the Mac |
 
 **iOS client** (`apple/Apps/iOSUITests`, XCUITest in the Simulator) runs one test through the iOS app's real UI:
 
