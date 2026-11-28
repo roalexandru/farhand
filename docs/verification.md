@@ -98,7 +98,7 @@ Not covered: a router behind another NAT (the mapper refuses a private external 
 
 ## Check 8: Mac to Mac
 
-Repeat checks 2 to 7 with the second Mac as the client. Use **Connect to a Mac… → Pair with link**, with the link copied from the host's pairing window.
+Repeat checks 2 to 7 with the second Mac as the client. Use the menu's **Add a Mac…** (or **Open Your Macs…**) and paste the link into **Add a Mac** at the bottom of the window, with the link copied from the host's pairing window.
 
 ## Files, displays and HEVC (after 0.1.9)
 
@@ -208,7 +208,7 @@ This needs **Screen Recording** for the terminal. It starts a host with real cap
 cd apple/Packages/FarhandHost && FARHAND_MANUAL_HOST=/tmp/fh FARHAND_WORKER_URL=https://farhand.pmnotes.ai/api/v1 swift test --filter ManualHostTests
 ```
 
-Open the link in the iOS Simulator with `xcrun simctl openurl booted "$(cat /tmp/fh/invite.txt)"` once Associated Domains is provisioned (setup.md §2a). In a Debug build you can also use the dev scheme: `xcrun simctl openurl booted "$(sed 's#^https://farhand.pmnotes.ai/pair#farhand://pair#' /tmp/fh/invite.txt)"`; `farhand://` is accepted only by Debug builds and is no longer registered in `Info.plist`, so this works only if you register it locally. On a second Mac, paste it into **Connect to a Mac… → Pair with link**. Then run `touch /tmp/fh/stop` to end the host. Input goes to a recording sink, so the host's mouse never moves.
+Open the link in the iOS Simulator with `xcrun simctl openurl booted "$(cat /tmp/fh/invite.txt)"` once Associated Domains is provisioned (setup.md §2a). In a Debug build you can also use the dev scheme: `xcrun simctl openurl booted "$(sed 's#^https://farhand.pmnotes.ai/pair#farhand://pair#' /tmp/fh/invite.txt)"`; `farhand://` is accepted only by Debug builds and is no longer registered in `Info.plist`, so this works only if you register it locally. On a second Mac, paste it into **Your Macs → Add a Mac**. Then run `touch /tmp/fh/stop` to end the host. Input goes to a recording sink, so the host's mouse never moves.
 
 ## Reading results off a real iPhone
 

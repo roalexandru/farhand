@@ -133,7 +133,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     /// Farhand windows kept out of the stream: the ones showing pairing codes, and the
     /// "being controlled" pill. Everything else of ours (the menu bar menu, onboarding,
     /// Settings) stays visible, so the person in control can use Farhand itself.
-    public static let privateWindowTitles: Set<String> = ["Pair a Device", "Connect", "Farhand session indicator"]
+    public static let privateWindowTitles: Set<String> = ["Pair a Device", "Your Macs", "Farhand session indicator"]
 
     static func privateWindows(in content: SCShareableContent, pid: pid_t) -> [SCWindow] {
         content.windows.filter { w in

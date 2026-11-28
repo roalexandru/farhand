@@ -256,7 +256,7 @@ final class FarhandVMTests: VMTestCase {
         let menu: Texts = try agent.call(AgentAPI.Path.unpause)
         XCTAssertTrue(menu.texts.contains("Stopped by emergency shortcut"), "the menu says why: \(menu.texts.prefix(3))")
         try waitFor(5, "host ready again after turning Pause off") {
-            (try agent.call(AgentAPI.Path.menu) as Texts).texts.first == "Ready"
+            (try agent.call(AgentAPI.Path.menu) as Texts).texts.contains("Ready")
         }
         _ = s
     }

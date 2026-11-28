@@ -33,7 +33,7 @@ apple/      project.yml (XcodeGen; Farhand.xcodeproj is generated, never committ
   Packages/FarhandHost    ScreenCaptureKit capture, CGEvent input injection, permissions,
                           global hotkey, PTY terminal host, sleep assertion
   Apps/Mac                menu-bar app: host + client, onboarding, permission guide, pairing,
-                          remote window, Sparkle updater
+                          Your Macs window (client), remote window, Sparkle updater
   Apps/iOS                client: home (paired Macs), pair sheet, session view, touch surface, terminal
   Apps/iOSUITests         on-demand XCUITest end to end against the VM host (scripts/e2e-vm.sh)
   E2E                     on-demand end-to-end package: FarhandE2EAgent (runs in the test VM, drives
@@ -63,7 +63,9 @@ docs/       plan.md (decisions), progress.md (log + MVP table), setup.md (deploy
 - `fh-u` (unordered, no retransmits) carries pointer moves.
 - `fh-r` (reliable, ordered) carries buttons, scroll, HID keys (usage page 0x07), Unicode `TextInput`, clipboard, control messages and the terminal (`TerminalOpen/Input/Resize/Output/Exit`, ChannelMessage 40–44).
 - `fh-f` (reliable, ordered) carries file transfer both ways (`FileTransfer.swift`: offer → 64 KiB chunks → SHA-256 end, echoed back as the confirmation; clients odd ids, hosts even). Received files go to ~/Downloads on the Mac and Documents on iOS; `CLIPBOARD`-purpose images go on the clipboard; `FileRequest` fetches what is copied on the Mac. Mac setting "Allow file transfer" (`host.allowFileTransfer`, default on); `HostFeatures` tells clients what the host accepts.
-- Terminal-only sessions (`SessionOptions.terminal_only`) work without Screen Recording permission. The host runs the user's login shell in a PTY (`PTYProcess`) with backpressure. The Mac has an "Allow terminal access" setting. Clients: the iPhone `TerminalScreen` and the Mac `TerminalWindow` (Connect window or the remote window's toolbar), both SwiftTerm over the shared `TerminalSessionModel`. Debug Mac builds open a demo terminal on a pretend local shell with `-FarhandTerminalDemo`.
+- Terminal-only sessions (`SessionOptions.terminal_only`) work without Screen Recording permission. The host runs the user's login shell in a PTY (`PTYProcess`) with backpressure. The Mac has an "Allow terminal access" setting. Clients: the iPhone `TerminalScreen` and the Mac `TerminalWindow` (Your Macs window, the menu, or the remote window's toolbar), both SwiftTerm over the shared `TerminalSessionModel`. Debug Mac builds open a demo terminal on a pretend local shell with `-FarhandTerminalDemo`.
+
+**Mac app layout.** The menu bar menu has two labelled sections: "Sharing this Mac" (status, an on/off switch for remote control, End Session, Pair a New Device…, the devices that can control this Mac) and "Control another Mac" (the 3 most recently used Macs with Connect and Terminal, then Open Your Macs… ⌘O). The Your Macs window (`MacsWindow.swift`, scene id `macs`) is the client: one card per paired Mac (snapshot, online or last seen, Connect, Terminal, ⋯ Forget) and Add a Mac (paste a pairing link) at the bottom. It shows pairing codes, so it's in `ScreenCaptureMedia.privateWindowTitles`. Recency is `client.lastUsed.<hostID>` (`RecentMacs`).
 
 **Host safety.** The Mac shows an amber overlay while it's being controlled. ⌃⌥⌘. ends a session from anywhere (Carbon hotkey). End stops the stream in under 1 s, and that's asserted in a test.
 

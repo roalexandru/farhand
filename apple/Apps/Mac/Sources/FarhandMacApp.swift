@@ -63,6 +63,7 @@ final class AppServices {
 
     func sessionModel(for hostID: String) -> RemoteSessionModel? {
         guard let peer = directory.trust.peer(hostID) else { return nil }
+        RecentMacs.touch(hostID)
         var o = FHSessionOptions()
         o.swapCtrlCmd = UserDefaults.standard.bool(forKey: "client.swapCtrlCmd")
         o.forceRelay = UserDefaults.standard.bool(forKey: "client.forceRelay")
@@ -71,6 +72,7 @@ final class AppServices {
 
     func terminalModel(for hostID: String) -> TerminalSessionModel? {
         guard let peer = directory.trust.peer(hostID) else { return nil }
+        RecentMacs.touch(hostID)
         var o = FHSessionOptions()
         o.forceRelay = UserDefaults.standard.bool(forKey: "client.forceRelay")
         return TerminalSessionModel(host: peer, identity: identity, api: directory.api(for: peer.apiBase), options: o)
@@ -168,10 +170,10 @@ struct FarhandMacApp: App {
         }
         .windowResizability(.contentSize)
 
-        Window("Connect", id: "connect") {
-            ConnectView().environmentObject(directory)
+        Window(MacsWindow.title, id: "macs") {
+            MacsWindow().environmentObject(directory)
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 780, height: 600)
 
         WindowGroup("Remote", id: "remote", for: String.self) { $hostID in
             if let hostID, let model = AppServices.shared.sessionModel(for: hostID) {

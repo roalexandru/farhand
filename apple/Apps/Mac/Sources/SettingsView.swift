@@ -121,7 +121,7 @@ private struct DevicesSettings: View {
                                   detail: macDetail(row), action: "Forget…") { forgetting = row.peer }
                     }
                 }
-                Button("Connect to a Mac…") { openWindow(id: "connect"); NSApp.activate() }
+                Button("Open Your Macs…") { openWindow(id: "macs"); NSApp.activate() }
             } header: {
                 Text("Macs you can control")
             }

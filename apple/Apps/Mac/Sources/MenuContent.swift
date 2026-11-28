@@ -11,7 +11,16 @@ struct MenuContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            status.padding(.horizontal, 8).padding(.vertical, 4)
+            sectionHeader("Sharing this Mac")
+            HStack(spacing: 8) {
+                status
+                Spacer(minLength: 8)
+                Toggle("Let paired devices connect", isOn: Binding(get: { !host.paused }, set: { host.paused = !$0 }))
+                    .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                    .tint(Theme.accent)
+                    .help(host.paused ? "Paused: turn on to let your devices connect" : "Turn off to pause remote control")
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
             if host.isLive || host.controllingPeer != nil {
                 Button {
                     host.endSession(.user, now: true)
@@ -27,15 +36,11 @@ struct MenuContent: View {
                 Button { host.showBanner() } label: { MenuRowLabel("Show Session Banner", symbol: "rectangle.topthird.inset.filled") }
                     .buttonStyle(MenuRowStyle())
             }
-            Button { host.paused.toggle() } label: {
-                MenuRowLabel("Pause remote control", checked: host.paused)
-            }
-            .buttonStyle(MenuRowStyle())
             if host.paused && host.pausedByHotkey {
-                note("Stopped with \(GlobalHotkey.displayString). Remote control stays off until you turn Pause off.")
+                note("Stopped with \(GlobalHotkey.displayString). Remote control stays off until you turn it back on.")
             }
             if let problem = host.hotkeyProblem {
-                Label("Emergency shortcut unavailable: \(problem). Use End Session or Pause here.", systemImage: "exclamationmark.triangle.fill")
+                Label("Emergency shortcut unavailable: \(problem). Use End Session or the switch above.", systemImage: "exclamationmark.triangle.fill")
                     .font(Theme.body(11)).foregroundStyle(Theme.controlled)
                     .padding(.horizontal, 8)
             }
@@ -45,13 +50,10 @@ struct MenuContent: View {
                 }
                 .buttonStyle(MenuRowStyle())
             }
-
-            separator
-            Button { openWindow(id: "pair") } label: { MenuRowLabel("Pair New Device…") }
+            Button { openWindow(id: "pair") } label: { MenuRowLabel("Pair a New Device…", symbol: "plus") }
                 .buttonStyle(MenuRowStyle())
-
             if !host.clients.isEmpty {
-                Text("Paired devices").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+                Text("Devices that can control this Mac").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
                     .padding(.horizontal, 8).padding(.top, 4)
                 ForEach(host.clients) { c in
                     PairedDeviceRow(client: c) { host.revoke(c) }
@@ -59,8 +61,24 @@ struct MenuContent: View {
             }
 
             separator
-            Button { openWindow(id: "connect") } label: { MenuRowLabel("Connect to a Mac…") }
-                .buttonStyle(MenuRowStyle())
+            sectionHeader("Control another Mac")
+            let recent = Array(RecentMacs.sorted(directory.hosts).prefix(Self.recentCount))
+            ForEach(recent) { row in
+                MenuMacRow(row: row,
+                           connect: { openWindow(id: "remote", value: row.id); NSApp.activate() },
+                           terminal: { openWindow(id: "terminal", value: row.id); NSApp.activate() })
+            }
+            Button { openWindow(id: "macs"); NSApp.activate() } label: {
+                if directory.hosts.isEmpty {
+                    MenuRowLabel("Add a Mac…", symbol: "plus", shortcut: "⌘O")
+                } else {
+                    MenuRowLabel(directory.hosts.count > recent.count ? "All Your Macs (\(directory.hosts.count))…" : "Open Your Macs…",
+                                 symbol: "square.grid.2x2", shortcut: "⌘O")
+                }
+            }
+            .buttonStyle(MenuRowStyle())
+            .keyboardShortcut("o", modifiers: .command)
+
             separator
             Button { openSettings(); NSApp.activate() } label: { MenuRowLabel("Settings…", shortcut: "⌘,") }
                 .buttonStyle(MenuRowStyle())
@@ -70,8 +88,23 @@ struct MenuContent: View {
                 .keyboardShortcut("q", modifiers: .command)
         }
         .padding(.horizontal, 6).padding(.vertical, 8)
-        .frame(width: 300)
+        .frame(width: 320)
         .preferredColorScheme(.dark)
+        .task {
+            directory.retryTrustStoreIfNeeded()
+            await directory.refresh()
+        }
+    }
+
+    /// Macs listed in the menu; the rest are in the Your Macs window.
+    static let recentCount = 3
+
+    private func sectionHeader(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 11, weight: .semibold)).tracking(0.4)
+            .foregroundStyle(Theme.textTertiary)
+            .padding(.horizontal, 8).padding(.top, 2).padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var separator: some View {
@@ -126,7 +159,7 @@ struct MenuContent: View {
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
         if let e = host.lastError { return e }
-        if host.paused { return "Turn off Pause to let your devices connect" }
+        if host.paused { return "Turn the switch on to let your devices connect" }
         return host.permissions.allGranted ? "Your paired devices can connect" : "Permissions needed"
     }
 }
@@ -190,10 +223,12 @@ struct MenuRowLabel: View {
             if let checked {
                 Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
                     .frame(width: 14).opacity(checked ? 1 : 0)
+                    .accessibilityHidden(true)
             }
             if let symbol {
                 Image(systemName: symbol).font(.system(size: 12)).frame(width: 14)
                     .foregroundStyle(lit ? Theme.background : (tint ?? Theme.textPrimary))
+                    .accessibilityHidden(true)
             }
             Text(title)
             Spacer(minLength: 8)
@@ -234,6 +269,54 @@ struct PairedDeviceRow: View {
         .foregroundStyle(Theme.textPrimary)
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(hovering ? 0.08 : 0)))
+        .onHover { hovering = $0 }
+    }
+}
+
+/// Another Mac in the menu: status, a terminal button and Connect.
+struct MenuMacRow: View {
+    let row: ClientDirectory.HostRow
+    var connect: () -> Void
+    var terminal: () -> Void
+    @State private var hovering = false
+
+    private var online: Bool { row.online == true }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "desktopcomputer").font(.system(size: 13)).frame(width: 14)
+                .foregroundStyle(online ? Theme.accent : Theme.textTertiary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(row.peer.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(row.online == false ? Theme.textSecondary : Theme.textPrimary)
+                Text(row.online == true ? "Online" : row.online == false ? "Offline" : "Checking…")
+                    .font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+            }
+            Spacer(minLength: 8)
+            Button(action: terminal) {
+                Image(systemName: "terminal").font(.system(size: 11, weight: .medium))
+                    .frame(width: 24, height: 22).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.textSecondary)
+            .help("Open a terminal on \(row.peer.name)")
+            .accessibilityLabel("Terminal on \(row.peer.name)")
+            .disabled(row.online == false)
+            Button(action: connect) {
+                Text("Connect").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(row.online == false ? Theme.textTertiary : Theme.background)
+                    .padding(.horizontal, 10).frame(height: 22)
+                    .background(Capsule().fill(row.online == false ? Theme.surfaceRaised : Theme.accent))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Connect to \(row.peer.name)")
+            .disabled(row.online == false)
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(hovering ? 0.08 : 0)))
         .onHover { hovering = $0 }
     }

@@ -57,7 +57,7 @@ enum FarhandUI {
     }
 
     private static func menuWindow(_ ax: AXUIElement) -> AXUIElement? {
-        AX.windows(ax).first { AX.button(in: $0, labeled: "Pair New Device…") != nil }
+        AX.windows(ax).first { AX.button(in: $0, labeled: "Pair a New Device…") != nil }
     }
 
     static func pairWindow() -> AXUIElement? {
@@ -69,7 +69,7 @@ enum FarhandUI {
     static func pairingLink() throws -> String {
         if pairWindow() == nil {
             let menu = try openMenu()
-            guard let b = AX.button(in: menu, labeled: "Pair New Device…") else { throw AgentError("no Pair New Device… item") }
+            guard let b = AX.button(in: menu, labeled: "Pair a New Device…") else { throw AgentError("no Pair a New Device… item") }
             AX.press(b)
         }
         guard let w = AX.wait(5, { pairWindow() }) else { throw AgentError("Pair a Device didn't open") }
@@ -172,34 +172,37 @@ enum FarhandUI {
         return done
     }
 
-    /// The menu popup's texts (status line first), then closes it.
+    /// The menu popup's texts (section header, then the status line), then closes it.
     static func menuTexts() throws -> [String] {
         let t = AX.texts(try openMenu())
         closeMenu()
         return t
     }
 
-    /// Turns "Pause remote control" off if the host is paused (the emergency shortcut
-    /// pauses it). Returns the menu texts seen before.
-    static func unpause() throws -> [String] {
-        let menu = try openMenu()
-        let t = AX.texts(menu)
-        if t.contains("Paused") || t.contains("Stopped by emergency shortcut"),
-           let b = AX.button(in: menu, labeled: "Pause remote control") {
-            AX.press(b)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    /// The menu's remote-control switch ("Let paired devices connect"; off = paused).
+    private static func sharingSwitch(_ menu: AXUIElement) -> AXUIElement? {
+        AX.find(menu) { e in
+            [kAXCheckBoxRole, "AXSwitch"].contains(AX.role(e)) && AX.labels(e).contains("Let paired devices connect")
         }
-        closeMenu()
-        return t
     }
 
-    /// Sets "Pause remote control". Returns the menu texts seen before.
+    private static func isPaused(_ texts: [String]) -> Bool {
+        texts.contains("Paused") || texts.contains("Stopped by emergency shortcut")
+    }
+
+    /// Turns remote control back on if the host is paused (the emergency shortcut
+    /// pauses it). Returns the menu texts seen before.
+    static func unpause() throws -> [String] {
+        try setPaused(false)
+    }
+
+    /// Pauses or resumes remote control with the menu's switch. Returns the menu texts seen before.
     static func setPaused(_ on: Bool) throws -> [String] {
         let menu = try openMenu()
         let t = AX.texts(menu)
-        let paused = t.contains("Paused") || t.contains("Stopped by emergency shortcut")
-        if paused != on, let b = AX.button(in: menu, labeled: "Pause remote control") {
-            AX.press(b)
+        if isPaused(t) != on {
+            guard let sw = sharingSwitch(menu) else { closeMenu(); throw AgentError("no remote-control switch in the menu") }
+            AX.press(sw)
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
         closeMenu()
