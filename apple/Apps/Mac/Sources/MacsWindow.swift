@@ -35,7 +35,8 @@ enum RecentMacs {
 }
 
 /// The client side of the Mac app: every Mac this one can control, as cards with the
-/// last frame seen, whether it's online, and Connect / Terminal. Pairing with a new Mac
+/// last frame seen and whether it's online. Like Screen Sharing: double-click or Return
+/// connects, the toolbar acts on the selected Mac, the context menu has the rest. Pairing with a new Mac
 /// takes over the same window (it shows a code, and this window is never captured).
 /// Plain system styling: follows light and dark mode like any Mac window.
 struct MacsWindow: View {
@@ -46,6 +47,7 @@ struct MacsWindow: View {
     @State private var forgetting: TrustedPeer?
     @State private var selection: String?
     @State private var adding = false
+    @State private var search = ""
     @FocusState private var gridFocused: Bool
 
     private let columns = [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 20)]
@@ -69,6 +71,7 @@ struct MacsWindow: View {
                 grid
             }
         }
+        .toolbar { if !pairing { toolbar } }
         .frame(minWidth: 520, idealWidth: 720, minHeight: 380, idealHeight: 520)
         .animation(.easeOut(duration: 0.15), value: pairing)
         .onReceive(NotificationCenter.default.publisher(for: .farhandAddMac)) { _ in adding = true }
@@ -113,21 +116,40 @@ struct MacsWindow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var grid: some View {
+    /// Add Mac always; Terminal and Connect act on the selected Mac.
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if !directory.hosts.isEmpty {
+                Button("Open Terminal", systemImage: "terminal") { selectedRow.map(terminal) }
+                    .help("Open Terminal")
+                    .disabled(selectedRow?.online != true)
+                Button("Connect", systemImage: "play.display") { selectedRow.map(connect) }
+                    .help("Connect")
+                    .disabled(selectedRow?.online != true)
+            }
+            Button("Add Mac", systemImage: "plus") { adding = true }
+                .help("Add Mac")
+        }
+    }
+
+    @ViewBuilder private var grid: some View {
+        if shown.count > 6 || !search.isEmpty {
+            cards.searchable(text: $search, placement: .toolbar, prompt: "Search")
+        } else {
+            cards
+        }
+    }
+
+    private var cards: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
-                    ForEach(sorted) { row in
+                    ForEach(shown) { row in
                         MacCard(row: row, selected: selection == row.id,
                                 select: { selection = row.id; gridFocused = true },
                                 connect: { connect(row) },
                                 terminal: { terminal(row) },
                                 forget: { forgetting = row.peer })
-                    }
-                    VStack(spacing: 8) {
-                        AddMacTile { adding = true }.aspectRatio(16 / 10, contentMode: .fit)
-                        // Same height as a Mac card's name and status, so the grid lines up.
-                        Color.clear.frame(height: 36)
                     }
                 }
                 .focusable()
@@ -145,6 +167,10 @@ struct MacsWindow: View {
                 }
                 .onKeyPress(keys: [.leftArrow, .upArrow]) { _ in move(-1) }
                 .onKeyPress(keys: [.rightArrow, .downArrow]) { _ in move(1) }
+                if shown.isEmpty {
+                    Text("No Macs match “\(search)”.").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity).padding(.top, 40)
+                }
                 if let p = directory.trustProblem { Text(p).font(.caption).foregroundStyle(.red) }
             }
             .padding(20)
@@ -155,7 +181,12 @@ struct MacsWindow: View {
 
 extension MacsWindow {
     private var sorted: [ClientDirectory.HostRow] { RecentMacs.sorted(directory.hosts) }
-    private var selectedRow: ClientDirectory.HostRow? { sorted.first { $0.id == selection } }
+    /// The cards on screen: every Mac, or those whose name matches the search.
+    private var shown: [ClientDirectory.HostRow] {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty ? sorted : sorted.filter { $0.peer.name.localizedStandardContains(q) }
+    }
+    private var selectedRow: ClientDirectory.HostRow? { shown.first { $0.id == selection } }
 
     private func connect(_ row: ClientDirectory.HostRow) {
         guard row.online != false else { NSSound.beep(); return }
@@ -168,7 +199,7 @@ extension MacsWindow {
     }
 
     private func move(_ step: Int) -> KeyPress.Result {
-        let ids = sorted.map(\.id)
+        let ids = shown.map(\.id)
         guard !ids.isEmpty else { return .ignored }
         let i = selection.flatMap { ids.firstIndex(of: $0) } ?? (step > 0 ? -1 : ids.count)
         selection = ids[min(ids.count - 1, max(0, i + step))]
@@ -176,7 +207,7 @@ extension MacsWindow {
     }
 }
 
-/// One Mac: snapshot, name and status; Connect and Terminal show on hover or selection.
+/// One Mac: snapshot (or its kind of Mac), name and status.
 struct MacCard: View {
     let row: ClientDirectory.HostRow
     var selected = false
@@ -184,28 +215,13 @@ struct MacCard: View {
     var connect: () -> Void
     var terminal: () -> Void
     var forget: () -> Void
-    @State private var hovering = false
-
     private var online: Bool { row.online == true }
     private var offline: Bool { row.online == false }
-    private var showsActions: Bool { (hovering || selected) && !offline }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             preview
                 .aspectRatio(16 / 10, contentMode: .fit)
-                .overlay(alignment: .bottomTrailing) {
-                    HStack(spacing: 6) {
-                        Button(action: terminal) { Image(systemName: "terminal") }
-                            .help("Open Terminal")
-                        Button("Connect", action: connect)
-                            .buttonStyle(.borderedProminent)
-                    }
-                    .controlSize(.small)
-                    .padding(8)
-                    .opacity(showsActions ? 1 : 0)
-                    .animation(.easeOut(duration: 0.12), value: showsActions)
-                }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.separator),
@@ -224,7 +240,6 @@ struct MacCard: View {
             .padding(.horizontal, 2)
         }
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
         .onTapGesture(count: 2) { connect() }
         .onTapGesture { select() }
         .contextMenu {
@@ -256,7 +271,7 @@ struct MacCard: View {
         } else {
             ZStack {
                 Rectangle().fill(.quinary)
-                Image(systemName: "desktopcomputer")
+                Image(systemName: MacKind.symbol(name: row.peer.name))
                     .font(.system(size: 34, weight: .ultraLight))
                     .foregroundStyle(.tertiary)
             }
@@ -402,7 +417,21 @@ struct AddMacPane: View {
     }
 }
 
-/// The dashed (+) Add Mac tile: the empty state, and the last tile of the grid.
+/// What kind of Mac a peer is, for its placeholder symbol. Pairing carries no model, so
+/// this reads the name, which macOS sets to the model ("Alex's MacBook Air") by default.
+enum MacKind {
+    static func symbol(name: String) -> String {
+        let n = name.lowercased()
+        if n.contains("macbook") || n.contains("laptop") { return "laptopcomputer" }
+        if n.contains("mini") { return "macmini" }
+        if n.contains("studio") { return "macstudio" }
+        if n.contains("mac pro") { return "macpro.gen3" }
+        if n.contains("imac") { return "desktopcomputer" }
+        return "display"
+    }
+}
+
+/// The dashed (+) Add Mac tile: the empty state.
 struct AddMacTile: View {
     var action: () -> Void
     @State private var hovering = false
@@ -436,14 +465,17 @@ enum DemoData {
     }
 
     static let macs = [row("Studio", true), row("Office iMac", true), row("Old MacBook", false, seen: 3 * 86400), row("Mac mini", nil)]
+    static let more = [row("Alex's MacBook Pro", true), row("Render Mac Pro", false, seen: 9 * 86400),
+                       row("Kitchen iMac", true), row("Lab Mac mini", true)]
     static let iPhone = TrustedPeer(deviceID: "demo-iphone", ed25519: Data(), x25519: Data(), name: "Alex's iPhone", platform: FHPlatform.ios.rawValue)
     static let iPad = TrustedPeer(deviceID: "demo-ipad", ed25519: Data(), x25519: Data(), name: "Alex's iPad", platform: FHPlatform.ios.rawValue)
 
     /// Applies the demo launch arguments (any `-Key value`, or `defaults write`).
     @MainActor static func apply(_ s: AppServices) {
         let d = UserDefaults.standard
-        if d.bool(forKey: "FarhandDemoMacs") {
-            s.directory.showDemo(hosts: macs)
+        if d.bool(forKey: "FarhandDemoMacs") || d.string(forKey: "FarhandDemoMacs") == "many" {
+            // "many": enough Macs for the search field.
+            s.directory.showDemo(hosts: d.string(forKey: "FarhandDemoMacs") == "many" ? macs + more : macs)
             s.host.showDemo(clients: [iPhone, iPad])
         }
         switch d.string(forKey: "FarhandDemoAddMac") {
@@ -474,11 +506,6 @@ struct MacsDemoGrid: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 20)], alignment: .leading, spacing: 24) {
                 ForEach(rows) { MacCard(row: $0, selected: $0.peer.name == "Studio", connect: {}, terminal: {}, forget: {}) }
-                VStack(spacing: 10) {
-                    AddMacTile {}
-                        .aspectRatio(16 / 10, contentMode: .fit)
-                    Color.clear.frame(height: 36)
-                }
             }
             .padding(20)
         }

@@ -114,6 +114,7 @@ for M in light dark; do
 
   launch "-FarhandDemoWindows macs"; shot macs-empty-$M
   launch "-FarhandDemoMacs YES -FarhandDemoWindows macs"; shot macs-$M
+  launch "-FarhandDemoMacs many -FarhandDemoWindows macs"; shot macs-many-$M   # with search
   launch "-FarhandDemoWindows macs -FarhandDemoAddMac entry"; shot macs-add-link-$M
   launch "-FarhandDemoWindows macs -FarhandDemoAddMac confirm"; shot macs-add-confirm-$M
   launch "-FarhandDemoWindows macs -FarhandDemoAddMac code"; shot macs-add-code-$M

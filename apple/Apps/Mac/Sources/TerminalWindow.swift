@@ -98,9 +98,10 @@ struct TerminalWindow: View {
                 Button("Close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Reconnect") { model.restart() }
-                    .buttonStyle(AccentButtonStyle())
+                    .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             }
+            .controlSize(.large)
         }
         .padding(24)
         .frame(maxWidth: 360)

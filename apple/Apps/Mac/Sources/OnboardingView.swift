@@ -21,61 +21,62 @@ struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.bottom, 22)
+                .padding(.horizontal, 28)
 
-            VStack(spacing: 0) {
-                StepRow(number: 1, state: state(host.permissions.screenRecording, pending: screenRecordingPending),
-                        title: PermissionGuide.Kind.screenRecording.title,
-                        detail: "Lets Farhand send your screen to your paired devices.")
-                Divider().padding(.leading, 58)
-                StepRow(number: 2, state: state(host.permissions.accessibility),
-                        title: PermissionGuide.Kind.accessibility.title,
-                        detail: "Lets paired devices move the pointer and type.")
-            }
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color(nsColor: .separatorColor)))
-
-            Toggle("Open Farhand at login", isOn: Binding(get: { host.permissions.launchAtLogin }, set: { on in
-                do { try Permissions.setLaunchAtLogin(on); loginError = nil } catch { loginError = error.localizedDescription }
-                host.refreshPermissions()
-            }))
-            .toggleStyle(.checkbox)
-            .padding(.top, 16)
-            if let loginError {
-                Text(loginError).font(.callout).foregroundStyle(Color.red).padding(.top, 4)
-            }
-
-            // Only true when it is: the switch is in Settings ▸ Privacy.
-            if Telemetry.isEnabled {
-                HStack(spacing: 4) {
-                    Text("Shares anonymous usage data to improve Farhand.")
-                    Link("Privacy", destination: AppTelemetry.privacyURL)
+            Form {
+                Section {
+                    StepRow(number: 1, state: state(host.permissions.screenRecording, pending: screenRecordingPending),
+                            title: PermissionGuide.Kind.screenRecording.title,
+                            detail: "Lets Farhand send your screen to your paired devices.")
+                    StepRow(number: 2, state: state(host.permissions.accessibility),
+                            title: PermissionGuide.Kind.accessibility.title,
+                            detail: "Lets paired devices move the pointer and type.")
                 }
-                .font(.footnote)
-                .foregroundStyle(Color.secondary)
-                .padding(.top, 24)
+                Section {
+                    Toggle("Open Farhand at login", isOn: Binding(get: { host.permissions.launchAtLogin }, set: { on in
+                        setLaunchAtLogin(on)
+                    }))
+                } footer: {
+                    if let loginError { Text(loginError).foregroundStyle(Color.red) }
+                }
             }
-            Color.clear.frame(height: 16)
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 8)
 
-            HStack(alignment: .center) {
-                if !permissionsGranted {
-                    Button("Later") {
-                        Telemetry.onboarding(.skipped)
-                        UserDefaults.standard.set(true, forKey: "onboarding.done")
-                        dismiss()
+            VStack(alignment: .leading, spacing: 0) {
+                // Only true when it is: the switch is in Settings ▸ Privacy.
+                if Telemetry.isEnabled {
+                    HStack(spacing: 4) {
+                        Text("Shares anonymous usage data to improve Farhand.")
+                        Link("Privacy", destination: AppTelemetry.privacyURL)
                     }
+                    .font(.footnote)
+                    .foregroundStyle(Color.secondary)
+                    .padding(.bottom, 16)
                 }
-                Spacer()
-                primaryButton
+                HStack(alignment: .center) {
+                    if !permissionsGranted {
+                        Button("Later") {
+                            Telemetry.onboarding(.skipped)
+                            UserDefaults.standard.set(true, forKey: "onboarding.done")
+                            dismiss()
+                        }
+                    }
+                    Spacer()
+                    primaryButton
+                }
             }
+            .padding(.horizontal, 28)
         }
-        .padding(.horizontal, 28)
         .padding(.top, 40)       // clears the traffic lights (hidden title bar)
         .padding(.bottom, 24)
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             Telemetry.onboarding(.permissionsShown)
+            defaultLaunchAtLogin()
             refresh()
         }
         .onReceive(tick) { _ in refresh() }
@@ -102,6 +103,23 @@ struct OnboardingView: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
         }
+    }
+
+    private func setLaunchAtLogin(_ on: Bool) {
+        do { try Permissions.setLaunchAtLogin(on); loginError = nil } catch { loginError = error.localizedDescription }
+        host.refreshPermissions()
+    }
+
+    /// A host is only useful if it's there after a restart, so setup turns "Open at
+    /// login" on once; unticking it here or in Settings sticks. Not in Debug builds,
+    /// which would add the development app to this Mac's login items.
+    private func defaultLaunchAtLogin() {
+        #if !DEBUG
+        let key = "onboarding.loginDefaulted"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        if !host.permissions.launchAtLogin { setLaunchAtLogin(true) }
+        #endif
     }
 
     private func refresh() {
@@ -176,6 +194,6 @@ private struct StepRow: View {
             .font(.callout)
             .frame(height: 26)
         }
-        .padding(16)
+        .padding(.vertical, 4)
     }
 }

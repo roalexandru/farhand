@@ -3,6 +3,15 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## The rest of the UX review: Your Macs toolbar, AirDrop, native onboarding and Devices (2026-11-29)
+
+- **Your Macs** works like Screen Sharing: a toolbar with Open Terminal and Connect (for the selected Mac) and Add Mac (+), a search field past 6 Macs (`-FarhandDemoMacs many`), no more hover-only buttons on the cards (double-click, Return, ⌥Return and the context menu stay). The (+) tile is now only the empty state. Cards without a snapshot show the kind of Mac (MacBook, mini, Studio, iMac, Mac Pro) guessed from its name (`MacKind`), since pairing carries no model.
+- **Pairing window:** an AirDrop… button next to Copy Link (AirDrop only, not the share menu, so the link never sits on a server; it rotates the secret first like Copy Link). New Code is an icon button. The `/pair` page (Worker source, not deployed) adds a line for a Mac: copy the address into Your Macs ▸ Add Mac.
+- **Onboarding** is a grouped `Form` (the two permissions, then "Open Farhand at login"), and release builds turn "Open at login" on once at first setup.
+- **Settings ▸ Devices:** the devices that control this Mac are a selectable list with + (Pair New Device…) and − (Revoke…, also ⌫ and the context menu). The Macs this one controls are a count plus Your Macs…, no duplicate list.
+- **Mac terminal:** the exit card uses standard buttons.
+- `test-all`: all checks passed, both apps 0 warnings. **VM** (`scripts/e2e-vm.sh run --suite mac`, run 20261129-140220): 12 of 12 passed (pairing 2620 ms, first frame 1298 ms, end to banner gone 80 ms). `scripts/ux-tour.sh`: every state shot in light and dark, menu text checks 11 states × 2 appearances passed.
+
 ## Menu bar item and its menu, checked in every state (2026-11-29)
 
 - `-FarhandDemoStatus` (Debug) freezes the host in each state the menu bar can show: setup required, connecting, reconnecting, can't connect, offline, emergency stop, shortcut unavailable, incoming, controlled (LAN and relayed, with stats), terminal. `scripts/ux-tour.sh` shoots the icon and the open menu for each, in light and dark, and first checks the menu's texts through the E2E agent: 11 states × 2 appearances passed.
@@ -20,7 +29,7 @@ bottom tracks each acceptance check and the evidence for it.
   - Pairing window: no repeated title, system-font timer, normal buttons, a "Code" placeholder that no longer looks filled in, and no height jump when a wrong code is reported. Return still never approves (F-03).
   - Settings: each tab sizes to its content (no scrolling, no empty space), one line per setting except terminal access and the emergency stop, "Use router port mapping", "Controlling" tab. Turning off usage data no longer asks to confirm, and the usage-data line in onboarding (Mac) and on the home screen (iOS) shows only while it's on.
   - iOS: no duplicate Not Now in the pair sheet (medium detent), one-line settings rows, title-case buttons, terminal header in the system font, "Exited" plus a single Reconnect with the keyboard dismissed.
-  - Not taken: a toolbar + search in Your Macs (the (+) tile stays, as asked), restructuring Settings ▸ Devices, a Share… button for the pairing link.
+  - Done in the next entry: a toolbar + search in Your Macs, Settings ▸ Devices as a list with +/−, an AirDrop button for the pairing link.
 - Debug launch arguments for screenshots (see CLAUDE.md) and an E2E agent `/keys/option` endpoint (VNC modifiers don't reach menus). The amber pill doesn't appear in VNC screenshots; `-FarhandOverlayDemo` still exercises it.
 - `test-all`: all checks passed, both apps 0 warnings. **VM** (`scripts/e2e-vm.sh run --suite mac`, run 20261129-095018): 12 of 12 passed (pairing 2419 ms, first frame 1590 ms, end to banner gone 81 ms).
 

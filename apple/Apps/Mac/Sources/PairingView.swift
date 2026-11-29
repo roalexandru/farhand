@@ -54,7 +54,7 @@ struct PairingView: View {
 
     @ViewBuilder private func showCode(_ invite: PairingInvite, _ expires: Date) -> some View {
         // The window's title already says "Pair a Device".
-        Text("Scan with Farhand on iPhone or iPad.\nOn another Mac, use Copy Link.")
+        Text("Scan with Farhand on iPhone or iPad.\nFor another Mac, use Copy Link or AirDrop.")
             .font(.body).foregroundStyle(Color.secondary).multilineTextAlignment(.center)
         if let img = QRCode.image(invite.url.absoluteString, size: 240) {
             Image(nsImage: img).interpolation(.none).resizable().frame(width: 240, height: 240)
@@ -69,11 +69,14 @@ struct PairingView: View {
             Text("Expires in \(left / 60):\(String(format: "%02d", left % 60))")
                 .monospacedDigit().foregroundStyle(Color.secondary).fixedSize()
             Spacer(minLength: 12)
-            Button("New Code") { host.openPairing() }
-            // Rotates the secret, then copies the new link (F-04).
+            Button("New Code", systemImage: "arrow.clockwise") { host.openPairing() }
+                .labelStyle(.iconOnly).help("New Code")
+            // Both rotate the secret first, then hand over the new link (F-04).
             Button("Copy Link") { host.copyInviteLink { Self.copyConcealed($0.url.absoluteString) } }
+            Button("AirDrop…") { host.copyInviteLink { Self.airDrop($0.url) } }
+                .disabled(!Self.airDropAvailable)
         }
-        .frame(width: 320)
+        .frame(width: 356)
     }
 
     @ViewBuilder private func confirm(_ p: PendingPairing) -> some View {
@@ -125,6 +128,18 @@ struct PairingView: View {
     /// Keeps only ASCII digits, at most six.
     static func digits(_ s: String) -> String {
         String(s.filter { $0.isASCII && $0.isNumber }.prefix(6))
+    }
+
+    /// AirDrop only, not the whole share menu: it goes device to device, while Messages
+    /// or Mail would leave the link on a server. An iPhone opens it in Farhand; a Mac
+    /// opens the pairing page, whose address goes into Your Macs ▸ Add Mac.
+    static var airDropAvailable: Bool { NSSharingService(named: .sendViaAirDrop) != nil }
+
+    static func airDrop(_ url: URL) {
+        guard let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: [url]) else {
+            NSSound.beep(); return
+        }
+        service.perform(withItems: [url])
     }
 
     /// Copies the invite link without exposing it more than needed (security review F-04):

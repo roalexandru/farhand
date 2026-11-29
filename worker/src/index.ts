@@ -369,7 +369,7 @@ async function pairLandingPage(): Promise<Response> {
     .then((d) => btoa(String.fromCharCode(...new Uint8Array(d))));
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>Pair with Farhand</title><style>${PAIR_STYLE}</style></head>
-<body><main><h1>Pair with Farhand</h1><p>To pair, open the Farhand app on your iPhone and scan the code shown on your Mac. If Farhand is installed, opening this link on your iPhone also opens the app.</p></main></body></html>`;
+<body><main><h1>Pair with Farhand</h1><p>To pair, open the Farhand app on your iPhone and scan the code shown on your Mac. If Farhand is installed, opening this link on your iPhone also opens the app.</p><p>On a Mac, copy this page&rsquo;s address, then in Farhand choose Your Macs, Add Mac, and paste it.</p></main></body></html>`;
   return new Response(html, {
     headers: {
       "Content-Type": "text/html; charset=utf-8",

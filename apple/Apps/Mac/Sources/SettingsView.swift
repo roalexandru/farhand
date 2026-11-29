@@ -94,74 +94,90 @@ private struct DevicesSettings: View {
     @EnvironmentObject var directory: ClientDirectory
     @Environment(\.openWindow) private var openWindow
     @State private var revoking: TrustedPeer?
-    @State private var forgetting: TrustedPeer?
+    @State private var selected: String?
+
+    private static let rowHeight: CGFloat = 40
 
     var body: some View {
         Form {
+            // Like Login Items: a list to select from, with + and − under it.
             Section {
-                if host.clients.isEmpty {
-                    emptyRow("No devices can control this Mac yet.")
-                } else {
-                    ForEach(host.clients) { c in
-                        DeviceRow(name: c.name,
-                                  symbol: c.platform == FHPlatform.ios.rawValue ? "iphone" : "laptopcomputer",
-                                  detail: "Paired \(c.pairedAt.formatted(date: .abbreviated, time: .omitted))",
-                                  action: "Revoke…") { revoking = c }
+                VStack(spacing: 0) {
+                    if host.clients.isEmpty {
+                        Text("No devices can control this Mac yet.")
+                            .font(.callout).foregroundStyle(Color.secondary)
+                            .frame(maxWidth: .infinity, minHeight: Self.rowHeight)
+                    } else {
+                        List(selection: $selected) {
+                            ForEach(host.clients) { c in
+                                DeviceRow(name: c.name, symbol: Self.symbol(c),
+                                          detail: "Paired \(c.pairedAt.formatted(date: .abbreviated, time: .omitted))")
+                                    .tag(c.id)
+                            }
+                        }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .scrollDisabled(true)
+                        .frame(height: CGFloat(host.clients.count) * Self.rowHeight)
+                        .contextMenu(forSelectionType: String.self) { ids in
+                            if let c = client(ids.first) { Button("Revoke \(c.name)…") { revoking = c } }
+                        }
+                        .onDeleteCommand { revoking = client(selected) }
                     }
+                    Divider()
+                    HStack(spacing: 2) {
+                        Button { openWindow(id: "pair"); NSApp.activate() } label: {
+                            Image(systemName: "plus").frame(width: 24, height: 22).contentShape(Rectangle())
+                        }
+                        .help("Pair New Device…").accessibilityLabel("Pair New Device…")
+                        Divider().frame(height: 16)
+                        Button { revoking = client(selected) } label: {
+                            Image(systemName: "minus").frame(width: 24, height: 22).contentShape(Rectangle())
+                        }
+                        .help("Revoke…").accessibilityLabel("Revoke…")
+                        .disabled(client(selected) == nil)
+                        Spacer()
+                    }
+                    .font(.body.weight(.medium))
+                    .buttonStyle(.borderless)
+                    .padding(.top, 6)
                 }
-                Button("Pair New Device…") { openWindow(id: "pair"); NSApp.activate() }
             } header: {
                 Text("Devices that can control this Mac")
             }
 
             Section {
-                if directory.hosts.isEmpty {
-                    emptyRow("You haven't paired with another Mac.")
-                } else {
-                    ForEach(directory.hosts) { row in
-                        DeviceRow(name: row.peer.name, symbol: "desktopcomputer",
-                                  detail: macDetail(row), action: "Forget…") { forgetting = row.peer }
+                LabeledContent("Macs you can control") {
+                    HStack(spacing: 10) {
+                        Text("\(directory.hosts.count)").foregroundStyle(Color.secondary).monospacedDigit()
+                        Button("Your Macs…") { openWindow(id: "macs"); NSApp.activate() }
                     }
                 }
-                Button("Your Macs…") { openWindow(id: "macs"); NSApp.activate() }
-            } header: {
-                Text("Macs you can control")
             }
 
             IdentitySection()
         }
         .formStyle(.grouped)
         .settingsTab()
-        .task { await directory.refresh() }
         .alert(revoking.map { "Revoke \($0.name)?" } ?? "", isPresented: present($revoking), presenting: revoking) { peer in
             Button("Cancel", role: .cancel) {}
-            Button("Revoke", role: .destructive) { host.revoke(peer) }
+            Button("Revoke", role: .destructive) { host.revoke(peer); selected = nil }
         } message: { _ in
             Text("It will be disconnected now and can't control this Mac until you pair it again.")
         }
-        .alert(forgetting.map { "Forget \($0.name)?" } ?? "", isPresented: present($forgetting), presenting: forgetting) { peer in
-            Button("Cancel", role: .cancel) {}
-            Button("Forget", role: .destructive) { directory.forget(peer) }
-        } message: { _ in
-            Text("You'll need a new pairing code from that Mac to connect again.")
-        }
+    }
+
+    private func client(_ id: String?) -> TrustedPeer? {
+        host.clients.first { $0.id == id }
+    }
+
+    private static func symbol(_ c: TrustedPeer) -> String {
+        guard c.platform == FHPlatform.ios.rawValue else { return MacKind.symbol(name: c.name) }
+        return c.name.localizedCaseInsensitiveContains("ipad") ? "ipad" : "iphone"
     }
 
     private func present(_ item: Binding<TrustedPeer?>) -> Binding<Bool> {
         Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
-    }
-
-    private func emptyRow(_ text: String) -> some View {
-        Text(text).font(.callout).foregroundStyle(Color.secondary)
-    }
-
-    private func macDetail(_ row: ClientDirectory.HostRow) -> String {
-        let paired = "Paired \(row.peer.pairedAt.formatted(date: .abbreviated, time: .omitted))"
-        switch row.online {
-        case true?: return "Online · \(paired)"
-        case false?: return "Offline · \(paired)"
-        case nil: return paired
-        }
     }
 }
 
@@ -169,8 +185,6 @@ private struct DeviceRow: View {
     let name: String
     let symbol: String
     let detail: String
-    let action: String
-    let onAction: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -181,9 +195,8 @@ private struct DeviceRow: View {
                 Text(detail).font(.subheadline).foregroundStyle(Color.secondary)
             }
             Spacer(minLength: 8)
-            Button(action, role: .destructive, action: onAction)
-                .accessibilityLabel("\(action.dropLast()) \(name)")
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
