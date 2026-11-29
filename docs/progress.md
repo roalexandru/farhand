@@ -3,6 +3,12 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## iPhone session toolbar in one row (2026-11-29)
+
+- **Asked:** the session toolbar wrapped into two rows on the iPhone (⌘⌥⌃⇧ above the controls). Not released yet.
+- **Now:** one row: Keyboard, a click modifier, Mode, Files, Options, End, Hide. The four sticky modifiers sit pinned at the left of the key strip above the keyboard (esc, tab, arrows and F-keys scroll beside them), where shortcuts are typed. The bar keeps one modifier for clicks (⌘-click, ⇧-click): ⌘ by default, long-press to pick ⇧, ⌥ or ⌃ (kept in `session.clickModifier`). Both places share the same sticky state.
+- **Checked** in the iOS Simulator (iPhone 18 Pro) against the VM host: one row with the keyboard up and down; ⌘ lit in the strip and the bar together; the long-press picker switched the bar's button to ⇧.
+
 ## Fix: iPhone session menus flickered and jumped while open (2026-11-29)
 
 - **Reported:** on the iPhone, the options menu and its Resolution list scrolled oddly, text overlapped and pulsed, worst over the video. Not released yet.

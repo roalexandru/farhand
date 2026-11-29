@@ -69,7 +69,8 @@ Not covered: a router behind another NAT (the mapper refuses a private external 
    - pinch zooms around the cursor.
 4. **iPhone keyboard:**
    - type `héllo 👋` into TextEdit;
-   - ⌘ (sticky) followed by `a` selects all;
+   - ⌘ in the key row above the keyboard (sticky) followed by `a` selects all;
+   - with the keyboard hidden, the toolbar's ⌘ then a click on a second Finder file selects both (long-press it to pick ⇧, ⌥ or ⌃ instead);
    - backspace works;
    - arrows and esc in the key row work;
    - with a hardware keyboard attached, shortcuts work.

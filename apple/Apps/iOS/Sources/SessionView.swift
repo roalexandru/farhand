@@ -298,7 +298,9 @@ struct Surface: UIViewRepresentable {
     }
 }
 
-/// Floating toolbar: keyboard, sticky ⌘⌥⌃⇧, special keys, mode, quality, end.
+/// Floating toolbar, one row: keyboard, a click modifier, mode, files, options, end. The four
+/// sticky modifiers live on the strip above the keyboard, where shortcuts are typed; the bar
+/// keeps one for ⌘-click / ⇧-click (⌘ by default, long-press to pick another).
 struct SessionToolbar: View {
     static func icon(for m: TrackpadInterpreter.Mode) -> String {
         switch m {
@@ -321,6 +323,7 @@ struct SessionToolbar: View {
     @Binding var keyboardUp: Bool
     @Binding var inputMode: String
     @Binding var showHUD: Bool
+    @AppStorage("session.clickModifier") private var clickModifier = 0xE3
     var pickFiles: () -> Void
     var pickPhotos: () -> Void
     var onEnd: () -> Void
@@ -329,15 +332,7 @@ struct SessionToolbar: View {
         VStack(spacing: 8) {
             if keyboardUp { specialKeys }
             if expanded {
-                // One row where it fits; otherwise (narrow phones, the Duo's outer screen,
-                // a narrow iPad window) the modifiers move to their own row above.
-                ViewThatFits(in: .horizontal) {
-                    bar { keyboardButton; modifiers; controls }
-                    VStack(spacing: 6) {
-                        bar { modifiers }
-                        bar { keyboardButton; controls }
-                    }
-                }
+                bar { keyboardButton; clickModifierButton; controls }
             } else {
                 bar { collapseButton }
             }
@@ -355,8 +350,19 @@ struct SessionToolbar: View {
         tool(keyboardUp ? "keyboard.chevron.compact.down" : "keyboard", "Keyboard", on: keyboardUp) { keyboardUp.toggle() }
     }
 
-    @ViewBuilder private var modifiers: some View {
-        modifier("⌘", 0xE3); modifier("⌥", 0xE2); modifier("⌃", 0xE0); modifier("⇧", 0xE1)
+    static let modifierKeys: [(label: String, usage: UInt32)] = [("⌘", 0xE3), ("⌥", 0xE2), ("⌃", 0xE0), ("⇧", 0xE1)]
+
+    private var clickModifierButton: some View {
+        let usage = Self.names[UInt32(clickModifier)] == nil ? 0xE3 : UInt32(clickModifier)
+        let label = Self.modifierKeys.first { $0.usage == usage }?.label ?? "⌘"
+        return modifier(label, usage)
+            .contextMenu {
+                Picker("Modifier for clicks", selection: $clickModifier) {
+                    ForEach(Self.modifierKeys, id: \.usage) { k in
+                        Text("\(k.label) \(Self.names[k.usage] ?? "")").tag(Int(k.usage))
+                    }
+                }
+            }
     }
 
     private var collapseButton: some View {
@@ -386,15 +392,43 @@ struct SessionToolbar: View {
     }
 
     private var specialKeys: some View {
+        HStack(spacing: 6) {
+            // Pinned: the modifiers stay put while the keys scroll.
+            ForEach(Self.modifierKeys, id: \.usage) { k in stripModifier(k.label, k.usage) }
+            Rectangle().fill(Theme.textPrimary.opacity(0.2)).frame(width: 1, height: 22)
+            specialKeyScroller
+        }
+        .padding(.leading, 10)
+        .frame(height: 38)
+    }
+
+    private var specialKeyScroller: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 key("esc", 0x29); key("tab", 0x2B); key("←", 0x50); key("↑", 0x52); key("↓", 0x51); key("→", 0x4F)
                 key("del", 0x4C); key("home", 0x4A); key("end", 0x4D); key("pgup", 0x4B); key("pgdn", 0x4E)
                 ForEach(1...12, id: \.self) { n in key("F\(n)", 0x3A + UInt32(n - 1)) }
             }
-            .padding(.horizontal, 10)
+            .padding(.trailing, 10)
         }
-        .frame(height: 38)
+    }
+
+    /// A modifier styled like the keys beside it.
+    private func stripModifier(_ label: String, _ usage: UInt32) -> some View {
+        let state = model.sticky.state(usage)
+        return Button {
+            model.sticky.tap(usage)
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: {
+            Text(label).font(.system(size: 15, weight: .medium))
+                .frame(width: 36, height: 32)
+                .foregroundStyle(state == .off ? Theme.textPrimary : Theme.ink)
+                .background(state == .off ? Theme.surfaceRaised : Theme.accent.opacity(state == .locked ? 1 : 0.7),
+                            in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(state == .locked ? Theme.textPrimary : .clear, lineWidth: 1.5))
+        }
+        .accessibilityLabel(Self.names[usage] ?? label)
+        .accessibilityValue(state == .off ? "off" : state == .locked ? "locked" : "on for next key")
     }
 
     private func key(_ label: String, _ usage: UInt32) -> some View {
