@@ -38,7 +38,7 @@ apple/      project.yml (XcodeGen; Farhand.xcodeproj is generated, never committ
   Apps/iOSUITests         on-demand XCUITest end to end against the VM host (scripts/e2e-vm.sh)
   E2E                     on-demand end-to-end package: FarhandE2EAgent (runs in the test VM, drives
                           the Mac side) + FarhandVMTests (FarhandCore client against the real Mac app)
-scripts/    test-all.sh, e2e-vm.sh, build-apps.sh, deploy-worker.sh, release-mac.sh, codegen.sh,
+scripts/    test-all.sh, e2e-vm.sh, build-apps.sh, deploy-worker.sh, release-mac.sh, release-ios.sh, codegen.sh,
             pull-iphone-metrics.sh, make-icons.swift, site/ (screenshot staging)
 docs/       plan.md (decisions), progress.md (log + MVP table), setup.md (deploy from scratch),
             verification.md (manual test steps), security-review.md,
@@ -127,6 +127,8 @@ How the release reaches people:
 - **New users:** the website's Get Farhand section reads `/downloads/releases.json`. Its button points to the latest DMG and a table lists every version. `/downloads/latest.dmg` is a Worker redirect that works without JavaScript, so it's the link to share.
 - Never edit `appcast.xml` after it's signed. Never reuse a version. Don't release from a branch.
 - There's no CI and no GitHub releases: the signing keys are only in this Mac's keychain, and a private repo's release assets can't be downloaded by Sparkle.
+
+**iPhone release:** `VERSION=<same as the Mac release> scripts/release-ios.sh` from the same clean commit (archive + upload with the App Store Connect API key in `~/.config/farhand/appstore-upload.env` and `~/.appstoreconnect/private_keys/`; TestFlight Internal gets it automatically). Run both releases while this Mac is unlocked: when locked, `notarytool` can't read the `farhand-notary` profile.
 
 To install the official build on this Mac, mount the published DMG and copy the app over `/Applications/Farhand.app`. Don't run the local Debug build as the daily host.
 
