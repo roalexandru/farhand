@@ -461,6 +461,7 @@ enum DemoData {
         default: break
         }
         if d.string(forKey: "FarhandDemoSession") == "live" { s.host.showDemo(session: .live(peer: iPhone, since: Date())) }
+        if let status = d.string(forKey: "FarhandDemoStatus") { s.host.showDemoStatus(status, peer: iPhone) }
     }
 }
 

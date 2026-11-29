@@ -110,6 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if ProcessInfo.processInfo.arguments.contains("-FarhandTerminalDemo") { OpenWindowBridge.request("terminal-demo"); return }
             if ProcessInfo.processInfo.arguments.contains("-FarhandMacsDemo") { OpenWindowBridge.request("macs-demo"); return }
             DemoData.apply(AppServices.shared)
+            // A frozen host state for the menu bar item and menu: `-FarhandDemoStatus setup`.
+            if UserDefaults.standard.string(forKey: "FarhandDemoStatus") != nil { return }
             // Any windows by scene id, without starting the host: `-FarhandDemoWindows onboarding,macs-demo`.
             if let list = UserDefaults.standard.string(forKey: "FarhandDemoWindows") {
                 for id in list.split(separator: ",") { OpenWindowBridge.request(String(id)) }
@@ -252,8 +254,35 @@ struct FarhandMacApp: App {
     }
 }
 
-/// Menu bar icon: a template glyph normally, amber while controlled (who is controlling is
-/// in the menu's status line and on the pill, not in the shared menu bar).
+/// What the menu bar icon says when nobody is controlling this Mac.
+enum MenuBarState: Equatable {
+    case reachable, connecting, attention, paused
+
+    @MainActor init(_ host: HostController) {
+        if host.paused { self = .paused; return }
+        if !host.permissions.allGranted { self = .attention; return }
+        switch host.signaling {
+        case .connected: self = .reachable
+        case .idle, .connecting, .reconnecting: self = .connecting
+        case .rejected, .closed: self = .attention
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .reachable: "Farhand, sharing on"
+        case .connecting: "Farhand, connecting"
+        case .attention: "Farhand, needs attention"
+        case .paused: "Farhand, sharing paused"
+        }
+    }
+}
+
+/// Menu bar icon, readable at a glance like the system's own items: the hand when this Mac
+/// can be reached, dimmed while it connects, with a warning badge when it can't be reached
+/// until something is done (setup, can't connect, offline), a slashed hand when paused,
+/// and amber while controlled (who is controlling is in the menu and on the pill, not in
+/// the shared menu bar).
 struct MenuBarLabel: View {
     @ObservedObject var host: HostController
     @Environment(\.openWindow) private var openWindow
@@ -265,7 +294,8 @@ struct MenuBarLabel: View {
                 Image(nsImage: Self.amberIcon)
                     .accessibilityLabel("Controlled from \(peer.name)")
             } else {
-                Image(systemName: host.paused ? "hand.raised.slash" : "hand.point.up.left")
+                Image(nsImage: Self.icon(for: MenuBarState(host)))
+                    .accessibilityLabel(MenuBarState(host).label)
             }
         }
         .onAppear {
@@ -273,6 +303,30 @@ struct MenuBarLabel: View {
                 if id == "settings" { openSettings(); NSApp.activate() } else { openWindow(id: id) }
             }
         }
+    }
+
+    /// Template images (the menu bar tints them for light, dark and the highlight).
+    static func icon(for state: MenuBarState) -> NSImage {
+        switch state {
+        case .reachable: return symbol("hand.point.up.left")
+        case .connecting: return symbol("hand.point.up.left", alpha: 0.45)
+        case .attention: return symbol("hand.raised.trianglebadge.exclamationmark", fallback: "exclamationmark.triangle")
+        case .paused: return symbol("hand.raised.slash")
+        }
+    }
+
+    private static func symbol(_ name: String, fallback: String? = nil, alpha: CGFloat = 1) -> NSImage {
+        let cfg = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        guard let base = (NSImage(systemSymbolName: name, accessibilityDescription: nil)
+                          ?? fallback.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) })?
+            .withSymbolConfiguration(cfg) else { return NSImage() }
+        guard alpha < 1 else { base.isTemplate = true; return base }
+        let img = NSImage(size: base.size, flipped: false) { rect in
+            base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
+            return true
+        }
+        img.isTemplate = true
+        return img
     }
 
     static let amberIcon: NSImage = {

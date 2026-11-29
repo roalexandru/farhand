@@ -221,7 +221,7 @@ enum FarhandUI {
     }
 
     private static func isPaused(_ texts: [String]) -> Bool {
-        texts.contains("Sharing Paused") || texts.contains("Stopped by emergency shortcut")
+        texts.contains("Sharing Paused") || texts.contains("Sharing Stopped")
     }
 
     /// Turns remote control back on if the host is paused (the emergency shortcut

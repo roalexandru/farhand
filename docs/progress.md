@@ -3,6 +3,12 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Menu bar item and its menu, checked in every state (2026-11-29)
+
+- `-FarhandDemoStatus` (Debug) freezes the host in each state the menu bar can show: setup required, connecting, reconnecting, can't connect, offline, emergency stop, shortcut unavailable, incoming, controlled (LAN and relayed, with stats), terminal. `scripts/ux-tour.sh` shoots the icon and the open menu for each, in light and dark, and first checks the menu's texts through the E2E agent: 11 states × 2 appearances passed.
+- Found and fixed: the icon was the same hand for "Sharing On" and for every state where the Mac can't be reached. Now (`MenuBarState`): hand when reachable, dimmed while connecting, a warning triangle for setup / can't connect / offline, slashed hand when paused, amber while controlled. "Stopped by emergency shortcut" became "Sharing Stopped" with "With the emergency shortcut ⌃⌥⌘." under it.
+- `test-all`: all checks passed, both apps 0 warnings. **VM** (`scripts/e2e-vm.sh run --suite mac`, run 20261129-101632): 12 of 12 passed.
+
 ## Light and dark, native commands, and fixes from a UX director review (2026-11-29)
 
 - **Themes:** every Mac window follows the system appearance with system colours (`.secondary`, `.quinary`, `.bar`, materials, the AccentColor asset). The iOS app follows the OS too: `Theme` resolves to system grouped backgrounds on iOS, scales its fonts with Dynamic Type (iOS 26+), and uses `.borderedProminent` buttons. Terminals and the iOS session screen stay dark on purpose (`Theme.ink`, `Theme.stage`).

@@ -62,6 +62,32 @@ menu_submenu_shot() {
   shot "$1"; vnc key escape sleep 0.5
 }
 
+# Every state of the menu bar item and its menu (`-FarhandDemoStatus`, host not started),
+# each checked by text first: the agent reads the menu's items, which must contain the
+# expected status line; then the real menu is shot. A mismatch is reported at the end.
+STATUSES=(
+  "setup|Setup Required|Finish Setup…"
+  "connecting|Connecting…|Pause Sharing"
+  "reconnecting|Reconnecting…|Pause Sharing"
+  "rejected|Can't Connect to Farhand|This Mac isn't registered. Pair it again."
+  "offline|Offline|Pause Sharing"
+  "emergency|Sharing Stopped|With the emergency shortcut"
+  "hotkey|Sharing On|⌃⌥⌘. unavailable: another app uses it"
+  "incoming|Alex's iPhone is connecting…|End Session"
+  "live|Controlled from Alex's iPhone|1920×1080 · 60 fps"
+  "relay|Controlled from Alex's iPhone|Relayed"
+  "terminal|Terminal open from Alex's iPhone|End Session"
+)
+FAILS=()
+check_menu() {   # name, expected texts...
+  local name=$1; shift
+  local texts=$(curl -fsS -X POST $AGENT/farhand/menu/open 2>/dev/null)
+  vnc key escape sleep 0.5
+  for want in "$@"; do
+    [[ "$texts" == *"$want"* ]] || FAILS+=("$name: missing \"$want\" in $texts")
+  done
+}
+
 for M in light dark; do
   echo "== $M"
   system_appearance $M
@@ -75,6 +101,16 @@ for M in light dark; do
 
   launch "-FarhandDemoMacs YES -FarhandDemoSession live" 6
   menu_shot menu-controlled-$M
+
+  for entry in $STATUSES; do
+    IFS='|' read -r st want1 want2 <<< "$entry"
+    launch "-FarhandDemoMacs YES -FarhandDemoStatus $st" 5
+    shot status-$st-$M-icon            # the menu bar item on its own
+    check_menu "status-$st-$M" "$want1" "$want2"
+    menu_shot status-$st-$M
+    # The emergency stop really pauses hosting (stored): resume before the next state.
+    [[ $st == emergency ]] && curl -fsS -X POST $AGENT/farhand/pause -d '{"value":false}' >/dev/null
+  done
 
   launch "-FarhandDemoWindows macs"; shot macs-empty-$M
   launch "-FarhandDemoMacs YES -FarhandDemoWindows macs"; shot macs-$M
@@ -99,5 +135,12 @@ done
 M=light
 system_appearance light
 asuser "defaults delete ai.pmnotes.farhand.mac settings.tab"
-launch "" 2
+launch "" 4
+# The emergency-stop state paused hosting (stored); turn it back on.
+curl -fsS -X POST $AGENT/farhand/pause -d '{"value":false}' >/dev/null
 echo "Screenshots in $OUT"
+if (( ${#FAILS} )); then
+  print -l "Menu text checks failed:" $FAILS
+  exit 1
+fi
+echo "Menu text checks: ${#STATUSES} states × 2 appearances passed"

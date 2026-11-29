@@ -254,7 +254,7 @@ final class FarhandVMTests: VMTestCase {
         if case .ended(let reason)? = rec.phase { XCTAssertEqual(reason, .hotkey) }
         try waitFor(3, "banner gone after the hotkey") { !(try agent.call(AgentAPI.Path.farhand) as FarhandState).bannerVisible }
         let menu: Texts = try agent.call(AgentAPI.Path.unpause)
-        XCTAssertTrue(menu.texts.contains("Stopped by emergency shortcut"), "the menu says why: \(menu.texts.prefix(3))")
+        XCTAssertTrue(menu.texts.contains("Sharing Stopped") && menu.texts.contains { $0.hasPrefix("With the emergency shortcut") }, "the menu says why: \(menu.texts.prefix(3))")
         try waitFor(5, "host ready again after turning Pause off") {
             (try agent.call(AgentAPI.Path.menu) as Texts).texts.contains("Sharing On")
         }

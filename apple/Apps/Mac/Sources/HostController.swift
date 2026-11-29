@@ -127,6 +127,30 @@ final class HostController: NSObject, ObservableObject {
         if let p { pairing = p }
         if let s { session = s }
     }
+
+    /// Debug builds only (`-FarhandDemoStatus <name>`): the menu bar item and menu in one
+    /// host state, for screenshots. The host isn't started, so nothing changes it after.
+    func showDemoStatus(_ name: String, peer: TrustedPeer) {
+        switch name {
+        case "setup": permissions = PermissionsSnapshot(screenRecording: false, accessibility: false, launchAtLogin: false)
+        case "connecting": signaling = .connecting
+        case "reconnecting": signaling = .reconnecting(attempt: 2)
+        case "rejected": signaling = .rejected("This Mac isn't registered. Pair it again.")
+        case "offline": signaling = .closed
+        case "emergency": signaling = .connected(role: .host); paused = true; pausedByHotkey = true
+        case "hotkey": signaling = .connected(role: .host); hotkeyProblem = "another app uses it"
+        case "incoming": signaling = .connected(role: .host); session = .connecting(peer: peer)
+        case "terminal", "live", "relay":
+            signaling = .connected(role: .host)
+            session = .live(peer: peer, since: Date())
+            terminalActive = name == "terminal"
+            var st = SessionStats()
+            if name != "terminal" { st.width = 1920; st.height = 1080; st.fps = 60 }
+            st.route = name == "relay" ? .relay : .lan
+            stats = st
+        default: signaling = .connected(role: .host)
+        }
+    }
     #endif
 
     init(identity: DeviceIdentity, api: APIClient) {

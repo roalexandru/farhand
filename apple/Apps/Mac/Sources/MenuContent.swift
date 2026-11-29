@@ -102,7 +102,7 @@ struct MenuContent: View {
             if host.isLive { return host.terminalActive ? "Terminal open from \(p.name)" : "Controlled from \(p.name)" }
             return "\(p.name) is connecting…"
         }
-        if host.paused { return host.pausedByHotkey ? "Stopped by emergency shortcut" : "Sharing Paused" }
+        if host.paused { return host.pausedByHotkey ? "Sharing Stopped" : "Sharing Paused" }
         if !host.permissions.allGranted { return "Setup Required" }
         switch host.signaling {
         case .connected: return "Sharing On"
@@ -123,6 +123,7 @@ struct MenuContent: View {
             if PathBadge.isShown(s.route) { parts.append(s.route.label) }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
+        if host.paused && host.pausedByHotkey { return "With the emergency shortcut \(GlobalHotkey.displayString)" }
         if let problem = host.hotkeyProblem { return "\(GlobalHotkey.displayString) unavailable: \(problem)" }
         if case .rejected(let m) = host.signaling { return m }
         return host.lastError
