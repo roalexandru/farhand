@@ -3,6 +3,14 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Fix: iPhone session menus flickered and jumped while open (2026-11-29)
+
+- **Reported:** on the iPhone, the options menu and its Resolution list scrolled oddly, text overlapped and pulsed, worst over the video. Not released yet.
+- **Cause:** the menus were built inside `SessionView`, which observes `RemoteSessionModel`. The model publishes stats about once a second (and the viewport on every pan), so SwiftUI rebuilt the open menu each time: it redrew, jumped its scroll position and cross-faded its rows.
+- **Fix:** the options menu (`SessionOptionsMenu`), the files menu (`FilesMenu`) and `ResolutionPicker` are now `Equatable` views built from a snapshot of the values they show, with `.equatable()`. They update only when one of those values changes, never for stats or the viewport. The Mac remote window's Resolution menu uses the same picker.
+- **Also:** the iPhone hides low-resolution modes when the Mac has HiDPI ones (a 5K display listed dozens), and keeps them when they're all the Mac has (a VM, a non-Retina display). On the iPhone, rows put "Low resolution" and the Fit size on the menu's small subtitle line; "1280 × 720 (low resolution)" used to wrap onto two big lines. The Mac's menus are unchanged.
+- **Checked** in the iOS Simulator against the VM host during a live session: the options menu stayed the same over about 70 s of video and stats; the Resolution list scrolled smoothly with no overlap; picking 1280 × 720 switched the VM's display, and the checkmark followed.
+
 ## Unlock button, with an optional saved password behind Face ID / Touch ID (2026-11-29)
 
 - **Released:** Mac 0.1.9 (79), published 2026-11-29: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to it. The first attempt stopped at notarization because this Mac's screen was locked (the `farhand-notary` profile and Xcode's account are unreadable while locked); nothing was published then. iOS 0.1.9 (79) uploaded to App Store Connect the same day with the new `scripts/release-ios.sh` and an Admin API key ("Farhand release"), because Xcode's App Store Connect session had expired; TestFlight Internal gets it after processing.

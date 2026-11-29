@@ -182,6 +182,108 @@ struct SessionView: View {
     }
 }
 
+/// The toolbar's menus hold a snapshot of what they show and compare equal while it's the
+/// same (`.equatable()`). They don't observe the model: it publishes stats every second and
+/// the viewport on every pan, and a menu rebuilt while it's open redraws, jumps its scroll
+/// position and flickers over the moving video (iPhone, 2026-11-29).
+private func menuIcon(_ symbol: String) -> some View {
+    // Same look as SessionToolbar.icon(_:on:) when off.
+    Image(systemName: symbol).font(.system(size: 16, weight: .medium))
+        .frame(width: 36, height: 36)
+        .foregroundStyle(Theme.textPrimary)
+}
+
+/// Display, quality, resolution, zoom, stats, reconnect.
+struct SessionOptionsMenu: View, Equatable {
+    private let displays: [FHDisplayInfo]
+    private let currentDisplayID: UInt32
+    private let quality: FHQualityPreset
+    private let resolution: ResolutionPicker?
+    private let zoomed: Bool
+    private let showsStats: Bool
+    @Binding private var showHUD: Bool
+    private unowned let model: RemoteSessionModel
+
+    init(model: RemoteSessionModel, showHUD: Binding<Bool>) {
+        self.model = model
+        displays = model.displays
+        currentDisplayID = model.currentDisplayID
+        quality = model.quality
+        // Only HiDPI modes on a phone: the low-resolution ones are blurry here anyway.
+        resolution = model.canChangeResolution ? ResolutionPicker(model: model, fitTitle: "Fit This Screen", includeLowResolution: false) : nil
+        zoomed = model.viewport.zoom > 1
+        showsStats = showHUD.wrappedValue
+        _showHUD = showHUD
+    }
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.displays == b.displays && a.currentDisplayID == b.currentDisplayID && a.quality == b.quality
+            && a.resolution == b.resolution && a.zoomed == b.zoomed && a.showsStats == b.showsStats
+    }
+
+    var body: some View {
+        Menu {
+            if displays.count > 1 {
+                Picker("Display", selection: Binding(get: { currentDisplayID }, set: { model.selectDisplay($0) })) {
+                    ForEach(displays, id: \.displayID) { d in
+                        Text(d.isMain ? "\(d.name) (main)" : d.name).tag(d.displayID)
+                    }
+                }
+            }
+            Picker("Quality", selection: Binding(get: { quality }, set: { model.setQuality($0) })) {
+                Text("Auto").tag(FHQualityPreset.auto)
+                Text("High").tag(FHQualityPreset.high)
+                Text("Balanced").tag(FHQualityPreset.balanced)
+                Text("Low").tag(FHQualityPreset.low)
+            }
+            if let resolution {
+                Menu {
+                    resolution
+                } label: {
+                    Label("Resolution", systemImage: "rectangle.dashed")
+                }
+            }
+            Button(zoomed ? "Reset zoom" : "Fit screen") { model.resetZoom() }
+            Toggle("Show stats", isOn: $showHUD)
+            Button("Reconnect") { model.reconnect() }
+        } label: { menuIcon("slider.horizontal.3") }
+            .accessibilityLabel("Quality")
+    }
+}
+
+/// Files and clipboard, both ways (shown when the Mac allows file transfer).
+struct FilesMenu: View, Equatable {
+    private let received: [URL]
+    private unowned let model: RemoteSessionModel
+    private let pickFiles: () -> Void
+    private let pickPhotos: () -> Void
+
+    init(model: RemoteSessionModel, pickFiles: @escaping () -> Void, pickPhotos: @escaping () -> Void) {
+        self.model = model
+        received = model.receivedFiles
+        self.pickFiles = pickFiles
+        self.pickPhotos = pickPhotos
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.received == b.received }
+
+    var body: some View {
+        Menu {
+            Button { pickFiles() } label: { Label("Send Files…", systemImage: "doc") }
+            Button { pickPhotos() } label: { Label("Send Photos…", systemImage: "photo") }
+            Button { model.sendClipboard() } label: { Label("Send Clipboard", systemImage: "doc.on.clipboard") }
+            Divider()
+            Button { model.getFromHost() } label: { Label("Get What's Copied on the Mac", systemImage: "square.and.arrow.down") }
+            if !received.isEmpty {
+                ShareLink(items: received) {
+                    Label("Share Received Files (\(received.count))", systemImage: "square.and.arrow.up")
+                }
+            }
+        } label: { menuIcon("arrow.up.arrow.down.square") }
+            .accessibilityLabel("Files and clipboard")
+    }
+}
+
 /// UIKit surface bridge; keeps the soft keyboard in sync with `keyboardUp`
 /// (the view also stays first responder while a hardware keyboard is attached).
 struct Surface: UIViewRepresentable {
@@ -270,33 +372,10 @@ struct SessionToolbar: View {
             inputMode = mode.next.rawValue
             UISelectionFeedbackGenerator().selectionChanged()
         }
-        if model.hostFeatures.files { filesMenu }
-        Menu {
-            if model.displays.count > 1 {
-                Picker("Display", selection: Binding(get: { model.currentDisplayID }, set: { model.selectDisplay($0) })) {
-                    ForEach(model.displays, id: \.displayID) { d in
-                        Text(d.isMain ? "\(d.name) (main)" : d.name).tag(d.displayID)
-                    }
-                }
-            }
-            Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
-                Text("Auto").tag(FHQualityPreset.auto)
-                Text("High").tag(FHQualityPreset.high)
-                Text("Balanced").tag(FHQualityPreset.balanced)
-                Text("Low").tag(FHQualityPreset.low)
-            }
-            if model.canChangeResolution {
-                Menu {
-                    ResolutionPicker(model: model, fitTitle: "Fit This Screen")
-                } label: {
-                    Label("Resolution", systemImage: "rectangle.dashed")
-                }
-            }
-            Button(model.viewport.zoom > 1 ? "Reset zoom" : "Fit screen") { model.resetZoom() }
-            Toggle("Show stats", isOn: $showHUD)
-            Button("Reconnect") { model.reconnect() }
-        } label: { icon("slider.horizontal.3") }
-            .accessibilityLabel("Quality")
+        if model.hostFeatures.files {
+            FilesMenu(model: model, pickFiles: pickFiles, pickPhotos: pickPhotos).equatable()
+        }
+        SessionOptionsMenu(model: model, showHUD: $showHUD).equatable()
         Button(action: onEnd) {
             Text("End").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
                 .padding(.horizontal, 12).frame(height: 36)
@@ -304,23 +383,6 @@ struct SessionToolbar: View {
         }
         .accessibilityLabel("End session")
         collapseButton
-    }
-
-    /// Files and clipboard, both ways (shown when the Mac allows file transfer).
-    private var filesMenu: some View {
-        Menu {
-            Button { pickFiles() } label: { Label("Send Files…", systemImage: "doc") }
-            Button { pickPhotos() } label: { Label("Send Photos…", systemImage: "photo") }
-            Button { model.sendClipboard() } label: { Label("Send Clipboard", systemImage: "doc.on.clipboard") }
-            Divider()
-            Button { model.getFromHost() } label: { Label("Get What's Copied on the Mac", systemImage: "square.and.arrow.down") }
-            if !model.receivedFiles.isEmpty {
-                ShareLink(items: model.receivedFiles) {
-                    Label("Share Received Files (\(model.receivedFiles.count))", systemImage: "square.and.arrow.up")
-                }
-            }
-        } label: { icon("arrow.up.arrow.down.square") }
-            .accessibilityLabel("Files and clipboard")
     }
 
     private var specialKeys: some View {

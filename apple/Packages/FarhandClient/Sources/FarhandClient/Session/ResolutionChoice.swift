@@ -83,9 +83,4 @@ public enum ResolutionChoice: Equatable, Hashable, Sendable {
             return a.hidpi && !b.hidpi
         }
     }
-
-    /// "1280 × 800" for a menu.
-    public static func label(_ m: FHDisplayMode) -> String {
-        "\(m.widthPt) × \(m.heightPt)\(m.hidpi ? "" : " (low resolution)")"
-    }
 }

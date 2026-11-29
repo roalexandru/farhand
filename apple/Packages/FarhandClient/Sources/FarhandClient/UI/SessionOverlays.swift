@@ -139,24 +139,66 @@ public struct TransferPill: View {
 
 /// The Resolution choices for a session menu: the Mac's own (default), the mode that
 /// fits this screen or window, or one of the display's modes.
-public struct ResolutionPicker: View {
-    @ObservedObject var model: RemoteSessionModel
+/// The resolution choices for a menu. Built from a snapshot of the model, not by observing
+/// it: the model publishes stats every second, and a menu whose content is rebuilt while
+/// it's open redraws, jumps and flickers (seen on iPhone, 2026-11-29). Compare with
+/// `.equatable()` so it only changes when the choices do.
+public struct ResolutionPicker: View, Equatable {
+    let selection: ResolutionChoice
+    let modes: [FHDisplayMode]
+    let fitMode: FHDisplayMode?
     let fitTitle: String
+    private let select: (ResolutionChoice) -> Void
 
-    public init(model: RemoteSessionModel, fitTitle: String) {
-        self.model = model
+    /// `includeLowResolution: false` leaves out the non-HiDPI modes when HiDPI ones exist
+    /// (blurry, and on a 5K Mac they make the list long enough to scroll). A display with
+    /// only low-resolution modes keeps them all, and the current choice always stays.
+    public init(model: RemoteSessionModel, fitTitle: String, includeLowResolution: Bool = true) {
+        selection = model.resolution
+        let current = model.resolution, all = model.resolutionModes
+        let dropLow = !includeLowResolution && all.contains(where: \.hidpi)
+        modes = all.filter { !dropLow || $0.hidpi || ResolutionChoice($0) == current }
+        fitMode = model.fitMode
         self.fitTitle = fitTitle
+        select = { [weak model] in model?.setResolution($0) }
+    }
+
+    public static func == (a: Self, b: Self) -> Bool {
+        a.selection == b.selection && a.modes == b.modes && a.fitMode == b.fitMode && a.fitTitle == b.fitTitle
     }
 
     public var body: some View {
-        Picker("Resolution", selection: Binding(get: { model.resolution }, set: { model.setResolution($0) })) {
+        #if os(iOS)
+        // iPhone menus are narrow: "1280 × 720 (low resolution)" wrapped onto two big lines. A
+        // Toggle shows the menu's checkmark and puts its second Text on the smaller subtitle line.
+        Section {
+            option(.host, "The Mac's Own")
+            option(.fit, fitTitle, fitMode.map { "\($0.widthPt) × \($0.heightPt)" })
+        }
+        Section {
+            ForEach(modes, id: \.self) { m in
+                option(ResolutionChoice(m), "\(m.widthPt) × \(m.heightPt)", m.hidpi ? nil : "Low resolution")
+            }
+        }
+        #else
+        Picker("Resolution", selection: Binding(get: { selection }, set: { select($0) })) {
             Text("The Mac's Own").tag(ResolutionChoice.host)
-            Text(model.fitMode.map { "\(fitTitle) (\($0.widthPt) × \($0.heightPt))" } ?? fitTitle).tag(ResolutionChoice.fit)
+            Text(fitMode.map { "\(fitTitle) (\($0.widthPt) × \($0.heightPt))" } ?? fitTitle).tag(ResolutionChoice.fit)
             Divider()
-            ForEach(model.resolutionModes, id: \.self) { m in
-                Text(ResolutionChoice.label(m)).tag(ResolutionChoice(m))
+            ForEach(modes, id: \.self) { m in
+                Text("\(m.widthPt) × \(m.heightPt)\(m.hidpi ? "" : " (low resolution)")").tag(ResolutionChoice(m))
             }
         }
         .pickerStyle(.inline)
+        #endif
     }
+
+    #if os(iOS)
+    private func option(_ choice: ResolutionChoice, _ title: String, _ detail: String? = nil) -> some View {
+        Toggle(isOn: Binding(get: { selection == choice }, set: { if $0 { select(choice) } })) {
+            Text(title)
+            if let detail { Text(detail) }
+        }
+    }
+    #endif
 }

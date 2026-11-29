@@ -193,7 +193,7 @@ struct RemoteWindow: View {
                 }
                 if model.canChangeResolution {
                     Menu("Resolution") {
-                        ResolutionPicker(model: model, fitTitle: "Fit This Window")
+                        ResolutionPicker(model: model, fitTitle: "Fit This Window").equatable()
                     }
                 }
                 Toggle("Send ⌘Tab and System Shortcuts", isOn: $passSystemShortcuts)
