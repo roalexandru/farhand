@@ -31,7 +31,8 @@ struct FarhandApp: App {
         WindowGroup {
             HomeView()
                 .environmentObject(directory)
-                .preferredColorScheme(.dark)
+                // Follows the system Light/Dark appearance; the remote screen and the
+                // terminal force dark themselves (SessionView, TerminalScreen).
                 .tint(Theme.accent)
                 // Universal link from the QR (https://farhand.pmnotes.ai/pair#…), scanned with the
                 // Camera app. The link only stages the invite: PairSheet asks the user to confirm

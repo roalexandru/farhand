@@ -45,29 +45,14 @@ enum AppTelemetry {
     }
 }
 
-/// "Share usage data" with the turn-off confirmation (Settings).
+/// "Share usage data" (Settings). Turning it off takes effect at once, no questions asked.
 struct UsageDataToggle: View {
     @State private var enabled = Telemetry.isEnabled
-    @State private var confirmOff = false
 
     var body: some View {
         Toggle("Share usage data", isOn: Binding(get: { enabled }, set: { on in
-            if on {
-                enabled = true
-                Telemetry.setEnabled(true)
-            } else {
-                confirmOff = true
-            }
+            enabled = on
+            Telemetry.setEnabled(on)
         }))
-        .alert("Turn off usage data?", isPresented: $confirmOff) {
-            Button("Keep Sharing", role: .cancel) {}
-                .keyboardShortcut(.defaultAction)
-            Button("Turn Off", role: .destructive) {
-                enabled = false
-                Telemetry.setEnabled(false)
-            }
-        } message: {
-            Text("Farhand uses anonymous usage, quality and crash data to fix problems and improve connections. Security logging continues either way.")
-        }
     }
 }

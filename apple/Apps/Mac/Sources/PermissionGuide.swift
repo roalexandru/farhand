@@ -15,7 +15,12 @@ final class PermissionGuide: ObservableObject {
     enum Kind: Equatable {
         case screenRecording, accessibility
 
-        var title: String { self == .screenRecording ? "Screen Recording" : "Accessibility" }
+        /// The name System Settings shows, so the user finds the same words there
+        /// (macOS 27 renamed Accessibility in Privacy & Security).
+        var title: String {
+            if self == .screenRecording { return "Screen Recording" }
+            return ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? "System & App Protection Override" : "Accessibility"
+        }
         var purpose: String {
             self == .screenRecording
                 ? "So your devices can see this screen."
@@ -256,65 +261,53 @@ private struct PermissionGuideCard: View {
         }
         .padding(18)
         .frame(width: 320, alignment: .leading)
-        .background(Theme.background, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.stroke))
-        .preferredColorScheme(.dark)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(nsColor: .separatorColor)))
         .animation(.easeOut(duration: 0.2), value: guide.phase)
     }
 
     private var header: some View {
         HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "hand.point.up.left.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.accent)
-                .frame(width: 28, height: 28)
-                .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Allow \(guide.kind.title)").font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
+                Text("Allow \(guide.kind.title)").font(.headline).lineLimit(2)
+                    .foregroundStyle(Color.primary)
                 Text(guide.stepCount > 1 ? "Step \(guide.stepIndex + 1) of \(guide.stepCount)" : guide.kind.purpose)
-                    .font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+                    .font(.subheadline).foregroundStyle(Color.secondary)
             }
             Spacer()
-            Button { guide.stop() } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Theme.textTertiary)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.surfaceRaised, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Close")
+            Button("Done") { guide.stop() }
+                .controlSize(.small)
         }
     }
 
     private var waiting: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                ProgressView().controlSize(.small).tint(Theme.accent)
+                ProgressView().controlSize(.small)
                 Text("Switch on **Farhand** in the list.")
-                    .font(Theme.body(13)).foregroundStyle(Theme.textSecondary)
+                    .font(.body).foregroundStyle(Color.secondary)
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Not in the list?")
-                    .font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+                    .font(.subheadline).foregroundStyle(Color.secondary)
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.accent)
-                        .frame(width: 24, height: 24)
-                        .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    Image(systemName: "plus.square")
+                        .font(.system(size: 16)).foregroundStyle(Color.secondary)
                     Text("Click **+** under the list, enter your password, then choose **Farhand** in Applications.")
-                        .font(Theme.body(12)).foregroundStyle(Theme.textSecondary)
+                        .font(.callout).foregroundStyle(Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.surfaceRaised.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color(nsColor: .quaternarySystemFill).opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             if guide.showStaleHint {
                 Text("Switched on but still waiting? Select Farhand, remove it with −, then add it again with +.")
-                    .font(Theme.body(11)).foregroundStyle(Theme.controlled.opacity(0.9))
+                    .font(.subheadline).foregroundStyle(Color.orange)
                     .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
             }
@@ -323,8 +316,8 @@ private struct PermissionGuideCard: View {
 
     private var granted: some View {
         HStack(spacing: 10) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(Theme.accent)
-            Text("\(guide.kind.title) is on.").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textPrimary)
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(Color.green)
+            Text("\(guide.kind.title) is on.").font(.body.weight(.medium)).foregroundStyle(Color.primary)
         }
         .padding(.vertical, 4)
         .transition(.scale(scale: 0.9).combined(with: .opacity))
@@ -333,14 +326,14 @@ private struct PermissionGuideCard: View {
     private var relaunch: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(Theme.accent)
-                Text("Screen Recording is on.").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(Color.green)
+                Text("Screen Recording is on.").font(.body.weight(.medium)).foregroundStyle(Color.primary)
             }
             Text("macOS applies it after Farhand reopens. It takes a second.")
-                .font(Theme.body(12)).foregroundStyle(Theme.textSecondary)
+                .font(.callout).foregroundStyle(Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Reopen Farhand") { guide.relaunch() }
-                .buttonStyle(AccentButtonStyle())
+                .buttonStyle(.borderedProminent)
         }
         .transition(.opacity)
     }

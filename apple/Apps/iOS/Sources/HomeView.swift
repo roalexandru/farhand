@@ -9,7 +9,7 @@ struct HomeView: View {
     @State private var terminal: TrustedPeer?
     @AppStorage("forceRelay") private var forceRelay = false
     @AppStorage("swapCtrlCmd") private var swapCtrlCmd = false
-    @State private var showSettings = false
+    @State private var showSettings = Self.settingsRequested
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -81,6 +81,15 @@ struct HomeView: View {
         }
     }
 
+    /// Debug builds: `-FarhandOpenSettings` opens Settings at launch, for screenshots.
+    private static var settingsRequested: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-FarhandOpenSettings")
+        #else
+        false
+        #endif
+    }
+
     /// Show the confirm/code sheet when pairing started from a universal link.
     private var pairingSheetVisible: Binding<Bool> {
         Binding(get: {
@@ -109,11 +118,15 @@ struct HomeView: View {
     private var empty: some View {
         VStack(spacing: 16) {
             Image(systemName: "macbook.and.iphone").font(.system(size: 54)).foregroundStyle(Theme.accent)
-            Text("Control your Mac from anywhere").font(Theme.title(20))
+                .accessibilityHidden(true)
+            Text("Control your Mac from anywhere").font(Theme.title(20)).multilineTextAlignment(.center)
             Text("Install Farhand on your Mac, choose Pair New Device… in its menu bar, then scan the code.")
-                .font(Theme.body(14)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
-            Button("Scan pairing code") { scanning = true }.buttonStyle(AccentButtonStyle())
-            UsageDataNotice().padding(.top, 8)
+                .font(Theme.body(15)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+            Button("Scan Pairing Code") { scanning = true }
+                .buttonStyle(.borderedProminent).controlSize(.large).tint(Theme.accentButton)
+                .padding(.top, 4)
+            // First-run disclosure, only while it's true (the switch is in Settings).
+            if Telemetry.isEnabled { UsageDataNotice().padding(.top, 8) }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 60)
@@ -134,7 +147,7 @@ struct HostCard: View {
             LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .center, endPoint: .bottom)
             HStack(alignment: .bottom, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(row.peer.name).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                    Text(row.peer.name).font(Theme.font(18, weight: .semibold)).foregroundStyle(.white)
                         .lineLimit(1)
                     if let detail {
                         Text(detail).font(Theme.body(13)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
@@ -154,6 +167,9 @@ struct HostCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.stroke))
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        // A tile standing for the Mac's screen: dark in both appearances, like the session
+        // itself, so the white name, the status pill and the placeholder all read the same.
+        .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .combine)
     }
 
@@ -189,7 +205,7 @@ struct HostCard: View {
             } else {
                 Circle().fill(row.online == true ? Theme.accent : Color.white.opacity(0.45)).frame(width: 7, height: 7)
             }
-            Text(statusLabel).font(.system(size: 12, weight: .semibold))
+            Text(statusLabel).font(Theme.font(12, weight: .semibold))
         }
         .foregroundStyle(.white.opacity(row.online == true ? 0.95 : 0.75))
         .padding(.horizontal, 10).padding(.vertical, 5)

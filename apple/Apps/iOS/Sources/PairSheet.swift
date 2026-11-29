@@ -27,30 +27,30 @@ struct PairSheet: View {
                         if let error { Text(error).foregroundStyle(Theme.danger) }
                     case .connecting, .waitingForHost:
                         Spacer()
-                        ProgressView().tint(Theme.accent)
+                        ProgressView().tint(Theme.accentButton)
                         Text("Contacting your Mac…").foregroundStyle(Theme.textSecondary)
                         Spacer()
                     case .showCode(let sas):
                         Spacer()
                         // The Mac shows no code; the user types this one there (F-03).
                         Text("Type this code on your Mac to finish pairing")
-                            .font(Theme.body(16)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+                            .font(Theme.body(16)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                         Text(sas.count == 6 ? "\(sas.prefix(3)) \(sas.suffix(3))" : sas)
-                            .font(.system(size: 48, weight: .semibold, design: .monospaced))
+                            .font(Theme.font(48, weight: .semibold, design: .monospaced))
                             .foregroundStyle(Theme.accent)
                             .accessibilityIdentifier("sas-code")
                         // The Mac shows this ID next to the request; matching it rules out a look-alike device.
                         Text("This iPhone's ID: \(directory.ownFingerprint)")
-                            .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.textTertiary)
+                            .font(Theme.mono(13)).foregroundStyle(Theme.textTertiary)
                         if directory.requireCodeConfirmation {
                             // Nothing is trusted until the user also vouches for the pairing here (F-06).
                             if directory.codeConfirmed {
                                 Text("Waiting for your Mac…").foregroundStyle(Theme.textSecondary)
                             } else {
                                 Text("Only continue if you're pairing with the Mac in front of you.")
-                                    .foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+                                    .foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                                 Button("I Entered It on My Mac") { directory.confirmPairingCode() }
-                                    .buttonStyle(AccentButtonStyle())
+                                    .buttonStyle(.borderedProminent).controlSize(.large).tint(Theme.accentButton)
                                     .accessibilityIdentifier("sas-confirm")
                             }
                         }
@@ -59,7 +59,7 @@ struct PairSheet: View {
                         Spacer()
                         Image(systemName: "checkmark.circle.fill").font(.system(size: 64)).foregroundStyle(Theme.accent)
                         Text("Paired with \(peer.name)").font(Theme.title())
-                        Button("Done") { isPresented = false }.buttonStyle(AccentButtonStyle())
+                        Button("Done") { isPresented = false }.buttonStyle(.borderedProminent).controlSize(.large).tint(Theme.accentButton)
                         Spacer()
                     }
                 }
@@ -75,6 +75,8 @@ struct PairSheet: View {
                 }
             }
         }
+        // Confirm and code steps fit half the screen; the camera needs the full sheet.
+        .presentationDetents(startScanning ? [.large] : [.medium, .large])
         .onChange(of: directory.pairing) { _, p in
             if case .showCode = p { UINotificationFeedbackGenerator().notificationOccurred(.success) }
             if case .paired = p { UINotificationFeedbackGenerator().notificationOccurred(.success) }
@@ -87,25 +89,22 @@ struct PairSheet: View {
     @ViewBuilder private func confirm(_ p: ClientDirectory.PendingInvite) -> some View {
         Spacer()
         Image(systemName: "desktopcomputer").font(.system(size: 54)).foregroundStyle(Theme.accent)
-        Text("Pair with \(p.invite.hostName)?").font(Theme.title()).multilineTextAlignment(.center)
+        Text("Pair with \(p.invite.hostName)?").font(Theme.title()).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("pair-confirm-name")
-        Text("Key \(p.fingerprint)").font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.textTertiary)
+        Text("ID \(p.fingerprint)").font(Theme.mono(13)).foregroundStyle(Theme.textTertiary)
+            .textSelection(.enabled)
         if p.alreadyPaired {
             Text("This Mac is already paired. Pairing again replaces it.")
-                .font(Theme.body(14)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+                .font(Theme.body(15)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         } else if p.nameCollision {
             Text("You already paired a different Mac with this name. Only continue if you started pairing on your Mac just now.")
-                .font(Theme.body(14)).foregroundStyle(Theme.danger).multilineTextAlignment(.center)
+                .font(Theme.body(15)).foregroundStyle(Theme.danger).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
-        Text("Only pair if you opened Pair New Device… on this Mac yourself. Next, type the code shown here on your Mac.")
-            .font(Theme.body(14)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+        Text("Only pair if you just chose Pair New Device… on this Mac.")
+            .font(Theme.body(15)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         Button("Pair") { directory.confirmPendingInvite() }
-            .buttonStyle(AccentButtonStyle())
+            .buttonStyle(.borderedProminent).controlSize(.large).tint(Theme.accentButton)
             .accessibilityIdentifier("pair-confirm")
-        Button("Not Now", role: .cancel) {
-            directory.declinePendingInvite()
-            if !startScanning { isPresented = false }
-        }
         Spacer()
     }
 
@@ -113,7 +112,7 @@ struct PairSheet: View {
         Text("Scan the code shown on your Mac").foregroundStyle(Theme.textSecondary)
         if cameraDenied {
             VStack(spacing: 12) {
-                Text("Farhand needs the camera to scan the pairing code.").multilineTextAlignment(.center)
+                Text("Farhand needs the camera to scan the pairing code.").multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 Button("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }
             }
             .frame(maxWidth: .infinity, minHeight: 300)

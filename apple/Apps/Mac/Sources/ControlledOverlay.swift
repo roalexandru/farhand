@@ -166,7 +166,7 @@ struct ControlledPill: View {
             if terminal {
                 Image(systemName: "terminal.fill").font(.system(size: 10, weight: .bold))
             } else {
-                Circle().fill(Theme.background).frame(width: 7, height: 7)
+                Circle().fill(Theme.ink).frame(width: 7, height: 7)
             }
             Text(terminal ? "Terminal open from \(deviceName)" : "Controlled from \(deviceName)")
                 .font(.system(size: 12, weight: .semibold))
@@ -176,7 +176,7 @@ struct ControlledPill: View {
             // Says the pill can be put away (into the menu bar, above it).
             Image(systemName: "chevron.up").font(.system(size: 9, weight: .bold)).opacity(0.6)
         }
-        .foregroundStyle(Theme.background)
+        .foregroundStyle(Theme.ink)
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(Theme.controlled, in: Capsule())
         .padding(4)

@@ -142,12 +142,17 @@ func handle(_ method: String, _ path: String, _ data: Data) -> (Int, Data) {
             return reply(Names(names: try FarhandUI.revoke(try body(Names.self, data).names)))
         case AgentAPI.Path.menu:
             return reply(Texts(texts: try FarhandUI.menuTexts()))
+        case AgentAPI.Path.menuOpen:
+            return reply(Texts(texts: FarhandUI.menuTitles(try FarhandUI.openMenu())))
         case AgentAPI.Path.unpause:
             return reply(Texts(texts: try FarhandUI.unpause()))
         case AgentAPI.Path.pause:
             return reply(Texts(texts: try FarhandUI.setPaused(try body(Flag.self, data).value)))
         case AgentAPI.Path.defaults:
             FarhandUI.setDefault(try body(DefaultValue.self, data))
+            return reply(Empty())
+        case AgentAPI.Path.option:
+            Keyboard.option(try body(Flag.self, data).value)
             return reply(Empty())
         case AgentAPI.Path.hotkeyEnd:
             Keyboard.endSessionHotkey()

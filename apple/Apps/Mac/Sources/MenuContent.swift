@@ -15,55 +15,71 @@ struct MenuContent: View {
     static let recentCount = 3
 
     var body: some View {
-        Text(statusTitle)
-        if let detail = statusDetail { Text(detail) }
-
-        if host.isLive || host.controllingPeer != nil {
-            Button("End Session") { host.endSession(.user, now: true) }
-                .keyboardShortcut(host.hotkeyProblem == nil ? KeyboardShortcut(".", modifiers: [.control, .option, .command]) : nil)
-        }
-        if host.isLive && host.bannerHidden {
-            Button("Show Session Banner") { host.showBanner() }
-        }
-        Toggle("Pause Sharing", isOn: Binding(get: { host.paused }, set: { host.paused = $0 }))
-        if !host.permissions.allGranted {
-            Button("Finish Setup…") { open("onboarding") }
-        }
-        Button("Pair New Device…") { open("pair") }
-        if !host.clients.isEmpty {
-            Menu("Paired Devices") {
-                ForEach(host.clients) { c in
-                    Menu(c.name) {
-                        Button("Revoke") { host.revoke(c) }
+        Section("This Mac") {
+            Text(statusTitle)
+            if let detail = statusDetail { Text(detail) }
+            if host.isLive || host.controllingPeer != nil {
+                Button("End Session") { host.endSession(.user, now: true) }
+                    .keyboardShortcut(host.hotkeyProblem == nil ? KeyboardShortcut(".", modifiers: [.control, .option, .command]) : nil)
+            }
+            if host.isLive && host.bannerHidden {
+                Button("Show Banner") { host.showBanner() }
+            }
+            // The status line says whether it's paused; the item is the action.
+            Button(host.paused ? "Resume Sharing" : "Pause Sharing") { host.paused.toggle() }
+            if !host.permissions.allGranted {
+                Button("Finish Setup…") { open("onboarding") }
+            }
+            Button("Pair New Device…") { open("pair") }
+            if !host.clients.isEmpty {
+                Menu("Paired Devices") {
+                    ForEach(host.clients) { c in
+                        Menu(c.name) {
+                            Button("Revoke…") { confirmRevoke(c) }
+                        }
                     }
                 }
             }
         }
 
-        Divider()
-
-        let recent = Array(RecentMacs.sorted(directory.hosts).prefix(Self.recentCount))
-        if !recent.isEmpty {
-            Section("Connect To") {
-                ForEach(recent) { row in macItem(row) }
-            }
+        Section("Connect To") {
+            ForEach(Array(RecentMacs.sorted(directory.hosts).prefix(Self.recentCount))) { row in macItem(row) }
+            if !directory.hosts.isEmpty { Divider() }
+            Button("Your Macs…") { open("macs") }
+                .keyboardShortcut("0", modifiers: .command)
         }
-        Button(directory.hosts.isEmpty ? "Add a Mac…" : "Your Macs…") { open("macs") }
-            .keyboardShortcut("o", modifiers: .command)
 
         Divider()
 
+        Button("About Farhand") { NSApp.orderFrontStandardAboutPanel(nil); NSApp.activate() }
+        Button("Check for Updates…") { AppServices.shared.updater.checkForUpdates(); NSApp.activate() }
         Button("Settings…") { openSettings(); NSApp.activate() }
             .keyboardShortcut(",", modifiers: .command)
+        Divider()
         Button("Quit Farhand") { NSApp.terminate(nil) }
             .keyboardShortcut("q", modifiers: .command)
+    }
+
+    /// Same question as Settings ▸ Devices asks before revoking.
+    private func confirmRevoke(_ peer: TrustedPeer) {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Revoke \(peer.name)?"
+        alert.informativeText = "It's disconnected now and can't control this Mac until you pair it again."
+        alert.addButton(withTitle: "Revoke").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { host.revoke(peer) }
     }
 
     /// A Mac: choosing it connects; with ⌥ held it opens a terminal instead.
     @ViewBuilder private func macItem(_ row: ClientDirectory.HostRow) -> some View {
         let offline = row.online == false
-        let connect = Button(offline ? "\(row.peer.name) (Offline)" : row.peer.name) {
+        // An offline Mac is disabled, with "Offline" as the item's second line.
+        let connect = Button {
             openWindow(id: "remote", value: row.id); NSApp.activate()
+        } label: {
+            Text(row.peer.name)
+            if offline { Text("Offline") }
         }
         .disabled(offline)
         if #available(macOS 15.0, *) {
@@ -86,13 +102,13 @@ struct MenuContent: View {
             if host.isLive { return host.terminalActive ? "Terminal open from \(p.name)" : "Controlled from \(p.name)" }
             return "\(p.name) is connecting…"
         }
-        if host.paused { return host.pausedByHotkey ? "Stopped by emergency shortcut" : "Paused" }
-        if !host.permissions.allGranted { return "Setup needed" }
+        if host.paused { return host.pausedByHotkey ? "Stopped by emergency shortcut" : "Sharing Paused" }
+        if !host.permissions.allGranted { return "Setup Required" }
         switch host.signaling {
-        case .connected: return "Ready"
+        case .connected: return "Sharing On"
         case .connecting, .idle: return "Connecting…"
         case .reconnecting: return "Reconnecting…"
-        case .rejected(let m): return "Not allowed: \(m)"
+        case .rejected: return "Can't Connect to Farhand"
         case .closed: return "Offline"
         }
     }
@@ -108,6 +124,7 @@ struct MenuContent: View {
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
         if let problem = host.hotkeyProblem { return "\(GlobalHotkey.displayString) unavailable: \(problem)" }
+        if case .rejected(let m) = host.signaling { return m }
         return host.lastError
     }
 }

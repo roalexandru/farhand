@@ -276,7 +276,7 @@ The hotkey **⌃⌥⌘.** ends a live session immediately (including one still c
 
 ### Optional: let sessions from other networks skip the relay
 
-Turn on UPnP (or NAT-PMP/PCP) on the router the Mac is behind. Farhand then forwards a UDP port only for the length of each session, and a phone on 5G connects directly. Without it, those sessions still work through Cloudflare TURN. Mac Settings → **Allow direct connections through the router** turns this off. Check it with the router probe in `docs/verification.md`.
+Turn on UPnP (or NAT-PMP/PCP) on the router the Mac is behind. Farhand then forwards a UDP port only for the length of each session, and a phone on 5G connects directly. Without it, those sessions still work through Cloudflare TURN. Mac Settings → General → **Use router port mapping** turns this off. Check it with the router probe in `docs/verification.md`.
 
 ## 4. Where the credentials live
 

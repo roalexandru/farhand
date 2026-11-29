@@ -36,7 +36,7 @@ enum RecentMacs {
 
 /// The client side of the Mac app: every Mac this one can control, as cards with the
 /// last frame seen, whether it's online, and Connect / Terminal. Pairing with a new Mac
-/// happens at the bottom of the same window (it shows a code, so it's never captured).
+/// takes over the same window (it shows a code, and this window is never captured).
 /// Plain system styling: follows light and dark mode like any Mac window.
 struct MacsWindow: View {
     static let title = "Your Macs"
@@ -44,38 +44,37 @@ struct MacsWindow: View {
     @EnvironmentObject var directory: ClientDirectory
     @Environment(\.openWindow) private var openWindow
     @State private var forgetting: TrustedPeer?
+    @State private var selection: String?
+    @State private var adding = false
+    @FocusState private var gridFocused: Bool
 
     private let columns = [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 20)]
 
+    /// A pasted link waiting to be checked, or a pairing under way.
+    private var pairing: Bool {
+        if adding || directory.pendingInvite != nil { return true }
+        switch directory.pairing {
+        case .connecting, .waitingForHost, .showCode: return true
+        default: return false
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            if directory.hosts.isEmpty {
-                ContentUnavailableView {
-                    Label("No Macs", systemImage: "desktopcomputer")
-                } description: {
-                    Text("On the other Mac, choose Pair New Device… in Farhand's menu, copy the link and paste it below.")
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if pairing {
+                AddMacPane(adding: $adding)
+            } else if directory.hosts.isEmpty {
+                empty
             } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
-                        ForEach(RecentMacs.sorted(directory.hosts)) { row in
-                            MacCard(row: row,
-                                    connect: { openWindow(id: "remote", value: row.id) },
-                                    terminal: { openWindow(id: "terminal", value: row.id) },
-                                    forget: { forgetting = row.peer })
-                        }
-                    }
-                    .padding(20)
-                    if let p = directory.trustProblem { Text(p).font(.caption).foregroundStyle(.red).padding(.horizontal, 20) }
-                }
+                grid
             }
-            AddMacPanel()
-                .padding(.horizontal, 20).padding(.vertical, 12)
-                .background(.bar)
-                .overlay(alignment: .top) { Divider() }
         }
         .frame(minWidth: 520, idealWidth: 720, minHeight: 380, idealHeight: 520)
+        .animation(.easeOut(duration: 0.15), value: pairing)
+        .onReceive(NotificationCenter.default.publisher(for: .farhandAddMac)) { _ in adding = true }
+        #if DEBUG
+        .onAppear { if UserDefaults.standard.string(forKey: "FarhandDemoAddMac") == "entry" { adding = true } }
+        #endif
         .task {
             while !Task.isCancelled {
                 directory.retryTrustStoreIfNeeded()
@@ -99,61 +98,148 @@ struct MacsWindow: View {
             Text("You'll need to pair again to control it from this Mac.")
         }
     }
+
+    /// Nothing paired yet: the (+) tile, centered, and where the link comes from.
+    private var empty: some View {
+        VStack(spacing: 14) {
+            AddMacTile { adding = true }
+                .frame(width: 240, height: 150)
+            Text("On the other Mac, choose Pair New Device… in Farhand and copy the link.")
+                .font(.callout).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: 300)
+            if let p = directory.trustProblem { Text(p).font(.caption).foregroundStyle(.red) }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var grid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
+                    ForEach(sorted) { row in
+                        MacCard(row: row, selected: selection == row.id,
+                                select: { selection = row.id; gridFocused = true },
+                                connect: { connect(row) },
+                                terminal: { terminal(row) },
+                                forget: { forgetting = row.peer })
+                    }
+                    VStack(spacing: 8) {
+                        AddMacTile { adding = true }.aspectRatio(16 / 10, contentMode: .fit)
+                        // Same height as a Mac card's name and status, so the grid lines up.
+                        Color.clear.frame(height: 36)
+                    }
+                }
+                .focusable()
+                .focusEffectDisabled()
+                .focused($gridFocused)
+                .onKeyPress(keys: [.return]) { press in
+                    guard let row = selectedRow else { return .ignored }
+                    press.modifiers.contains(.option) ? terminal(row) : connect(row)
+                    return .handled
+                }
+                .onKeyPress(keys: [.delete]) { press in
+                    guard press.modifiers.contains(.command), let row = selectedRow else { return .ignored }
+                    forgetting = row.peer
+                    return .handled
+                }
+                .onKeyPress(keys: [.leftArrow, .upArrow]) { _ in move(-1) }
+                .onKeyPress(keys: [.rightArrow, .downArrow]) { _ in move(1) }
+                if let p = directory.trustProblem { Text(p).font(.caption).foregroundStyle(.red) }
+            }
+            .padding(20)
+        }
+        .onTapGesture { selection = nil }
+    }
 }
 
-/// One Mac: snapshot, name, status, Connect and a ⋯ menu.
+extension MacsWindow {
+    private var sorted: [ClientDirectory.HostRow] { RecentMacs.sorted(directory.hosts) }
+    private var selectedRow: ClientDirectory.HostRow? { sorted.first { $0.id == selection } }
+
+    private func connect(_ row: ClientDirectory.HostRow) {
+        guard row.online != false else { NSSound.beep(); return }
+        openWindow(id: "remote", value: row.id)
+    }
+
+    private func terminal(_ row: ClientDirectory.HostRow) {
+        guard row.online != false else { NSSound.beep(); return }
+        openWindow(id: "terminal", value: row.id)
+    }
+
+    private func move(_ step: Int) -> KeyPress.Result {
+        let ids = sorted.map(\.id)
+        guard !ids.isEmpty else { return .ignored }
+        let i = selection.flatMap { ids.firstIndex(of: $0) } ?? (step > 0 ? -1 : ids.count)
+        selection = ids[min(ids.count - 1, max(0, i + step))]
+        return .handled
+    }
+}
+
+/// One Mac: snapshot, name and status; Connect and Terminal show on hover or selection.
 struct MacCard: View {
     let row: ClientDirectory.HostRow
+    var selected = false
+    var select: () -> Void = {}
     var connect: () -> Void
     var terminal: () -> Void
     var forget: () -> Void
+    @State private var hovering = false
 
     private var online: Bool { row.online == true }
     private var offline: Bool { row.online == false }
+    private var showsActions: Bool { (hovering || selected) && !offline }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             preview
                 .aspectRatio(16 / 10, contentMode: .fit)
+                .overlay(alignment: .bottomTrailing) {
+                    HStack(spacing: 6) {
+                        Button(action: terminal) { Image(systemName: "terminal") }
+                            .help("Open Terminal")
+                        Button("Connect", action: connect)
+                            .buttonStyle(.borderedProminent)
+                    }
+                    .controlSize(.small)
+                    .padding(8)
+                    .opacity(showsActions ? 1 : 0)
+                    .animation(.easeOut(duration: 0.12), value: showsActions)
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.separator),
+                                  lineWidth: selected ? 2 : 1))
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Circle().fill(online ? Color.green : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
-                    .accessibilityHidden(true)
+                if row.online == nil {
+                    ProgressView().controlSize(.mini).frame(width: 7, height: 7)
+                } else {
+                    Circle().fill(online ? Color.green : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.peer.name).font(.headline).lineLimit(1).truncationMode(.middle)
-                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            HStack(spacing: 6) {
-                Button("Connect", action: connect)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(offline)
-                Button(action: terminal) { Image(systemName: "terminal") }
-                    .help("Terminal")
-                    .accessibilityLabel("Terminal on \(row.peer.name)")
-                    .disabled(offline)
-                Spacer(minLength: 0)
-                Menu {
-                    Button("Forget \(row.peer.name)…", role: .destructive, action: forget)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel("More")
-            }
-            .controlSize(.regular)
+            .padding(.horizontal, 2)
         }
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { if !offline { connect() } }
+        .onHover { hovering = $0 }
+        .onTapGesture(count: 2) { connect() }
+        .onTapGesture { select() }
         .contextMenu {
             Button("Connect", action: connect).disabled(offline)
             Button("Open Terminal", action: terminal).disabled(offline)
             Divider()
             Button("Forget \(row.peer.name)…", role: .destructive, action: forget)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(row.peer.name), \(detail)")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(named: "Connect", connect)
+        .accessibilityAction(named: "Open Terminal", terminal)
+        .accessibilityAction(named: "Forget", forget)
+        .accessibilityAction { connect() }
     }
 
     /// The last frame of the previous session (stored blurred and downscaled), or a
@@ -169,10 +255,10 @@ struct MacCard: View {
             .id(row.snapshotDate)
         } else {
             ZStack {
-                Rectangle().fill(.quaternary)
+                Rectangle().fill(.quinary)
                 Image(systemName: "desktopcomputer")
-                    .font(.system(size: 34, weight: .light))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 34, weight: .ultraLight))
+                    .foregroundStyle(.tertiary)
             }
         }
     }
@@ -186,111 +272,212 @@ struct MacCard: View {
     }
 }
 
-/// Pairing with another Mac by its link: paste, check which Mac it is, type the code
-/// shown here on that Mac.
-struct AddMacPanel: View {
+/// Adding a Mac, in the whole Your Macs window (kept out of screen capture, and the code
+/// shows here): paste the link, check which Mac it is (name, ID, look-alike warnings),
+/// then type the code shown here on that Mac.
+struct AddMacPane: View {
     @EnvironmentObject var directory: ClientDirectory
+    @Binding var adding: Bool
     @State private var link = ""
     @State private var linkError: String?
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             if let pending = directory.pendingInvite {
                 confirm(pending)
+            } else if case .showCode(let sas) = directory.pairing {
+                code(sas)
+            } else if adding, !inProgress {
+                entry
             } else {
-                phase
+                contacting
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(.easeOut(duration: 0.2), value: directory.pairing)
+        .frame(width: 380, alignment: .leading)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.easeOut(duration: 0.15), value: directory.pairing)
     }
 
-    /// A pasted link is staged first: the user sees which Mac (name, key fingerprint,
-    /// look-alike warnings) before anything is sent.
-    @ViewBuilder private func confirm(_ p: ClientDirectory.PendingInvite) -> some View {
-        Text("Pair with \(p.invite.hostName)?").font(.headline)
-        Text("Key \(p.fingerprint)").font(.caption.monospaced()).foregroundStyle(.secondary)
-        if p.alreadyPaired {
-            Text("This Mac is already paired. Pairing again replaces it.").font(.callout).foregroundStyle(.secondary)
-        } else if p.nameCollision {
-            Text("You already paired a different Mac with this name. Only continue if you started pairing on that Mac just now.")
-                .font(.callout).foregroundStyle(.red)
-        }
-        Text("Next, type the code shown here on the other Mac.").font(.callout).foregroundStyle(.secondary)
-        HStack {
-            Button("Pair") { directory.confirmPendingInvite() }.buttonStyle(.borderedProminent)
-            Button("Cancel") { directory.declinePendingInvite() }
-        }
-    }
-
-    @ViewBuilder private var phase: some View {
+    private var inProgress: Bool {
         switch directory.pairing {
-        case .idle, .failed, .rejected:
-            HStack(spacing: 8) {
-                TextField("Add a Mac: paste its pairing link", text: $link)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(stage)
-                Button("Pair", action: stage).disabled(link.isEmpty)
-            }
-            if let linkError { Text(linkError).font(.callout).foregroundStyle(.red) }
-            if case .failed(let m) = directory.pairing { Text(m).font(.callout).foregroundStyle(.red) }
-            if case .rejected = directory.pairing { Text("The Mac rejected the pairing.").font(.callout).foregroundStyle(.red) }
-        case .connecting, .waitingForHost:
-            HStack {
-                ProgressView().controlSize(.small)
-                Text("Contacting the Mac…")
-                Spacer()
-                Button("Cancel") { directory.cancelPairing() }
-            }
-        case .showCode(let sas):
-            // The other Mac shows no code: the user types this one there (F-03).
-            HStack(alignment: .center, spacing: 20) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Type this code on the other Mac")
-                    Text(PairingView.format(sas)).font(.system(size: 28, weight: .semibold, design: .monospaced))
-                    // The other Mac shows this ID next to the request; matching it rules out a look-alike device.
-                    Text("This Mac's ID: \(directory.ownFingerprint)").font(.caption.monospaced()).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if directory.requireCodeConfirmation && !directory.codeConfirmed {
-                    // Nothing is trusted until the user vouches for this pairing here too (F-06).
-                    Button("Cancel") { directory.cancelPairing() }
-                    Button("I Entered It on My Mac") { directory.confirmPairingCode() }.buttonStyle(.borderedProminent)
-                } else {
-                    if directory.requireCodeConfirmation {
-                        Text("Waiting for the other Mac…").font(.callout).foregroundStyle(.secondary)
-                    }
-                    Button("Cancel") { directory.cancelPairing() }
-                }
-            }
-        case .paired(let peer):
-            Label("Paired with \(peer.name)", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-                .onAppear { link = "" }
+        case .connecting, .waitingForHost: return true
+        default: return false
         }
+    }
+
+    private var entry: some View {
+        Group {
+            Text("Add a Mac").font(.title2.weight(.semibold))
+            Text("On the other Mac, choose Pair New Device… in Farhand, then Copy Link.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextField("Pairing link", text: $link)
+                .textFieldStyle(.roundedBorder)
+                .focused($fieldFocused)
+                .onSubmit(stage)
+                .onAppear { fieldFocused = true }
+            Group {
+                if let linkError { Text(linkError) }
+                else if case .failed(let m) = directory.pairing { Text(m) }
+                else if case .rejected = directory.pairing { Text("The Mac declined.") }
+            }
+            .font(.callout).foregroundStyle(.red)
+            HStack {
+                Spacer()
+                Button("Cancel", action: cancelEntry).keyboardShortcut(.cancelAction)
+                Button("Continue", action: stage).buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction).disabled(link.isEmpty)
+            }
+        }
+    }
+
+    /// A pasted link is staged first: nothing is sent until the user checks the Mac.
+    @ViewBuilder private func confirm(_ p: ClientDirectory.PendingInvite) -> some View {
+        Text("Pair with \(p.invite.hostName)?").font(.title2.weight(.semibold)).lineLimit(2)
+        // The other Mac shows the same ID under its pairing code.
+        Text("ID \(p.fingerprint)").font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+        if p.alreadyPaired {
+            Text("Already paired. Pairing again replaces it.").foregroundStyle(.secondary)
+        } else if p.nameCollision {
+            Text("Another Mac you paired has this name. Continue only if you just started pairing on it.")
+                .foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+        }
+        HStack {
+            Spacer()
+            Button("Cancel") { directory.declinePendingInvite(); cancelEntry() }.keyboardShortcut(.cancelAction)
+            // No default action: pairing is a deliberate click.
+            Button("Pair") { directory.confirmPendingInvite() }.buttonStyle(.borderedProminent)
+        }
+    }
+
+    /// The other Mac shows no code: the user types this one there (F-03).
+    @ViewBuilder private func code(_ sas: String) -> some View {
+        Text("Enter this code on the other Mac").font(.title2.weight(.semibold))
+        Text(PairingView.format(sas))
+            .font(.system(size: 44, weight: .semibold, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+        // The other Mac shows this ID next to the request; matching it rules out a look-alike device.
+        Text("It should show this Mac's ID: \(directory.ownFingerprint)")
+            .font(.callout).foregroundStyle(.secondary)
+        HStack {
+            Spacer()
+            Button("Cancel") { directory.cancelPairing(); cancelEntry() }.keyboardShortcut(.cancelAction)
+            if directory.requireCodeConfirmation && !directory.codeConfirmed {
+                // Nothing is trusted until the user vouches for this pairing here too (F-06).
+                Button("Done") { directory.confirmPairingCode() }.buttonStyle(.borderedProminent)
+                    .help("I typed the code on the other Mac")
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+    }
+
+    private var contacting: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+            Text("Contacting the Mac…").foregroundStyle(.secondary)
+            Button("Cancel") { directory.cancelPairing(); cancelEntry() }.keyboardShortcut(.cancelAction)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func stage() {
         guard !link.isEmpty else { return }
-        do { try directory.stageInvite(link: link); linkError = nil } catch { linkError = "That link isn't a Farhand pairing link." }
+        do {
+            try directory.stageInvite(link: link)
+            linkError = nil
+            link = ""
+        } catch {
+            linkError = "Not a Farhand pairing link."
+        }
+    }
+
+    private func cancelEntry() {
+        adding = false
+        link = ""
+        linkError = nil
+    }
+}
+
+/// The dashed (+) Add Mac tile: the empty state, and the last tile of the grid.
+struct AddMacTile: View {
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: "plus").font(.system(size: 28, weight: .light))
+                Text("Add Mac").font(.callout)
+            }
+            .foregroundStyle(hovering ? .primary : .secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(hovering ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary),
+                              style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel("Add Mac")
     }
 }
 
 #if DEBUG
-/// Debug builds only (`-FarhandMacsDemo`): the card grid with made-up Macs, for UI work
-/// on a machine with nothing paired. No network, no trust store.
-struct MacsDemoGrid: View {
-    private static func row(_ name: String, _ online: Bool?, seen: TimeInterval = 0) -> ClientDirectory.HostRow {
-        let peer = TrustedPeer(deviceID: "demo-\(name)", ed25519: Data(), x25519: Data(), name: name, platform: FHPlatform.macos.rawValue)
+/// Debug builds only: made-up Macs for screenshots and UI work (`-FarhandDemoMacs YES`,
+/// `-FarhandMacsDemo`). No network, no trust store.
+enum DemoData {
+    static func row(_ name: String, _ online: Bool?, seen: TimeInterval = 0, platform: FHPlatform = .macos) -> ClientDirectory.HostRow {
+        let peer = TrustedPeer(deviceID: "demo-\(name)", ed25519: Data(), x25519: Data(), name: name, platform: platform.rawValue)
         return ClientDirectory.HostRow(peer: peer, online: online, lastSeen: seen > 0 ? Date().addingTimeInterval(-seen) : nil)
     }
 
-    private let rows = [row("Studio", true), row("Office iMac", true), row("Old MacBook", false, seen: 3 * 86400), row("Mac mini", nil)]
+    static let macs = [row("Studio", true), row("Office iMac", true), row("Old MacBook", false, seen: 3 * 86400), row("Mac mini", nil)]
+    static let iPhone = TrustedPeer(deviceID: "demo-iphone", ed25519: Data(), x25519: Data(), name: "Alex's iPhone", platform: FHPlatform.ios.rawValue)
+    static let iPad = TrustedPeer(deviceID: "demo-ipad", ed25519: Data(), x25519: Data(), name: "Alex's iPad", platform: FHPlatform.ios.rawValue)
+
+    /// Applies the demo launch arguments (any `-Key value`, or `defaults write`).
+    @MainActor static func apply(_ s: AppServices) {
+        let d = UserDefaults.standard
+        if d.bool(forKey: "FarhandDemoMacs") {
+            s.directory.showDemo(hosts: macs)
+            s.host.showDemo(clients: [iPhone, iPad])
+        }
+        switch d.string(forKey: "FarhandDemoAddMac") {
+        case "confirm": s.directory.showDemo(hosts: nil, pending: ClientDirectory.demoPending(hostName: "Studio"))
+        case "code": s.directory.showDemo(hosts: nil, phase: .showCode("482913"))
+        case "connecting": s.directory.showDemo(hosts: nil, phase: .connecting)
+        default: break
+        }
+        switch d.string(forKey: "FarhandDemoPairing") {
+        case "confirming", "wrong":
+            s.host.showDemo(pairing: .confirming(PendingPairing(clientName: "Alex's iPhone", clientID: "demo-iphone", platform: "iPhone",
+                                                               fingerprint: "7F3A 91C2 0B4E 5D18", attemptsLeft: 2,
+                                                               lastAttemptWrong: d.string(forKey: "FarhandDemoPairing") == "wrong")))
+        case "finished": s.host.showDemo(pairing: .finished(clientName: "Alex's iPhone"))
+        default: break
+        }
+        if d.string(forKey: "FarhandDemoSession") == "live" { s.host.showDemo(session: .live(peer: iPhone, since: Date())) }
+    }
+}
+
+/// Debug builds only (`-FarhandMacsDemo`): the card grid with made-up Macs, for UI work
+/// on a machine with nothing paired. No network, no trust store.
+struct MacsDemoGrid: View {
+    private let rows = DemoData.macs
 
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 20)], alignment: .leading, spacing: 24) {
-                ForEach(rows) { MacCard(row: $0, connect: {}, terminal: {}, forget: {}) }
+                ForEach(rows) { MacCard(row: $0, selected: $0.peer.name == "Studio", connect: {}, terminal: {}, forget: {}) }
+                VStack(spacing: 10) {
+                    AddMacTile {}
+                        .aspectRatio(16 / 10, contentMode: .fit)
+                    Color.clear.frame(height: 36)
+                }
             }
             .padding(20)
         }

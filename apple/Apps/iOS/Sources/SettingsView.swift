@@ -11,7 +11,6 @@ struct SettingsView: View {
     @AppStorage("forceRelay") private var forceRelay = false
     @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = true
     @State private var usageData = Telemetry.isEnabled
-    @State private var confirmUsageOff = false
     @State private var forgetting: TrustedPeer?
 
     var body: some View {
@@ -23,8 +22,6 @@ struct SettingsView: View {
                 advanced
                 about
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background.ignoresSafeArea())
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -34,15 +31,6 @@ struct SettingsView: View {
             }
             .onChange(of: swapCtrlCmd) { _, on in if on { Telemetry.feature(.ctrlCmdSwapOn) } }
             .onChange(of: forceRelay) { _, on in if on { Telemetry.feature(.alwaysRelayOn) } }
-            .alert("Turn off usage data?", isPresented: $confirmUsageOff) {
-                Button("Keep Sharing", role: .cancel) {}
-                Button("Turn Off", role: .destructive) {
-                    usageData = false
-                    Telemetry.setEnabled(false)
-                }
-            } message: {
-                Text("Farhand uses anonymous usage, quality and crash data to fix problems and improve connections. Security logging continues either way.")
-            }
             .confirmationDialog(
                 forgetting.map { "Forget \($0.name)?" } ?? "",
                 isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
@@ -51,10 +39,9 @@ struct SettingsView: View {
             ) { peer in
                 Button("Forget Mac", role: .destructive) { directory.forget(peer) }
             } message: { _ in
-                Text("You'll need to scan a new pairing code on that Mac to connect again.")
+                Text("To connect again, pair it again.")
             }
         }
-        .presentationBackground(Theme.background)
     }
 
     // MARK: sections
@@ -62,35 +49,32 @@ struct SettingsView: View {
     private var keyboard: some View {
         Section {
             Toggle(isOn: $swapCtrlCmd) {
-                SettingLabel("Use Ctrl as ⌘", symbol: "command", color: .indigo,
-                             detail: "For PC keyboards: Ctrl+C on your keyboard sends ⌘C to the Mac.")
+                SettingLabel("Use Ctrl as ⌘", symbol: "command", color: .indigo)
             }
             .accessibilityIdentifier("setting-swap-ctrl-cmd")
         } header: {
             Text("Hardware Keyboard")
         } footer: {
-            Text("Only affects a keyboard connected to this \(deviceKind). Applies the next time you connect.")
+            Text("For PC keyboards: Ctrl+C sends ⌘C.")
         }
     }
 
     private var pairedMacs: some View {
         Section {
             if directory.hosts.isEmpty {
-                Text("No Macs paired yet. Tap the scan button on the home screen to pair one.")
-                    .font(Theme.body(14)).foregroundStyle(Theme.textSecondary)
+                Text("None").foregroundStyle(Theme.textSecondary)
             } else {
                 ForEach(directory.hosts) { row in
-                    HStack(spacing: 12) {
-                        SettingIcon(symbol: "desktopcomputer", color: row.online == true ? Theme.accent : .gray)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.peer.name).lineLimit(1)
-                            Text(macDetail(row)).font(Theme.body(12)).foregroundStyle(Theme.textSecondary)
-                        }
-                        Spacer(minLength: 8)
-                        Button("Forget") { forgetting = row.peer }
-                            .font(Theme.body(14))
-                            .foregroundStyle(Theme.danger)
-                            .buttonStyle(.borderless)
+                    LabeledContent {
+                        Text(macStatus(row))
+                    } label: {
+                        SettingLabel(row.peer.name, symbol: "desktopcomputer", color: row.online == true ? Theme.accent : .gray)
+                    }
+                    .swipeActions {
+                        Button("Forget", role: .destructive) { forgetting = row.peer }
+                    }
+                    .contextMenu {
+                        Button("Forget", systemImage: "trash", role: .destructive) { forgetting = row.peer }
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityAction(named: "Forget") { forgetting = row.peer }
@@ -104,15 +88,10 @@ struct SettingsView: View {
     private var privacy: some View {
         Section {
             Toggle(isOn: Binding(get: { usageData }, set: { on in
-                if on {
-                    usageData = true
-                    Telemetry.setEnabled(true)
-                } else {
-                    confirmUsageOff = true
-                }
+                usageData = on
+                Telemetry.setEnabled(on)
             })) {
-                SettingLabel("Share usage data", symbol: "chart.bar.fill", color: .blue,
-                             detail: "Anonymous usage, quality and crash data.")
+                SettingLabel("Share Usage Data", symbol: "chart.bar.fill", color: .blue)
             }
             Link(destination: AppTelemetry.privacyURL) {
                 HStack {
@@ -125,34 +104,35 @@ struct SettingsView: View {
         } header: {
             Text("Privacy")
         } footer: {
-            Text("Usage data never includes your screen, keystrokes, clipboard or terminal.")
+            // Only while sharing is on: nothing to explain once it's off.
+            if usageData {
+                Text("Farhand shares anonymous usage and crash data, never your screen, keystrokes, clipboard or terminal.")
+            }
         }
     }
 
     private var advanced: some View {
         Section {
             Toggle(isOn: $forceRelay) {
-                SettingLabel("Always use relay server", symbol: "arrow.triangle.branch", color: .orange,
-                             detail: "Slower. Only for troubleshooting connections.")
+                SettingLabel("Always Use Relay", symbol: "arrow.triangle.branch", color: .orange)
             }
             .accessibilityIdentifier("setting-force-relay")
             if HEVCSupport.decoderAvailable {
                 Toggle(isOn: $useHEVC) {
-                    SettingLabel("Use HEVC video", symbol: "textformat.size", color: .teal,
-                                 detail: "Sharper text at the same bandwidth. Turn off only if the picture misbehaves; H.264 is used instead.")
+                    SettingLabel("Use HEVC Video", symbol: "textformat.size", color: .teal)
                 }
             }
         } header: {
             Text("Advanced")
         } footer: {
-            Text("Normally your \(deviceKind) connects straight to your Mac and uses the encrypted relay only when it has to. Settings here apply the next time you connect.")
+            Text("Applies the next time you connect.")
         }
     }
 
     private var about: some View {
         Section {
             LabeledContent("Version", value: Self.version)
-            LabeledContent("Device name", value: directory.deviceName)
+            LabeledContent("Device Name", value: directory.deviceName)
             LabeledContent("This \(deviceKind)'s ID") {
                 Text(directory.ownFingerprint).font(Theme.mono(13)).textSelection(.enabled)
             }
@@ -166,8 +146,6 @@ struct SettingsView: View {
             .foregroundStyle(Theme.textPrimary)
         } header: {
             Text("About")
-        } footer: {
-            Text("The ID is shown on your Mac while pairing, so you can check you're pairing the right device.")
         }
     }
 
@@ -175,12 +153,11 @@ struct SettingsView: View {
 
     private var deviceKind: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
 
-    private func macDetail(_ row: ClientDirectory.HostRow) -> String {
-        let paired = "Paired \(row.peer.pairedAt.formatted(date: .abbreviated, time: .omitted))"
+    private func macStatus(_ row: ClientDirectory.HostRow) -> String {
         switch row.online {
-        case true?: return "Online · \(paired)"
-        case false?: return "Offline · \(paired)"
-        case nil: return paired
+        case true?: "Online"
+        case false?: "Offline"
+        case nil: ""
         }
     }
 
@@ -192,30 +169,22 @@ struct SettingsView: View {
     }
 }
 
-/// Settings-style row label: a tinted rounded icon, a title and an optional explanation.
+/// Settings-style row label: a tinted rounded icon and a one-line title.
 private struct SettingLabel: View {
     let title: String
     let symbol: String
     let color: Color
-    let detail: String?
 
-    init(_ title: String, symbol: String, color: Color, detail: String? = nil) {
+    init(_ title: String, symbol: String, color: Color) {
         self.title = title
         self.symbol = symbol
         self.color = color
-        self.detail = detail
     }
 
     var body: some View {
         HStack(spacing: 12) {
             SettingIcon(symbol: symbol, color: color)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).foregroundStyle(Theme.textPrimary)
-                if let detail {
-                    Text(detail).font(Theme.body(12)).foregroundStyle(Theme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            Text(title).foregroundStyle(Theme.textPrimary).lineLimit(1)
         }
     }
 }

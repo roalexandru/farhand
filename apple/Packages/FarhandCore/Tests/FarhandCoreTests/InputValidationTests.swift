@@ -112,7 +112,7 @@ final class PeerNameTests: XCTestCase {
     }
 
     func testFingerprintAndPlatform() {
-        XCTAssertEqual(PendingPairing.fingerprint(deviceID: "0123456789abcdef0123456789abcdef"), "0123 4567 89ab cdef")
+        XCTAssertEqual(PendingPairing.fingerprint(deviceID: "0123456789abcdef0123456789abcdef"), "0123 4567 89AB CDEF")
         XCTAssertEqual(PendingPairing.platformName(.ios), "iPhone or iPad")
         XCTAssertEqual(PendingPairing.platformName(.UNRECOGNIZED(99)), "Unknown device type")
     }

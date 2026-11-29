@@ -43,7 +43,7 @@ The badge on the session (and the Mac menu) names the path when it isn't the loc
 
 1. In the router's admin page, turn on **UPnP** (or NAT-PMP/PCP if offered). Many routers ship with it off.
 2. Probe from this Mac: `FARHAND_MANUAL_ROUTER=1 swift test --package-path apple/Packages/FarhandHost --filter ManualRouterTests`. It prints the gateway and `mapping: upnp <public ip>:50999` (or `none` after about 5 s when the router answers nothing), then removes the mapping.
-3. Phone on 5G, start a session: the badge reads **Direct** instead of **Relayed**, and the dashboard counts it under "Through the router". Turning off **Settings → Allow direct connections through the router** on the Mac stops it (applies to the next ICE gathering).
+3. Phone on 5G, start a session: the badge reads **Direct** instead of **Relayed**, and the dashboard counts it under "Through the router". Turning off **Settings → Use router port mapping** on the Mac stops it (applies to the next ICE gathering).
 4. After the session ends, the router's UPnP table no longer lists a "Farhand" entry.
 
 Not covered: a router behind another NAT (the mapper refuses a private external address), IPv6 firewalls that drop unsolicited inbound UDP (then IPv6 direct fails and ICE moves on).
@@ -93,7 +93,7 @@ Not covered: a router behind another NAT (the mapper refuses a private external 
 ## Check 7: tampered SDP, revocation, ending in under 1 s
 
 - **Tampered SDP:** automated, see `LoopbackTests.testTamperedOfferIsRejectedEndToEnd` and protocol vectors `tampered-sdp`.
-- **Revocation:** on the host, use the menu bar → **Paired Devices ▸ (device) ▸ Revoke**. A live session must end at once, and later connects must fail with "This device was removed". The worker test "revoking a client kicks its live socket and blocks reconnects" and `LoopbackTests.testRevokeEndsLiveSession` cover it.
+- **Revocation:** on the host, use the menu bar → **Paired Devices ▸ (device) ▸ Revoke…** and confirm. A live session must end at once, and later connects must fail with "This device was removed". The worker test "revoking a client kicks its live socket and blocks reconnects" and `LoopbackTests.testRevokeEndsLiveSession` cover it.
 - **End and hotkey:** while a session is live, press **⌃⌥⌘.** on the host, or click **End Session**. The phone must show "Ended on the Mac" and the host's amber state must clear within **1 s**. Film it to measure. The automated tests assert that `endSessionNow` returns in under 1 s.
 
 ## Check 8: Mac to Mac

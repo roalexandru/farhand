@@ -6,9 +6,10 @@ import SwiftUI
 
 /// A shell on another Mac (README §6, Terminal), one window per host: SwiftTerm's
 /// native view with Farhand's colours. Mouse selection, ⌘C/⌘V, ⌘F (find) and ⌘A work
-/// as in Terminal; ⌘+ / ⌘− / ⌘0 change the text size.
+/// as in Terminal; View ▸ Bigger / Smaller change the text size.
 struct TerminalWindow: View {
     @StateObject private var model: TerminalSessionModel
+    @StateObject private var controller = TerminalController()
     @AppStorage("mac.terminalFontSize") private var fontSize: Double = MacTerminalTheme.defaultFontSize
     @Environment(\.dismiss) private var dismiss
 
@@ -19,26 +20,27 @@ struct TerminalWindow: View {
     var body: some View {
         ZStack {
             Color(nsColor: MacTerminalTheme.color(MacTerminalTheme.background))
-            MacTerminalPane(model: model, fontSize: $fontSize)
-                .padding(.leading, 8).padding(.vertical, 4)
+            MacTerminalPane(model: model, fontSize: $fontSize, controller: controller)
+                .padding(10)   // like Terminal.app: text never touches the window edge
                 .opacity(model.state.isOver ? 0.35 : 1)
                 .animation(.easeOut(duration: 0.25), value: model.state.isOver)
             if !model.hasOutput, !model.state.isOver { connectingCard }
             if model.state.isOver { exitCard }
         }
         .navigationTitle(model.title.isEmpty ? model.hostName : model.title)
-        .navigationSubtitle(model.title.isEmpty ? "Terminal" : model.hostName)
+        .navigationSubtitle(subtitle)
         .toolbar {
-            ToolbarItemGroup {
-                PathBadge(route: model.route)
-                if model.state == .reconnecting {
-                    ProgressView().controlSize(.small).help("Reconnecting…")
-                }
-                Button { model.reconnect() } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Reconnect")
-                    .disabled(model.state.isOver)
-            }
+            ToolbarItem { PathBadge(route: model.route) }
         }
+        .focusedSceneValue(\.terminalActions, TerminalActions(
+            bigger: { controller.view?.changeFontSize(by: 1) },
+            smaller: { controller.view?.changeFontSize(by: -1) },
+            defaultSize: { controller.view?.setFontSize(MacTerminalTheme.defaultFontSize) },
+            find: { controller.view?.findPanel(.showFindPanel) },
+            findNext: { controller.view?.findPanel(.next) },
+            findPrevious: { controller.view?.findPanel(.previous) },
+            clear: { controller.view?.clearToStart() },
+            reconnect: { model.state.isOver ? model.restart() : model.reconnect() }))
         .preferredColorScheme(.dark)
         .onAppear {
             AppActivation.shared.windowOpened()
@@ -52,6 +54,11 @@ struct TerminalWindow: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             if !model.state.isOver { model.reconnect() }
         }
+    }
+
+    private var subtitle: String {
+        let base = model.title.isEmpty ? "Terminal" : model.hostName
+        return model.state == .reconnecting ? "\(base) — Reconnecting…" : base
     }
 
     private var connectingCard: some View {
@@ -134,55 +141,35 @@ enum MacTerminalTheme {
     }
 }
 
-/// SwiftTerm's view plus the text-size and find shortcuts. Farhand runs as a menu bar
-/// app, so these aren't in a menu bar menu of their own.
+/// Lets the window's menu commands reach the SwiftTerm view.
+@MainActor
+final class TerminalController: ObservableObject {
+    weak var view: FarhandTerminalView?
+}
+
+/// SwiftTerm's view plus text size, find and clear, driven by the menu bar commands
+/// (FarhandCommands), so every shortcut is listed in a menu.
 final class FarhandTerminalView: TerminalView {
     var onFontSize: ((Double) -> Void)?
 
-    private var keyMonitor: Any?
+    func changeFontSize(by delta: Double) { setFontSize(Double(font.pointSize) + delta) }
 
-    // SwiftTerm's keyDown can't be overridden here and would type ⌘= as "=", so ⌘
-    // chords for this view are taken before it sees them.
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
-        guard window != nil else { return }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.window, self.window?.firstResponder === self else { return event }
-            return self.handleShortcut(event) ? nil : event
-        }
-    }
-
-    private func handleShortcut(_ event: NSEvent) -> Bool {
-        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        guard mods == .command || mods == [.command, .shift], let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
-        let size = Double(font.pointSize)
-        switch key {
-        case "=", "+": setFontSize(size + 1)
-        case "-", "_": setFontSize(size - 1)
-        case "0": setFontSize(MacTerminalTheme.defaultFontSize)
-        case "f":
-            let item = NSMenuItem()
-            item.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
-            performFindPanelAction(item)
-        case "g":
-            let item = NSMenuItem()
-            item.tag = Int((mods.contains(.shift) ? NSFindPanelAction.previous : .next).rawValue)
-            performFindPanelAction(item)
-        case "k":
-            // Clear scrollback and screen, like Terminal; the shell redraws its prompt.
-            getTerminal().resetToInitialState()
-            send(txt: "\u{0c}")
-        default:
-            return false
-        }
-        return true
-    }
-
-    private func setFontSize(_ size: Double) {
+    func setFontSize(_ size: Double) {
         let s = min(MacTerminalTheme.fontRange.upperBound, max(MacTerminalTheme.fontRange.lowerBound, size))
         font = MacTerminalTheme.font(s)
         onFontSize?(s)
+    }
+
+    func findPanel(_ action: NSFindPanelAction) {
+        let item = NSMenuItem()
+        item.tag = Int(action.rawValue)
+        performFindPanelAction(item)
+    }
+
+    /// Clears scrollback and screen, like Terminal's Clear to Start; the shell redraws its prompt.
+    func clearToStart() {
+        getTerminal().resetToInitialState()
+        send(txt: "\u{0c}")
     }
 }
 
@@ -190,6 +177,7 @@ final class FarhandTerminalView: TerminalView {
 struct MacTerminalPane: NSViewRepresentable {
     let model: TerminalSessionModel
     @Binding var fontSize: Double
+    let controller: TerminalController
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -200,6 +188,7 @@ struct MacTerminalPane: NSViewRepresentable {
         tv.optionAsMetaKey = true
         let size = $fontSize
         tv.onFontSize = { size.wrappedValue = $0 }
+        controller.view = tv
         context.coordinator.attach(tv)
         return tv
     }

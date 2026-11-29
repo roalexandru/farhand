@@ -3,6 +3,21 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Light and dark, native commands, and fixes from a UX director review (2026-11-29)
+
+- **Themes:** every Mac window follows the system appearance with system colours (`.secondary`, `.quinary`, `.bar`, materials, the AccentColor asset). The iOS app follows the OS too: `Theme` resolves to system grouped backgrounds on iOS, scales its fonts with Dynamic Type (iOS 26+), and uses `.borderedProminent` buttons. Terminals and the iOS session screen stay dark on purpose (`Theme.ink`, `Theme.stage`).
+- **Main menu** (`FarhandCommands.swift`): File ▸ Add Mac… ⌘N and Pair New Device… ⇧⌘N, Edit ▸ Find ⌘F / ⌘G / ⇧⌘G and Clear to Start ⌘K, View ▸ Fit ⌘1 / Actual Size ⌘2 / Show Stats and the terminal text size, Connection ▸ Reconnect ⌘R / Open Terminal ⌥⌘T, Window ▸ Your Macs ⌘0. They drive the focused window through focused values; the terminal's own key monitor is gone.
+- **Screenshot tour:** `scripts/ux-tour.sh` shoots 38 Mac states (menu, ⌥ alternates, Paired Devices submenu, paused, controlled, Your Macs empty / grid / adding, onboarding, pairing, the four Settings tabs, terminal) in the VM's real light and dark appearance. The iOS states were shot in the Simulator. An independent reviewer critiqued the whole set (20 findings); fixed:
+  - Your Macs: the empty state is the (+) tile, centered, with one line on where the link comes from. Adding a Mac takes over the window (`AddMacPane`) instead of a grid tile; Esc cancels. A spinner replaces the dot while a Mac is checked; a lighter selection ring.
+  - One device ID format everywhere (`PendingPairing.fingerprint`: 16 uppercase hex digits). The client's "Key" was the same digits in another case; it now reads "ID", and the pairing window shows the host's own ID so the two can be compared.
+  - Menu: Pause Sharing / Resume Sharing as an action (no checkmark repeating the status), offline Macs as a disabled item with an "Offline" second line, a separator before Your Macs…, and the menu bar item is an amber glyph only while controlled.
+  - Pairing window: no repeated title, system-font timer, normal buttons, a "Code" placeholder that no longer looks filled in, and no height jump when a wrong code is reported. Return still never approves (F-03).
+  - Settings: each tab sizes to its content (no scrolling, no empty space), one line per setting except terminal access and the emergency stop, "Use router port mapping", "Controlling" tab. Turning off usage data no longer asks to confirm, and the usage-data line in onboarding (Mac) and on the home screen (iOS) shows only while it's on.
+  - iOS: no duplicate Not Now in the pair sheet (medium detent), one-line settings rows, title-case buttons, terminal header in the system font, "Exited" plus a single Reconnect with the keyboard dismissed.
+  - Not taken: a toolbar + search in Your Macs (the (+) tile stays, as asked), restructuring Settings ▸ Devices, a Share… button for the pairing link.
+- Debug launch arguments for screenshots (see CLAUDE.md) and an E2E agent `/keys/option` endpoint (VNC modifiers don't reach menus). The amber pill doesn't appear in VNC screenshots; `-FarhandOverlayDemo` still exercises it.
+- `test-all`: all checks passed, both apps 0 warnings. **VM** (`scripts/e2e-vm.sh run --suite mac`, run 20261129-095018): 12 of 12 passed (pairing 2419 ms, first frame 1590 ms, end to banner gone 81 ms).
+
 ## Mac app: native menu, and a Your Macs window for controlling other Macs (2026-11-29)
 
 The old menu mixed the two roles ("Paired devices" meant devices controlling this Mac; controlling another Mac was one line opening a small fixed window). A first redesign (2026-11-28) kept the custom-drawn popup with section headers, a switch and explanatory lines; it forced dark text onto the system's light glass and read as un-Mac-like, so it was replaced the next day:

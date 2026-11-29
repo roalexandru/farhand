@@ -21,7 +21,7 @@ struct TerminalScreen: View {
 
     var body: some View {
         ZStack {
-            Theme.background.ignoresSafeArea()
+            Theme.stage.ignoresSafeArea()
             VStack(spacing: 0) {
                 TerminalTopBar(model: model, onSelect: { selecting = TerminalText(text: textSource.text()) }) {
                     model.end()
@@ -30,6 +30,8 @@ struct TerminalScreen: View {
                 TerminalPane(model: model, fontSize: $fontSize, textSource: textSource)
                     .padding(.leading, 8).padding(.trailing, 4)
                     .opacity(model.state.isOver ? 0.35 : 1)
+                    // A tap on the dead terminal would bring the keyboard back.
+                    .allowsHitTesting(!model.state.isOver)
                     .animation(.easeOut(duration: 0.25), value: model.state.isOver)
             }
             if !model.hasOutput, !model.state.isOver { connectingCard }
@@ -54,7 +56,10 @@ struct TerminalScreen: View {
         }
         .onChange(of: model.state.isOver) { _, over in
             // Nothing to type into once the shell is gone; let the card have the screen.
-            if over { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            // Reconnect: back to typing.
+            guard over else { _ = textSource.view?.becomeFirstResponder(); return }
+            _ = textSource.view?.resignFirstResponder()
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
     }
 
@@ -87,30 +92,26 @@ struct TerminalScreen: View {
         }
         return VStack(spacing: 16) {
             Image(systemName: isError ? "exclamationmark.triangle" : "terminal")
-                .font(.system(size: 30, weight: .regular))
+                .font(Theme.font(30))
                 .foregroundStyle(isError ? Theme.danger : Theme.accent)
             Text(message).font(Theme.body(15)).foregroundStyle(Theme.textPrimary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                Button("Close") { onClose() }
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .padding(.horizontal, 18).padding(.vertical, 10)
-                    .background(Theme.surfaceRaised, in: Capsule())
-                Button("Reconnect") { model.restart() }.buttonStyle(AccentButtonStyle())
-            }
+            // Done in the top bar closes; the card offers only the way back in.
+            Button("Reconnect") { model.restart() }
+                .buttonStyle(.borderedProminent).controlSize(.large).tint(Theme.accentButton)
+                .accessibilityIdentifier("terminal-reconnect")
         }
         .padding(24)
         .frame(maxWidth: 340)
-        .farhandSurface()
+        .farhandSurface(Theme.stageSurface)
         .padding(32)
         .transition(.opacity.combined(with: .scale(scale: 0.97)))
     }
 
     private var privacyCover: some View {
         ZStack {
-            Theme.background
+            Theme.stage
             Image(systemName: "lock.fill").font(.system(size: 34)).foregroundStyle(Theme.textTertiary)
         }
         .ignoresSafeArea()
@@ -130,9 +131,9 @@ struct TerminalTopBar: View {
                 .shadow(color: dotColor.opacity(0.6), radius: model.state == .live ? 4 : 0)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.hostName).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                Text(model.hostName).font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
-                Text(subtitle).font(Theme.mono(11)).foregroundStyle(Theme.textTertiary).lineLimit(1)
+                Text(subtitle).font(Theme.body(11)).foregroundStyle(Theme.textTertiary).lineLimit(1)
                     .truncationMode(.middle)
             }
             .accessibilityElement(children: .combine)
@@ -147,7 +148,7 @@ struct TerminalTopBar: View {
             .accessibilityLabel("Select text")
             .accessibilityIdentifier("terminal-select-text")
             Button(action: onDone) {
-                Text("Done").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                Text("Done").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                     .padding(.horizontal, 14).frame(height: 32)
                     .background(Theme.surfaceRaised, in: Capsule())
                     .overlay(Capsule().strokeBorder(Theme.stroke))
@@ -155,7 +156,7 @@ struct TerminalTopBar: View {
             .accessibilityLabel("Close terminal")
         }
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
-        .background(Theme.background)
+        .background(Theme.stage)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.stroke).frame(height: 1) }
     }
 
@@ -173,7 +174,7 @@ struct TerminalTopBar: View {
         case .live: model.title.isEmpty ? "Terminal" : model.title
         case .connecting: "Connecting…"
         case .reconnecting: "Reconnecting…"
-        case .exited: "Disconnected"
+        case .exited: "Exited"
         case .failed: "Couldn't connect"
         }
     }
@@ -534,7 +535,7 @@ struct TerminalKeyBar: View {
     private var ctrlKey: some View {
         Button { onKey(.ctrl) } label: {
             Text("ctrl").font(Theme.mono(13, weight: .semibold))
-                .foregroundStyle(keys.ctrl ? Theme.background : Theme.textPrimary)
+                .foregroundStyle(keys.ctrl ? Theme.ink : Theme.textPrimary)
                 .padding(.horizontal, 11).frame(minWidth: 40, minHeight: 34)
                 .background(keys.ctrl ? Theme.accent : Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.stroke))
@@ -640,6 +641,8 @@ struct TerminalCardButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(KeyPressStyle())
+        // Sits on a host card's dark lower edge in both appearances.
+        .environment(\.colorScheme, .dark)
         .accessibilityLabel("Open Terminal")
     }
 }

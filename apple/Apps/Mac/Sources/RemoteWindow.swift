@@ -80,9 +80,9 @@ struct RemoteWindow: View {
                 PathBadge(route: model.stats.route)
                 if showHUD { StatsHUD(model: model) }
                 if !captureKeyboard {
-                    Text("Keyboard released · click the screen to send keys again")
-                        .font(Theme.body(11)).padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Theme.surfaceRaised, in: Capsule())
+                    Text("Click to control again")
+                        .font(.subheadline).padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(.regularMaterial, in: Capsule())
                 }
             }
             .padding(10)
@@ -98,9 +98,20 @@ struct RemoteWindow: View {
             model.sendFiles(files)
             return true
         }
-        .background(Theme.background)
+        // Letterbox around the remote screen stays black, like a video player; the toolbar,
+        // menus and alerts follow the system appearance.
+        .background(Color.black)
         .navigationTitle(model.host.name)
         .toolbar { toolbar }
+        .focusedSceneValue(\.remoteActions, RemoteActions(
+            fit: { model.setScaleMode(.fit) },
+            actualSize: { model.setScaleMode(.actual) },
+            isFit: model.viewport.mode == .fit,
+            toggleStats: { showHUD.toggle() },
+            showsStats: showHUD,
+            reconnect: { model.reconnect() },
+            openTerminal: { openWindow(id: "terminal", value: model.host.deviceID) },
+            sendFiles: model.hostFeatures.files ? { pickFiles() } : nil))
         .onAppear {
             AppActivation.shared.windowOpened()
             model.incomingDirectory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
@@ -110,16 +121,18 @@ struct RemoteWindow: View {
             model.end()
             AppActivation.shared.windowClosed()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
+            if (note.object as? NSWindow)?.title == model.host.name { Telemetry.feature(.fullscreen) }
+        }
         .onChange(of: model.display) { _, d in
             if case .ended = d { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { dismiss() } }
         }
-        .alert("Allow Accessibility to pass ⌘Tab", isPresented: $tapHint) {
-            Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
-            Button("Not now", role: .cancel) { passSystemShortcuts = false }
+        .alert("Allow Accessibility?", isPresented: $tapHint) {
+            Button("Open System Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
+            Button("Not Now", role: .cancel) { passSystemShortcuts = false }
         } message: {
             Text("Sending system shortcuts like ⌘Tab to the remote Mac needs Accessibility permission for Farhand on this Mac.")
         }
-        .preferredColorScheme(.dark)
         .simultaneousGesture(TapGesture().onEnded { captureKeyboard = true })
     }
 
@@ -130,7 +143,7 @@ struct RemoteWindow: View {
                 Text("1:1").tag(Viewport.Mode.actual)
             }
             .pickerStyle(.segmented)
-            .help("Fit the remote screen to the window, or show it pixel for pixel")
+            .help("Fit or Actual Size")
 
             if model.displays.count > 1 {
                 Menu {
@@ -141,9 +154,9 @@ struct RemoteWindow: View {
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    Image(systemName: "display.2")
+                    Label("Display", systemImage: "display.2")
                 }
-                .help("Choose which of the other Mac's displays to show")
+                .help("Display")
             }
 
             if model.hostFeatures.files {
@@ -156,9 +169,9 @@ struct RemoteWindow: View {
                         Button("Show Received in Finder") { NSWorkspace.shared.activateFileViewerSelecting([last]) }
                     }
                 } label: {
-                    Image(systemName: "arrow.up.arrow.down.square")
+                    Label("Transfer", systemImage: "arrow.up.doc")
                 }
-                .help("Send files or the clipboard, or get what's copied on the other Mac (you can also drop files on the window)")
+                .help("Send or Get Files")
             }
 
             Menu {
@@ -173,29 +186,24 @@ struct RemoteWindow: View {
                         ResolutionPicker(model: model, fitTitle: "Fit This Window")
                     }
                 }
-                Toggle("Send ⌘Tab and system shortcuts", isOn: $passSystemShortcuts)
-                Toggle("Show stats", isOn: $showHUD)
+                Toggle("Send ⌘Tab and System Shortcuts", isOn: $passSystemShortcuts)
+                Toggle("Show Stats", isOn: $showHUD)
                 Divider()
                 Button("Reconnect") { model.reconnect() }
             } label: {
-                Image(systemName: "slider.horizontal.3")
+                Label("Options", systemImage: "slider.horizontal.3")
             }
-            .help("Session options")
+            .help("Options")
 
-            Button { openWindow(id: "terminal", value: model.host.deviceID) } label: { Image(systemName: "terminal") }
-                .help("Open a terminal on \(model.host.name)")
+            Button { openWindow(id: "terminal", value: model.host.deviceID) } label: { Label("Terminal", systemImage: "terminal") }
+                .help("Open Terminal")
 
+            // Closing the window also ends the session.
             Button {
-                Telemetry.feature(.fullscreen)
-                NSApp.keyWindow?.toggleFullScreen(nil)
-            } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                .help("Full screen")
-
-            Button(role: .destructive) {
                 model.end()
                 dismiss()
-            } label: { Text("End") }
-                .help("End the session")
+            } label: { Label("Disconnect", systemImage: "xmark.circle") }
+                .help("Disconnect")
         }
     }
 }

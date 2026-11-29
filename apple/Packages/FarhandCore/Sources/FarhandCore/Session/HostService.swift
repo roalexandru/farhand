@@ -130,8 +130,11 @@ public struct PendingPairing: Equatable, Sendable {
         self.lastAttemptWrong = lastAttemptWrong
     }
 
+    /// A device's short ID, as every screen shows it: the first 16 hex digits of its device
+    /// ID (SHA-256 of the signing key), uppercase, in groups of four ("0123 4567 89AB CDEF").
+    /// The same digits as ClientDirectory.fingerprint of the key, so both ends can compare.
     public static func fingerprint(deviceID: String) -> String {
-        let hex = Array(deviceID.prefix(16))
+        let hex = Array(deviceID.prefix(16).uppercased())
         return stride(from: 0, to: hex.count, by: 4).map { String(hex[$0..<min($0 + 4, hex.count)]) }.joined(separator: " ")
     }
 

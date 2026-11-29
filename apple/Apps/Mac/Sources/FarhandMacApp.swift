@@ -101,14 +101,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             NSApp.setActivationPolicy(.accessory)
             #if DEBUG
+            // Screenshots in either appearance without changing the system: `-FarhandAppearance dark|light`.
+            if let a = UserDefaults.standard.string(forKey: "FarhandAppearance") {
+                NSApp.appearance = NSAppearance(named: a == "dark" ? .darkAqua : .aqua)
+            }
             if ControlledOverlayDemo.requested { ControlledOverlayDemo.run(); return }
             // A terminal window on a pretend local shell, for UI work: no host, no network.
             if ProcessInfo.processInfo.arguments.contains("-FarhandTerminalDemo") { OpenWindowBridge.request("terminal-demo"); return }
             if ProcessInfo.processInfo.arguments.contains("-FarhandMacsDemo") { OpenWindowBridge.request("macs-demo"); return }
+            DemoData.apply(AppServices.shared)
+            // Any windows by scene id, without starting the host: `-FarhandDemoWindows onboarding,macs-demo`.
+            if let list = UserDefaults.standard.string(forKey: "FarhandDemoWindows") {
+                for id in list.split(separator: ",") { OpenWindowBridge.request(String(id)) }
+                return
+            }
             #endif
             let s = AppServices.shared
             s.host.start()
             s.refreshMacsWhenMenuOpens()
+            #if DEBUG
+            // Windows that need the running host (a real pairing QR): `-FarhandShowWindows pair,settings`.
+            for id in (UserDefaults.standard.string(forKey: "FarhandShowWindows") ?? "").split(separator: ",") {
+                OpenWindowBridge.request(String(id))
+            }
+            #endif
             s.updater.activity = {
                 let host = s.host
                 let pairing: Bool
@@ -193,6 +209,7 @@ struct FarhandMacApp: App {
             MacsWindow().environmentObject(directory)
         }
         .defaultSize(width: 780, height: 600)
+        .commands { FarhandCommands() }
 
         WindowGroup("Remote", id: "remote", for: String.self) { $hostID in
             if let hostID, let model = AppServices.shared.sessionModel(for: hostID) {
@@ -213,6 +230,7 @@ struct FarhandMacApp: App {
             }
         }
         .defaultSize(width: 820, height: 520)
+        .windowToolbarStyle(.unifiedCompact)
 
         #if DEBUG
         Window("Terminal Demo", id: "terminal-demo") {
@@ -234,23 +252,27 @@ struct FarhandMacApp: App {
     }
 }
 
-/// Menu bar icon: teal-ish template normally, amber + device name while controlled.
+/// Menu bar icon: a template glyph normally, amber while controlled (who is controlling is
+/// in the menu's status line and on the pill, not in the shared menu bar).
 struct MenuBarLabel: View {
     @ObservedObject var host: HostController
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Group {
             if let peer = host.controllingPeer, host.isLive {
-                HStack(spacing: 4) {
-                    Image(nsImage: Self.amberIcon)
-                    Text(peer.name)
-                }
+                Image(nsImage: Self.amberIcon)
+                    .accessibilityLabel("Controlled from \(peer.name)")
             } else {
                 Image(systemName: host.paused ? "hand.raised.slash" : "hand.point.up.left")
             }
         }
-        .onAppear { OpenWindowBridge.open = { openWindow(id: $0) } }
+        .onAppear {
+            OpenWindowBridge.open = { id in
+                if id == "settings" { openSettings(); NSApp.activate() } else { openWindow(id: id) }
+            }
+        }
     }
 
     static let amberIcon: NSImage = {

@@ -19,27 +19,27 @@ struct PairingView: View {
         VStack(spacing: 20) {
             switch host.pairing {
             case .closed:
-                ProgressView().tint(Theme.accent)
-                Text("Preparing a pairing code…").foregroundStyle(Theme.textSecondary)
+                ProgressView()
+                Text("Preparing a pairing code…").foregroundStyle(Color.secondary)
             case .showingCode(let invite, let expires):
                 showCode(invite, expires)
             case .confirming(let pending):
                 confirm(pending)
             case .finished(let name):
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 54)).foregroundStyle(Theme.accent)
-                Text("\(name) is paired").font(Theme.title())
-                Text("It can now connect to this Mac from anywhere.").foregroundStyle(Theme.textSecondary)
-                Button("Done") { host.closePairing(); dismiss() }.buttonStyle(AccentButtonStyle()).keyboardShortcut(.defaultAction)
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 54)).foregroundStyle(Color.green)
+                Text("\(name) is paired").font(.title2.weight(.semibold))
+                Text("It can now connect to this Mac from anywhere.").foregroundStyle(Color.secondary)
+                Button("Done") { host.closePairing(); dismiss() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             case .failed(let msg):
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 44)).foregroundStyle(Theme.danger)
-                Text(msg).multilineTextAlignment(.center).foregroundStyle(Theme.textPrimary)
-                Button("Try again") { host.openPairing() }.buttonStyle(AccentButtonStyle())
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 44)).foregroundStyle(Color.red)
+                Text(msg).multilineTextAlignment(.center).foregroundStyle(Color.primary)
+                Button("Try Again") { host.openPairing() }.buttonStyle(.borderedProminent)
             }
         }
         .padding(32)
-        .frame(width: 420, height: 520)
-        .background(Theme.background)
-        .preferredColorScheme(.dark)
+        .frame(width: 420)
+        .frame(minHeight: 300)
+        .fixedSize(horizontal: false, vertical: true)
         // A finished or failed attempt stays on screen until the window closes; opening
         // it again (Pair New Device…) must start a new code, not show the old result.
         .onAppear {
@@ -53,36 +53,42 @@ struct PairingView: View {
     }
 
     @ViewBuilder private func showCode(_ invite: PairingInvite, _ expires: Date) -> some View {
-        Text("Pair a device").font(Theme.title())
-        Text("On your iPhone, open Farhand and scan this code.\nOn another Mac, choose Connect → Pair with link.")
-            .font(Theme.body(13)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+        // The window's title already says "Pair a Device".
+        Text("Scan with Farhand on iPhone or iPad.\nOn another Mac, use Copy Link.")
+            .font(.body).foregroundStyle(Color.secondary).multilineTextAlignment(.center)
         if let img = QRCode.image(invite.url.absoluteString, size: 240) {
             Image(nsImage: img).interpolation(.none).resizable().frame(width: 240, height: 240)
                 .padding(12).background(Color.white, in: RoundedRectangle(cornerRadius: 16))
                 .accessibilityLabel("Pairing QR code")
         }
         let left = max(0, Int(expires.timeIntervalSince(now)))
-        HStack(spacing: 14) {
-            Text("Expires in \(left / 60):\(String(format: "%02d", left % 60))").font(Theme.mono(12)).foregroundStyle(Theme.textTertiary)
+        // The other device shows this ID before it pairs, to rule out a look-alike Mac.
+        Text("This Mac · ID \(PendingPairing.fingerprint(deviceID: host.identity.deviceID))")
+            .font(.callout.monospaced()).foregroundStyle(Color.secondary).textSelection(.enabled)
+        HStack(spacing: 10) {
+            Text("Expires in \(left / 60):\(String(format: "%02d", left % 60))")
+                .monospacedDigit().foregroundStyle(Color.secondary).fixedSize()
+            Spacer(minLength: 12)
+            Button("New Code") { host.openPairing() }
             // Rotates the secret, then copies the new link (F-04).
-            Button("Copy link") { host.copyInviteLink { Self.copyConcealed($0.url.absoluteString) } }.buttonStyle(.link)
-            Button("New code") { host.openPairing() }.buttonStyle(.link)
+            Button("Copy Link") { host.copyInviteLink { Self.copyConcealed($0.url.absoluteString) } }
         }
+        .frame(width: 320)
     }
 
     @ViewBuilder private func confirm(_ p: PendingPairing) -> some View {
         // clientName is sanitized by HostService (no control/bidi characters, length-capped).
-        Text("Pair with \(p.clientName)?").font(Theme.title()).multilineTextAlignment(.center).lineLimit(2)
-        Text("\(p.platform) · ID \(p.fingerprint)").font(Theme.mono(11)).foregroundStyle(Theme.textTertiary)
-        Text("Type the 6-digit code shown on the device you are pairing. Its screen also shows its ID: check that it matches the one above.")
-            .foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
-        TextField("000000", text: $typedCode)
+        Text("Pair with \(p.clientName)?").font(.title2.weight(.semibold)).multilineTextAlignment(.center).lineLimit(2)
+        Text("\(p.platform) · ID \(p.fingerprint)").font(.callout.monospaced()).foregroundStyle(Color.secondary)
+        Text("Enter the code shown on \(p.clientName). Check that it shows the same ID.")
+            .foregroundStyle(Color.secondary).multilineTextAlignment(.center)
+        TextField("Code", text: $typedCode)
             .font(.system(size: 40, weight: .semibold, design: .monospaced))
             .multilineTextAlignment(.center)
             .textFieldStyle(.plain)
             .frame(width: 220)
             .padding(.vertical, 14)
-            .farhandSurface()
+            .background(Color(nsColor: .quaternarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .focused($codeFocused)
             .accessibilityIdentifier("sas-entry")
             .onAppear { codeFocused = true }
@@ -90,12 +96,13 @@ struct PairingView: View {
                 let digits = Self.digits(new)
                 if digits != new { typedCode = digits }
             }
-        if p.lastAttemptWrong {
-            Text("That code doesn't match. \(p.attemptsLeft) \(p.attemptsLeft == 1 ? "try" : "tries") left.")
-                .font(Theme.body(12)).foregroundStyle(Theme.danger)
-        }
-        Text("If the other device shows no code, or you didn't start this pairing, click Reject. Paired devices can control this Mac.")
-            .font(Theme.body(12)).foregroundStyle(Theme.textTertiary).multilineTextAlignment(.center)
+        // Always laid out, so the window doesn't change height when it appears.
+        Text("That code doesn't match. \(p.attemptsLeft) \(p.attemptsLeft == 1 ? "try" : "tries") left.")
+            .font(.callout).foregroundStyle(Color.red)
+            .opacity(p.lastAttemptWrong ? 1 : 0)
+            .accessibilityHidden(!p.lastAttemptWrong)
+        Text("Only pair devices you own. Paired devices can control this Mac.")
+            .font(.callout).foregroundStyle(Color(nsColor: .tertiaryLabelColor)).multilineTextAlignment(.center)
         HStack(spacing: 12) {
             Button("Reject") { typedCode = ""; host.rejectPairing() }.keyboardShortcut(.cancelAction)
             // Deliberately no .keyboardShortcut(.defaultAction) and no onSubmit:
@@ -104,12 +111,12 @@ struct PairingView: View {
                 host.approvePairing(code: typedCode)
                 typedCode = ""
             }
-            .buttonStyle(AccentButtonStyle())
+            .buttonStyle(.borderedProminent)
             .disabled(typedCode.count != 6)
         }
     }
 
-    /// "123456" -> "123 456" (used by ConnectView to show this Mac's code when it pairs as a client).
+    /// "123456" -> "123 456" (also used by Your Macs to show this Mac's code when it pairs as a client).
     static func format(_ sas: String) -> String {
         guard sas.count == 6 else { return sas }
         return "\(sas.prefix(3)) \(sas.suffix(3))"

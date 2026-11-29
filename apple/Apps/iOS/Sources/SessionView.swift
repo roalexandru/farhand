@@ -26,7 +26,7 @@ struct SessionView: View {
 
     var body: some View {
         ZStack {
-            Theme.background.ignoresSafeArea()
+            Theme.stage.ignoresSafeArea()
             // Full height, but clear of side insets (Dynamic Island in landscape, a
             // vertical system bar on iPhone Duo or iPad) so nothing you touch sits under them.
             Surface(model: model, keyboardUp: $keyboardUp)
@@ -77,6 +77,8 @@ struct SessionView: View {
                 model.sendFiles(urls)
             }
         }
+        // A remote screen: always dark chrome (toolbar, menus, cards), whatever the system appearance.
+        .preferredColorScheme(.dark)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .onAppear {
@@ -115,7 +117,7 @@ struct SessionView: View {
 
     private var privacyCover: some View {
         ZStack {
-            Theme.background
+            Theme.stage
             Image(systemName: "lock.fill").font(.system(size: 34)).foregroundStyle(Theme.textTertiary)
         }
         .ignoresSafeArea()
@@ -167,7 +169,7 @@ struct SessionView: View {
             Button("Close") { onClose() }.buttonStyle(AccentButtonStyle())
         }
         .padding(22)
-        .farhandSurface()
+        .farhandSurface(Theme.stageSurface)
         .padding(40)
     }
 }
@@ -288,7 +290,7 @@ struct SessionToolbar: View {
         } label: { icon("slider.horizontal.3") }
             .accessibilityLabel("Quality")
         Button(action: onEnd) {
-            Text("End").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.background)
+            Text("End").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
                 .padding(.horizontal, 12).frame(height: 36)
                 .background(Theme.danger, in: Capsule())
         }
@@ -341,7 +343,7 @@ struct SessionToolbar: View {
         } label: {
             Text(label).font(.system(size: 17, weight: .medium))
                 .frame(width: 36, height: 36)
-                .foregroundStyle(state == .off ? Theme.textPrimary : Theme.background)
+                .foregroundStyle(state == .off ? Theme.textPrimary : Theme.ink)
                 .background(state == .off ? Color.clear : Theme.accent.opacity(state == .locked ? 1 : 0.7), in: Circle())
                 .overlay(Circle().strokeBorder(state == .locked ? Theme.textPrimary : .clear, lineWidth: 1.5))
         }
@@ -358,7 +360,7 @@ struct SessionToolbar: View {
     private func icon(_ symbol: String, on: Bool = false) -> some View {
         Image(systemName: symbol).font(.system(size: 16, weight: .medium))
             .frame(width: 36, height: 36)
-            .foregroundStyle(on ? Theme.background : Theme.textPrimary)
+            .foregroundStyle(on ? Theme.ink : Theme.textPrimary)
             .background(on ? Theme.accent : Color.clear, in: Circle())
     }
 }

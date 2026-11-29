@@ -119,6 +119,16 @@ final class HostController: NSObject, ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// Debug builds only: pairing and session states for screenshots (`-FarhandDemoPairing`,
+    /// `-FarhandDemoSession`). Nothing reaches the network.
+    func showDemo(pairing p: HostPairingPhase? = nil, session s: HostSessionPhase? = nil, clients c: [TrustedPeer]? = nil) {
+        if let c { clients = c }
+        if let p { pairing = p }
+        if let s { session = s }
+    }
+    #endif
+
     init(identity: DeviceIdentity, api: APIClient) {
         self.identity = identity
         self.api = api

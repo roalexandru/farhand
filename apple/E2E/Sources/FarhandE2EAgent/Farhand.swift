@@ -90,7 +90,7 @@ enum FarhandUI {
         return AX.windows(AX.app(app.processIdentifier)).first { AX.string($0, kAXTitleAttribute) == "Pair a Device" }
     }
 
-    /// Opens Pair a Device, presses Copy link (which rotates the secret) and returns the link.
+    /// Opens Pair a Device, presses Copy Link (which rotates the secret) and returns the link.
     static func pairingLink() throws -> String {
         if pairWindow() == nil {
             let menu = try openMenu()
@@ -99,7 +99,7 @@ enum FarhandUI {
         }
         guard let w = AX.wait(5, { pairWindow() }) else { throw AgentError("Pair a Device didn't open") }
         // Leftovers of an earlier run: a request waiting for its code, a result screen.
-        for label in ["Reject", "Try again", "Done"] {
+        for label in ["Reject", "Try Again", "Done"] {
             if let b = AX.button(in: w, labeled: label) {
                 AX.press(b)
                 RunLoop.current.run(until: Date().addingTimeInterval(0.8))
@@ -110,8 +110,8 @@ enum FarhandUI {
                 }
             }
         }
-        if AX.button(in: w, labeled: "Copy link") == nil, let b = AX.button(in: w, labeled: "New code") { AX.press(b) }
-        guard let copy = AX.wait(10, { AX.button(in: w, labeled: "Copy link") }) else { throw AgentError("no Copy link button") }
+        if AX.button(in: w, labeled: "Copy Link") == nil, let b = AX.button(in: w, labeled: "New Code") { AX.press(b) }
+        guard let copy = AX.wait(10, { AX.button(in: w, labeled: "Copy Link") }) else { throw AgentError("no Copy Link button") }
         let before = NSPasteboard.general.changeCount
         AX.press(copy)
         guard let link = AX.wait(5, { () -> String? in
@@ -179,7 +179,7 @@ enum FarhandUI {
     }
 
     /// Revokes the named devices (all when `names` is empty) with Paired Devices ▸ name ▸
-    /// Revoke. Returns who was revoked.
+    /// Revoke…, then the confirmation. Returns who was revoked.
     static func revoke(_ names: [String]) throws -> [String] {
         var done: [String] = []
         for _ in 0..<20 {
@@ -190,10 +190,19 @@ enum FarhandUI {
                 guard let n = AX.string(r, kAXTitleAttribute), !n.isEmpty else { return false }
                 return names.isEmpty || names.contains(n)
             }), let name = AX.string(row, kAXTitleAttribute) else { break }
-            guard let actions = submenu(row), let revoke = menuItem(actions, "Revoke") else {
-                closeMenu(); throw AgentError("no Revoke item for \(name)")
+            guard let actions = submenu(row), let revoke = menuItem(actions, "Revoke…") else {
+                closeMenu(); throw AgentError("no Revoke… item for \(name)")
             }
             AX.press(revoke)
+            closeMenu()
+            // Confirm in the alert, like a person would.
+            guard let app = running, let confirm = AX.wait(5, { () -> AXUIElement? in
+                for w in AX.windows(AX.app(app.processIdentifier)) {
+                    if let b = AX.button(in: w, labeled: "Revoke") { return b }
+                }
+                return nil
+            }) else { throw AgentError("no Revoke confirmation for \(name)") }
+            AX.press(confirm)
             done.append(name)
             // A pressed item deep in a submenu can leave the menu open on its old contents;
             // close it so the next pass reads a freshly built one.
@@ -212,7 +221,7 @@ enum FarhandUI {
     }
 
     private static func isPaused(_ texts: [String]) -> Bool {
-        texts.contains("Paused") || texts.contains("Stopped by emergency shortcut")
+        texts.contains("Sharing Paused") || texts.contains("Stopped by emergency shortcut")
     }
 
     /// Turns remote control back on if the host is paused (the emergency shortcut
@@ -221,12 +230,14 @@ enum FarhandUI {
         try setPaused(false)
     }
 
-    /// Sets Pause Sharing. Returns the menu texts seen before.
+    /// Pauses or resumes sharing (the menu's Pause Sharing / Resume Sharing item). Returns
+    /// the menu texts seen before.
     static func setPaused(_ on: Bool) throws -> [String] {
         let menu = try openMenu()
         let t = menuTitles(menu)
         if isPaused(t) != on {
-            guard let item = menuItem(menu, "Pause Sharing") else { closeMenu(); throw AgentError("no Pause Sharing item") }
+            let title = on ? "Pause Sharing" : "Resume Sharing"
+            guard let item = menuItem(menu, title) else { closeMenu(); throw AgentError("no \(title) item") }
             AX.press(item)   // choosing an item closes the menu
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
@@ -325,6 +336,14 @@ enum Keyboard {
                 usleep(8_000)
             }
         }
+    }
+
+    /// Presses or releases ⌥ on its own (menus show their alternate items while it's down).
+    static func option(_ down: Bool) {
+        let src = CGEventSource(stateID: .hidSystemState)
+        let e = CGEvent(keyboardEventSource: src, virtualKey: 0x3A, keyDown: down) // kVK_Option
+        e?.flags = down ? .maskAlternate : []
+        e?.post(tap: .cghidEventTap)
     }
 
     static func escape() {

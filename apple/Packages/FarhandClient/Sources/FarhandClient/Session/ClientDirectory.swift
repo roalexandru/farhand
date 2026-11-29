@@ -98,6 +98,9 @@ public final class ClientDirectory: NSObject, ObservableObject {
     }
 
     private func rebuild() {
+        #if DEBUG
+        if let demoRows { hosts = demoRows; return }
+        #endif
         trustProblem = trust.problem?.message ?? saveProblem
         // Any host that left the trust store (forgotten, revoked elsewhere) loses its snapshot.
         SnapshotStore.prune(keeping: Set(trust.all.map(\.deviceID)))
@@ -106,6 +109,25 @@ public final class ClientDirectory: NSObject, ObservableObject {
             return HostRow(peer: p, online: o?.0, lastSeen: o?.1, snapshotDate: SnapshotStore.modificationDate(hostID: p.deviceID))
         })
     }
+
+    #if DEBUG
+    private var demoRows: [HostRow]?
+
+    /// Debug builds only: made-up Macs and pairing states for screenshots and UI work.
+    /// Nothing is stored and nothing touches the network.
+    public func showDemo(hosts rows: [HostRow]?, pending: PendingInvite? = nil, phase: ClientPairingPhase? = nil) {
+        demoRows = rows
+        if let rows { hosts = rows }
+        if let pending { pendingInvite = pending }
+        if let phase { pairing = phase }
+    }
+
+    public static func demoPending(hostName: String) -> PendingInvite {
+        let invite = PairingInvite(hostDeviceID: "demo", hostEd25519: Data(repeating: 7, count: 32), hostX25519: Data(repeating: 9, count: 32),
+                                   inviteSecret: Data(repeating: 1, count: 32), hostName: hostName)
+        return pending(invite, trusted: [])
+    }
+    #endif
 
     /// Re-reads snapshot dates, e.g. right after a session ends and saved a new one.
     public func reloadSnapshots() { rebuild() }

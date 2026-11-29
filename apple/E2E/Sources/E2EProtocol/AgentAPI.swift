@@ -25,10 +25,14 @@ public enum AgentAPI {
         public static let revoke = "/farhand/revoke"
         public static let defaults = "/farhand/defaults"
         public static let menu = "/farhand/menu"
+        /// Opens the menu bar menu and leaves it open (screenshots: scripts/ux-tour.sh).
+        public static let menuOpen = "/farhand/menu/open"
         public static let unpause = "/farhand/unpause"
-        /// Body Flag: sets the menu's Pause Sharing on or off.
+        /// Body Flag: pauses (true) or resumes (false) sharing from the menu.
         public static let pause = "/farhand/pause"
         public static let hotkeyEnd = "/keys/end-session-hotkey"
+        /// Body Flag: holds (true) or releases (false) the Option key.
+        public static let option = "/keys/option"
         public static let shell = "/shell"
         /// Body Prefix(prefix: bundle ID) → ShellResult with the app's AX outline.
         public static let axDump = "/debug/ax"

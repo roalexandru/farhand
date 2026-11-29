@@ -3,6 +3,9 @@ import SwiftUI
 
 /// Placeholder that shows the last screenshot of the host, blurred while
 /// connecting, and sharpens away when the first live frame arrives.
+///
+/// The overlays in this file sit on the remote screen in both apps, so each forces the
+/// dark appearance at its root whatever the system appearance is.
 public struct ConnectingOverlay: View {
     @ObservedObject var model: RemoteSessionModel
     public init(model: RemoteSessionModel) { self.model = model }
@@ -66,6 +69,8 @@ public struct PathBadge: View {
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(Theme.surfaceRaised.opacity(0.9), in: Capsule())
                 .overlay(Capsule().strokeBorder(Theme.stroke))
+                // Drawn over the remote screen (or a dark toolbar): always the dark look.
+                .environment(\.colorScheme, .dark)
                 .accessibilityIdentifier(route == .relay ? "relayed-badge" : "path-badge")
         }
     }
@@ -90,6 +95,7 @@ public struct StatsHUD: View {
         .foregroundStyle(Theme.textPrimary)
         .padding(8)
         .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+        .environment(\.colorScheme, .dark)
         .allowsHitTesting(false)
     }
 

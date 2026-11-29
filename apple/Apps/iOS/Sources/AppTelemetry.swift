@@ -52,7 +52,7 @@ struct UsageDataNotice: View {
                 .foregroundStyle(Theme.accent)
         }
         .font(Theme.body(12))
-        .foregroundStyle(Theme.textTertiary)
+        .foregroundStyle(Theme.textSecondary)
         .multilineTextAlignment(.center)
     }
 }
