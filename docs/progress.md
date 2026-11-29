@@ -3,6 +3,13 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Worker deployed: pairing hardening and the security fixes (2026-11-29)
+
+- **Before deploying:** the 0.1.8 FarhandCore (the code in the installed Mac app and the iPhone TestFlight build) ran its live test against the new Worker on `wrangler dev`: pair, code, signed session, video and revoke passed (pairing 133 ms, first frame 277 ms). So today's apps still pair after the stricter checks (a window needs a token; `POST /pairings` needs the client to have taken part in the window).
+- **Deployed** with `scripts/deploy-worker.sh`: version `7460e950-6a13-444b-bbd6-1300a7b164c8` (previous `33439b6a-88c3-41c4-bfe6-7ba4e1244b7f`, for a rollback). No migrations, all four secrets already set (none regenerated), vitest passed, smoke test OK.
+- **After:** `/`, `/appcast.xml`, `/downloads/releases.json`, the AASA and `/pair` (with the new Mac line) return 200; `/downloads/latest.dmg` redirects to 0.1.8; `Permissions-Policy` is served. A 75 s `wrangler tail`: 46 requests, no errors, the installed Mac's signaling socket survived the deploy and kept sending heartbeats.
+- Order kept: Worker first, Mac release later (the new app's "forget a Mac" call and new telemetry values need this Worker).
+
 ## The rest of the UX review: Your Macs toolbar, AirDrop, native onboarding and Devices (2026-11-29)
 
 - **Your Macs** works like Screen Sharing: a toolbar with Open Terminal and Connect (for the selected Mac) and Add Mac (+), a search field past 6 Macs (`-FarhandDemoMacs many`), no more hover-only buttons on the cards (double-click, Return, ⌥Return and the context menu stay). The (+) tile is now only the empty state. Cards without a snapshot show the kind of Mac (MacBook, mini, Studio, iMac, Mac Pro) guessed from its name (`MacKind`), since pairing carries no model.
