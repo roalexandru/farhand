@@ -346,6 +346,17 @@ enum Keyboard {
         e?.post(tap: .cghidEventTap)
     }
 
+    /// ⌃⌘Q: Lock Screen.
+    static func lockScreen() {
+        let src = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: src, virtualKey: 0x0C, keyDown: down) // kVK_ANSI_Q
+            e?.flags = [.maskControl, .maskCommand]
+            e?.post(tap: .cghidEventTap)
+            usleep(8_000)
+        }
+    }
+
     static func escape() {
         let src = CGEventSource(stateID: .hidSystemState)
         for down in [true, false] {

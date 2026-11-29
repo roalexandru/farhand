@@ -33,6 +33,8 @@ public enum AgentAPI {
         public static let hotkeyEnd = "/keys/end-session-hotkey"
         /// Body Flag: holds (true) or releases (false) the Option key.
         public static let option = "/keys/option"
+        /// Locks the session (⌃⌘Q). Unlocking needs the password: the VM is restarted instead.
+        public static let lockScreen = "/keys/lock"
         public static let shell = "/shell"
         /// Body Prefix(prefix: bundle ID) → ShellResult with the app's AX outline.
         public static let axDump = "/debug/ax"

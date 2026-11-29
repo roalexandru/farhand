@@ -32,7 +32,38 @@ enum DisplayPower {
         if IOPMAssertionDeclareUserActivity("Farhand remote session" as CFString, kIOPMUserActiveLocal, &id) == kIOReturnSuccess {
             IOPMAssertionRelease(id)
         }
+        nudgePointer()
     }
+
+    /// Moves the pointer one point and back: an input event, which the lock screen counts
+    /// as someone being there. Declared activity alone isn't enough on macOS 27: a Mac mini
+    /// whose locked external display was asleep showed black until the remote mouse moved,
+    /// and its display went off ~10 s after the wake (2026-11-29). Never while a mouse
+    /// button is down (it would end a drag). Needs Accessibility, like all input.
+    static func nudgePointer() {
+        guard !anyButtonDown(), let here = CGEvent(source: nil)?.location else { return }
+        let src = CGEventSource(stateID: .hidSystemState)
+        let away = CGPoint(x: here.x + (here.x >= 1 ? -1 : 1), y: here.y)
+        for p in [away, here] {
+            CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
+        }
+    }
+
+    private static func anyButtonDown() -> Bool {
+        (0..<5).contains { CGEventSource.buttonState(.combinedSessionState, button: CGMouseButton(rawValue: $0)!) }
+    }
+
+    /// Seconds since the last keyboard, mouse or trackpad event (local or injected).
+    static func inputIdleSeconds() -> TimeInterval {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+    }
+
+    /// A live session nudges only when nobody has used the Mac for this long, local or
+    /// remote: input keeps the display on by itself, and a person at the Mac is left alone.
+    static let nudgeAfterIdle: TimeInterval = 3
+
+    static func shouldNudge(idleSeconds: TimeInterval) -> Bool { idleSeconds >= nudgeAfterIdle }
 
     /// Declares local user activity again, reusing `id` (0 the first time). A display
     /// woken by `wake()` is turned off again after about 10 s by the lock screen even
@@ -636,12 +667,15 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         }
     }
 
-    /// Keeps the display on for the person in control (see `DisplayPower.declareActivity`).
+    /// Keeps the display on for the person in control (see `DisplayPower.declareActivity`
+    /// and `nudgePointer`).
     private func keepDisplayOn() {
-        lock.withLock {
-            guard activityTimer != nil else { return }
+        let live: Bool = lock.withLock {
+            guard activityTimer != nil else { return false }
             DisplayPower.declareActivity(&activityID)
+            return true
         }
+        if live, DisplayPower.shouldNudge(idleSeconds: DisplayPower.inputIdleSeconds()) { DisplayPower.nudgePointer() }
     }
 
     /// Re-applies the private-window exclusion when those windows open or close.

@@ -3,6 +3,13 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Fix: black screen when connecting to a locked, sleeping Mac (2026-11-29)
+
+- **Reported:** connecting from the iPhone to this Mac (Mac mini, external 5K display, locked, display asleep) showed black until the mouse moved; already in 0.1.8, not the Worker. The Mac's log: capture started 14:35:32, the display went off 10 s later ("Failed to find any displays", -3815), capture restarted onto the dark display, and nothing changed until the remote mouse moved.
+- **Cause:** the host woke the display and re-declared user activity every 4 s, but on macOS 27 the lock screen doesn't count declared activity: it turns a woken display off after ~10 s. Input events do count (the remote mouse move fixed it).
+- **Fix** (`DisplayPower.nudgePointer`): at wake, on capture restarts, and every 4 s once nobody has touched the Mac for 3 s, the host moves the pointer one point and back. Never while a mouse button is down; a person at the Mac (input within 3 s) is left alone.
+- **Tests:** unit tests for the idle rule. New VM suite `--suite sleep` (`FarhandVMDisplaySleepTests`): display asleep, then asleep and locked, session with no input for 20 s: picture brightness 115 and 105 (not black), Mac input idle time 4.6 s and 4.4 s, so the nudges register as input. The VM's virtual display never powers off, so it can't reproduce the black screen itself; the real check is the next connect to this Mac after a release. The runner now recovers a VM that boots locked. Mac suite 12 of 12 (run 20261129-150051) with the nudge in place.
+
 ## Worker deployed: pairing hardening and the security fixes (2026-11-29)
 
 - **Before deploying:** the 0.1.8 FarhandCore (the code in the installed Mac app and the iPhone TestFlight build) ran its live test against the new Worker on `wrangler dev`: pair, code, signed session, video and revoke passed (pairing 133 ms, first frame 277 ms). So today's apps still pair after the stricter checks (a window needs a token; `POST /pairings` needs the client to have taken part in the window).

@@ -60,14 +60,31 @@ final class PairingRecorder: ClientPairingDelegate, @unchecked Sendable {
 final class FrameCounter: NSObject, RTCVideoRenderer, @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
+    private var last: RTCVideoFrame?
     var onFirst: (() -> Void)?
     func setSize(_ size: CGSize) {}
     func renderFrame(_ frame: RTCVideoFrame?) {
-        guard frame != nil else { return }
-        let first = lock.withLock { count += 1; return count == 1 }
+        guard let frame else { return }
+        let first = lock.withLock { count += 1; last = frame; return count == 1 }
         if first { onFirst?() }
     }
     var frames: Int { lock.withLock { count } }
+
+    /// Mean brightness (Y, 0–255) of the newest frame, sampled on a grid: what the person
+    /// at the client sees now. 0 means black (or no frame yet).
+    var luma: Double {
+        guard let frame = lock.withLock({ last }) else { return 0 }
+        let i420 = frame.buffer.toI420()
+        let w = Int(i420.width), h = Int(i420.height), stride = Int(i420.strideY)
+        guard w > 0, h > 0 else { return 0 }
+        var sum = 0, n = 0
+        for y in Swift.stride(from: h / 40, to: h, by: max(1, h / 20)) {
+            for x in Swift.stride(from: w / 40, to: w, by: max(1, w / 20)) {
+                sum += Int(i420.dataY[y * stride + x]); n += 1
+            }
+        }
+        return n == 0 ? 0 : Double(sum) / Double(n)
+    }
 }
 
 /// Everything a ClientSession reports, for the tests to poll.

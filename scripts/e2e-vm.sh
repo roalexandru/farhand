@@ -9,10 +9,13 @@
 #   probe  FarhandVMProbeTests, same process: security and exploratory checks (invite reuse,
 #        unpaired and revoked devices, Pause, hostile input and file names, 32 MB file,
 #        second session, host restart)
+#   sleep  FarhandVMDisplaySleepTests: a session started with the display asleep, then also
+#        locked, shows the screen with no input (locks the VM; runs last, the VM restart
+#        afterwards signs it back in)
 #   ios  the iOS app in the Simulator, driven by XCUITest (apple/Apps/iOSUITests)
 # Everything talks to a local `wrangler dev`, never production.
 #
-#   scripts/e2e-vm.sh run [--suite all|mac|probe|ios] [--no-build] [--keep-up]
+#   scripts/e2e-vm.sh run [--suite all|mac|probe|ios|sleep] [--no-build] [--keep-up]
 #   scripts/e2e-vm.sh up        # VM + Worker + tunnel + install, then wait; Ctrl-C stops the
 #                               # Worker and tunnel, the VM keeps running (FarhandVM/vm.sh stop)
 #   scripts/e2e-vm.sh status
@@ -88,6 +91,16 @@ vm_up() {
   vm true || die "no SSH into the VM"
   # Wait for tester's GUI session (auto-login).
   for _ in {1..60}; do vm "pgrep -u tester -x Dock" >/dev/null 2>&1 && break; sleep 2; done
+  # A VM stopped while locked (the sleep suite locks it) auto-logs in locked next time
+  # (loginwindow autoLoginUserScreenLocked). Clear that and reboot once: no password typed.
+  if vm 'ioreg -n Root -d1 | grep -q "\"CGSSessionScreenIsLocked\"=Yes"'; then
+    say "VM session is locked: clearing autoLoginUserScreenLocked and rebooting"
+    vm 'defaults write /Library/Preferences/com.apple.loginwindow autoLoginUserScreenLocked -bool false; shutdown -r now' || true
+    sleep 20
+    for _ in {1..90}; do vm true 2>/dev/null && break; sleep 2; done
+    for _ in {1..60}; do vm "pgrep -u tester -x Dock" >/dev/null 2>&1 && break; sleep 2; done
+    vm 'ioreg -n Root -d1 | grep -q "\"CGSSessionScreenIsLocked\"=Yes"' && die "the VM's session is still locked"
+  fi
 }
 
 install() {
@@ -179,6 +192,7 @@ swift_suite() { # name class
 }
 suite_mac()   { swift_suite "Mac client suite (FarhandVMTests)" FarhandVMTests; }
 suite_probe() { swift_suite "Security and exploratory probes (FarhandVMProbeTests)" FarhandVMProbeTests; }
+suite_sleep() { swift_suite "Display asleep and locked (FarhandVMDisplaySleepTests)" FarhandVMDisplaySleepTests; }
 
 suite_ios() {
   say "iOS client suite (Simulator: $SIM)"
@@ -233,6 +247,8 @@ FAILED=()
 if [[ "$SUITE" == all || "$SUITE" == mac ]]; then suite_mac || FAILED+=(mac); fi
 if [[ "$SUITE" == all || "$SUITE" == probe ]]; then suite_probe || FAILED+=(probe); fi
 if [[ "$SUITE" == all || "$SUITE" == ios ]]; then suite_ios || FAILED+=(ios); fi
+# Last: it leaves the VM's session locked.
+if [[ "$SUITE" == all || "$SUITE" == sleep ]]; then suite_sleep || FAILED+=(sleep); fi
 collect
 if (( ${#FAILED} )); then
   print -P "%F{red}✗ E2E failed: ${FAILED[*]}%f  (logs: $OUT)"; exit 1

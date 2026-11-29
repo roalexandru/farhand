@@ -151,6 +151,9 @@ func handle(_ method: String, _ path: String, _ data: Data) -> (Int, Data) {
         case AgentAPI.Path.defaults:
             FarhandUI.setDefault(try body(DefaultValue.self, data))
             return reply(Empty())
+        case AgentAPI.Path.lockScreen:
+            Keyboard.lockScreen()
+            return reply(Empty())
         case AgentAPI.Path.option:
             Keyboard.option(try body(Flag.self, data).value)
             return reply(Empty())

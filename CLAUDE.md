@@ -69,6 +69,8 @@ docs/       plan.md (decisions), progress.md (log + MVP table), setup.md (deploy
 
 **Screenshots of every state.** `scripts/ux-tour.sh` (with `scripts/e2e-vm.sh up --no-build` running) shoots every Mac state in light and dark into `docs/evidence/ux/tour/mac/`, switching the VM's system appearance through System Settings. Debug-only launch arguments it uses: `-FarhandAppearance dark|light`, `-FarhandDemoMacs YES|many` (made-up Macs and paired devices; `many` shows the search field), `-FarhandDemoAddMac entry|confirm|code|connecting`, `-FarhandDemoPairing confirming|wrong|finished`, `-FarhandDemoSession live`, `-FarhandDemoStatus setup|connecting|reconnecting|rejected|offline|emergency|hotkey|incoming|live|relay|terminal` (a frozen host state; the tour checks each menu's texts through the agent and fails on a mismatch), `-FarhandDemoWindows <ids>` (windows without starting the host), `-FarhandShowWindows <ids>` (after the host starts; `settings` works too), `-FarhandMacsDemo`, `-FarhandTerminalDemo`, `-FarhandOverlayDemo`. The test agent's `/keys/option` holds ⌥ (VNC modifiers don't reach menus). iOS Debug builds take `-FarhandOpenSettings`.
 
+**Asleep or locked Mac.** A session wakes the display (`DisplayPower.wake`) and keeps it on: declared user activity every 4 s plus, after 3 s with no input, a one-point pointer move and back (`nudgePointer`, never while a button is down). Declared activity alone left a locked Mac mini's external display black until the remote mouse moved (2026-11-29). The VM's virtual display never powers off, so `scripts/e2e-vm.sh run --suite sleep` checks the picture and that the input idle time stays short; it locks the VM, and `vm_up` clears `autoLoginUserScreenLocked` and reboots when the VM comes up locked.
+
 **Host safety.** The Mac shows an amber overlay while it's being controlled. ⌃⌥⌘. ends a session from anywhere (Carbon hotkey). End stops the stream in under 1 s, and that's asserted in a test.
 
 **Mac permissions** (macOS 27). Screen Recording and Accessibility (now labelled "System & App Protection Override") can only be granted by a person in System Settings. `tccutil` can only reset them. `PermissionGuide.swift` shows a floating panel next to System Settings that detects grants live; adding an app to the list with + needs the admin password. Screen Recording needs "Quit & Reopen". You can't type the user's password or approve the consent sheet for them.
@@ -82,7 +84,7 @@ cd worker && npx vitest run    # Worker only
 swift test --package-path apple/Packages/FarhandCore   # likewise FarhandClient / FarhandHost
 cd protocol/tools && npm run verify                    # protocol vectors
 scripts/e2e-vm.sh run          # on demand, not in test-all: real Mac app in the test VM + FarhandCore
-                               # and iOS Simulator clients (docs/verification.md); --suite mac|probe|ios
+                               # and iOS Simulator clients (docs/verification.md); --suite mac|probe|ios|sleep
 scripts/codegen.sh             # after editing protocol/proto: regenerates JS, Worker TS and Swift code
 scripts/build-apps.sh          # unsigned app builds (xcodegen + pinned Package.resolved)
 scripts/deploy-worker.sh       # Worker + site to production: D1 migrations, tests, deploy, secrets, smoke test

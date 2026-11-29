@@ -31,4 +31,19 @@ final class DisplayPowerTests: XCTestCase {
         let id = try XCTUnwrap(DisplayPower.keepAwake())
         XCTAssertEqual(IOPMAssertionRelease(id), kIOReturnSuccess)
     }
+
+    /// A live session nudges the pointer only once nobody has used the Mac for a while,
+    /// and well within the ~10 s the lock screen leaves a woken display on.
+    func testNudgeOnlyWhenIdle() {
+        XCTAssertFalse(DisplayPower.shouldNudge(idleSeconds: 0))
+        XCTAssertFalse(DisplayPower.shouldNudge(idleSeconds: 2.9))
+        XCTAssertTrue(DisplayPower.shouldNudge(idleSeconds: 3))
+        XCTAssertTrue(DisplayPower.shouldNudge(idleSeconds: 600))
+        XCTAssertLessThan(DisplayPower.nudgeAfterIdle + DisplayPower.activityInterval, 10)
+    }
+
+    /// Reading the idle time works without any permission (it's what gates the nudge).
+    func testInputIdleSecondsIsReadable() {
+        XCTAssertGreaterThanOrEqual(DisplayPower.inputIdleSeconds(), 0)
+    }
 }

@@ -116,7 +116,7 @@ Repeat checks 2 to 7 with the second Mac as the client. Use the menu's **Add a M
 
 ```bash
 scripts/e2e-vm.sh run                 # build, VM up, install, all suites, tear down
-scripts/e2e-vm.sh run --suite mac     # or probe, ios; --no-build reuses the last build; --keep-up leaves the VM running
+scripts/e2e-vm.sh run --suite mac     # or probe, ios, sleep; --no-build reuses the last build; --keep-up leaves the VM running
 scripts/e2e-vm.sh up                  # environment only (agent on 127.0.0.1:8790), Ctrl-C to tear down
 ```
 
@@ -179,6 +179,16 @@ It types only after checking that the focused element is the pairing code field.
 | 09 second session | a second session from the same device replaces the first (`replaced`) |
 | 10 host restart | Farhand quits mid-session: the client notices (reconnecting); after relaunch the session recovers by itself and controls the Mac |
 | 11 revoked device | revoke mid-session ends it, and the same device is then refused |
+
+**Display asleep and locked** (`apple/E2E/Tests/FarhandVMTests/FarhandVMDisplaySleepTests.swift`, `--suite sleep`, 3 tests on their own pairing; runs last because it locks the VM):
+
+| Test | What it checks |
+| --- | --- |
+| 01 pairing | pairs through the Mac UI |
+| 02 display asleep | `pmset displaysleepnow`, then a session with no input for 20 s: the newest frame isn't black, and the Mac's input idle time stays under 8 s (the host's pointer nudges) |
+| 03 asleep and locked | the same after ⌃⌘Q (agent `/keys/lock`) |
+
+The VM's virtual display never powers off, so this can't show the black picture a real external display gave (that needs a real Mac: lock it, let the display sleep, connect from the phone without touching anything, and wait 30 s). The next `vm_up` sees the locked session, clears `autoLoginUserScreenLocked` and reboots once.
 
 The host allows 6 new sessions per device per minute and none within 1 s of the last (F-29) and the Worker 10 `/ice` calls (F-08). The suites pace every session start to 4 a minute, 1.5 s apart, rather than loosening either, and tests 02–07 share one session.
 

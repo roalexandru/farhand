@@ -1,0 +1,47 @@
+import E2EProtocol
+@testable import FarhandCore
+import Foundation
+import XCTest
+
+/// Sessions that start while nobody is at the Mac: the display asleep, then also locked.
+/// The client sends no input, as when someone connects and waits: the picture must show
+/// the Mac, not black, also past the ~10 s after which the lock screen turns a woken
+/// display off again (seen on a real Mac, 2026-11-29: black until the mouse moved).
+///
+/// Run with `scripts/e2e-vm.sh run --suite sleep`. It locks the VM's session and leaves it
+/// locked: the run stops the VM afterwards, and it signs in again on the next start.
+final class FarhandVMDisplaySleepTests: VMTestCase {
+    override class var clientName: String { "E2E sleep client" }
+
+    func test01_pairing() throws {
+        try pairThroughMacUI(wrongCodeFirst: false)
+    }
+
+    func test02_displayAsleep() throws {
+        try sessionShowsScreen(after: "pmset displaysleepnow", label: "asleep")
+    }
+
+    func test03_displayAsleepAndLocked() throws {
+        try agent.post(AgentAPI.Path.lockScreen, Empty())
+        pump(3)
+        try sessionShowsScreen(after: "pmset displaysleepnow", label: "locked")
+    }
+
+    /// Runs `command` (puts the display to sleep), waits, connects, waits 20 s with no
+    /// input and checks the newest frame isn't black.
+    private func sessionShowsScreen(after command: String, label: String) throws {
+        _ = try agent.call(AgentAPI.Path.shell, ShellCommand(command: command), as: ShellResult.self)
+        pump(15)
+        let (s, rec) = try connect()
+        defer { s.end(); pump(2) }
+        pump(20)
+        let luma = rec.counter.luma
+        // With no input from anyone, the host's pointer nudges keep the Mac's input idle
+        // time short (they're what keeps a locked display on).
+        let idle = try agent.call(AgentAPI.Path.shell, ShellCommand(command: "ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print $NF; exit}'"), as: ShellResult.self)
+        let idleSeconds = (Double(idle.output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? .infinity) / 1e9
+        print("METRIC e2e \(label)_display_luma=\(Int(luma)) frames=\(rec.counter.frames) input_idle_s=\(String(format: "%.1f", idleSeconds))")
+        XCTAssertLessThan(idleSeconds, 8, "the host keeps the Mac's input idle time short during a session")
+        XCTAssertGreaterThan(luma, 20, "the picture is black 20 s into a session started with the display \(label)")
+    }
+}
