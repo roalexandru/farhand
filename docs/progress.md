@@ -3,6 +3,12 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Fix: black screen on the iPhone with HEVC (2026-11-29)
+
+- **Seen:** the iPhone (0.1.9) showed black over the relay: 1–2 frames decoded in a whole session, 0–1 fps, while the Mac's log showed its HEVC encoder sending 13–56 fps of real 1920×1080 video and answering the phone's keyframe requests. **With Use HEVC Video turned off on the phone, the same phone and Mac showed the screen after 1–2 s** (user-tested). HEVC on a real iPhone had never been checked (it was still to do in the 2026-11-28 entry). Not released yet.
+- **Now:** HEVC defaults to off on iPhone and iPad (`HEVCSupport.defaultEnabled`), so their sessions use H.264; the Mac keeps it on. A phone whose owner turns it on still offers it. The HEVC decoder no longer drops asynchronous VideoToolbox failures: until the next keyframe it returns an error for every frame, which makes WebRTC ask the Mac for a keyframe (before, the phone could sit on a failed decoder without asking).
+- **Ruled out:** the network. New VM test `FarhandVMLossTests` (`scripts/e2e-vm.sh run --suite loss`) sends the VM's UDP through a pf dummynet pipe of 1.5 Mbit/s, 40 ms extra delay and 2% loss while the screen saver runs: a Mac client on HEVC got **603 frames in 20 s** of loss and 305 in the 10 s after, without the decoder change; with 5% loss alone, no decode failure was logged. So the Mac's encoder and lossy paths are fine and the fault is in the iPhone's HEVC decoding, not yet explained.
+
 ## iPhone session toolbar in one row (2026-11-29)
 
 - **Asked:** the session toolbar wrapped into two rows on the iPhone (⌘⌥⌃⇧ above the controls). Not released yet.

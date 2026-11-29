@@ -15,7 +15,7 @@
 #   ios  the iOS app in the Simulator, driven by XCUITest (apple/Apps/iOSUITests)
 # Everything talks to a local `wrangler dev`, never production.
 #
-#   scripts/e2e-vm.sh run [--suite all|mac|probe|ios|sleep] [--no-build] [--keep-up]
+#   scripts/e2e-vm.sh run [--suite all|mac|probe|ios|loss|sleep] [--no-build] [--keep-up]
 #   scripts/e2e-vm.sh up        # VM + Worker + tunnel + install, then wait; Ctrl-C stops the
 #                               # Worker and tunnel, the VM keeps running (FarhandVM/vm.sh stop)
 #   scripts/e2e-vm.sh status
@@ -193,6 +193,7 @@ swift_suite() { # name class
 suite_mac()   { swift_suite "Mac client suite (FarhandVMTests)" FarhandVMTests; }
 suite_probe() { swift_suite "Security and exploratory probes (FarhandVMProbeTests)" FarhandVMProbeTests; }
 suite_sleep() { swift_suite "Display asleep and locked (FarhandVMDisplaySleepTests)" FarhandVMDisplaySleepTests; }
+suite_loss()  { swift_suite "Video with packet loss (FarhandVMLossTests)" FarhandVMLossTests; }
 
 suite_ios() {
   say "iOS client suite (Simulator: $SIM)"
@@ -247,6 +248,7 @@ FAILED=()
 if [[ "$SUITE" == all || "$SUITE" == mac ]]; then suite_mac || FAILED+=(mac); fi
 if [[ "$SUITE" == all || "$SUITE" == probe ]]; then suite_probe || FAILED+=(probe); fi
 if [[ "$SUITE" == all || "$SUITE" == ios ]]; then suite_ios || FAILED+=(ios); fi
+if [[ "$SUITE" == all || "$SUITE" == loss ]]; then suite_loss || FAILED+=(loss); fi
 # Last: it leaves the VM's session locked.
 if [[ "$SUITE" == all || "$SUITE" == sleep ]]; then suite_sleep || FAILED+=(sleep); fi
 collect

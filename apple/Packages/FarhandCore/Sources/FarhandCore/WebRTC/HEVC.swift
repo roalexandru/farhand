@@ -16,13 +16,24 @@ public enum HEVCSupport {
         "profile-id": "1", "tier-flag": "0", "level-id": "153", "tx-mode": "SRST",
     ])
 
-    /// UserDefaults key of the "Use HEVC" setting (default on). Off: this device leaves
-    /// HEVC out of its codec preferences, so its sessions use H.264.
+    /// UserDefaults key of the "Use HEVC" setting. Off: this device leaves HEVC out of its
+    /// codec preferences, so its sessions use H.264.
     public static let preferenceKey = "video.hevc"
+
+    /// The setting's value until someone changes it: on for the Mac, off for iPhone and iPad.
+    /// A real iPhone decoded 1–2 frames of a whole HEVC session and then stayed black; with
+    /// HEVC off (H.264) the same phone and Mac showed the screen in 1–2 s (2026-11-29). The
+    /// Mac client decodes the same stream at full rate, so only iOS defaults to off until
+    /// HEVC is verified on a real iPhone.
+    #if os(iOS)
+    public static let defaultEnabled = false
+    #else
+    public static let defaultEnabled = true
+    #endif
 
     /// HEVC goes into this device's codec preferences.
     public static var enabled: Bool {
-        decoderAvailable && encoderAvailable && (UserDefaults.standard.object(forKey: preferenceKey) as? Bool ?? true)
+        decoderAvailable && encoderAvailable && (UserDefaults.standard.object(forKey: preferenceKey) as? Bool ?? defaultEnabled)
     }
 
     public static let decoderAvailable: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
@@ -381,6 +392,13 @@ final class HEVCDecoder: NSObject, RTCVideoDecoder, @unchecked Sendable {
     private let callbackLock = NSLock()
     private var callback: RTCVideoDecoderCallback?
     private var parameterSets: [Data] = []
+    /// Set when VideoToolbox failed a frame after `decode` returned (asynchronous decoding),
+    /// e.g. a reference frame lost on a lossy path. Every later frame until a keyframe would
+    /// fail the same way without a word, so `decode` refuses them with an error: that makes
+    /// WebRTC ask the sender for a keyframe. Unreported, an iPhone on the relay decoded
+    /// 1–2 frames in a whole session (2026-11-29).
+    private var needsKeyframe = false
+    private var failures = 0
 
     func setCallback(_ callback: @escaping RTCVideoDecoderCallback) { callbackLock.withLock { self.callback = callback } }
     func startDecode(withNumberOfCores numberOfCores: Int32) -> Int { VideoCodecStatus.ok }
@@ -430,6 +448,12 @@ final class HEVCDecoder: NSObject, RTCVideoDecoder, @unchecked Sendable {
         }
         // No parameter sets yet: an error makes WebRTC ask the sender for a keyframe.
         guard let (session, format) = current else { return VideoCodecStatus.error }
+        let isKey = encodedImage.frameType == .videoFrameKey
+        let refuse = lock.withLock {
+            if isKey { needsKeyframe = false }
+            return needsKeyframe
+        }
+        if refuse { return VideoCodecStatus.error }
         guard !payload.isEmpty else { return VideoCodecStatus.ok }
 
         var block: CMBlockBuffer?
@@ -449,7 +473,12 @@ final class HEVCDecoder: NSObject, RTCVideoDecoder, @unchecked Sendable {
         let rotation = encodedImage.rotation
         let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [._EnableAsynchronousDecompression],
                                                        infoFlagsOut: nil) { [weak self] status, _, image, _, _ in
-            guard let self, status == noErr, let image else { return }
+            guard let self else { return }
+            guard status == noErr, let image else {
+                // A dropped frame (status noErr, no image) needs nothing; a failure does.
+                if status != noErr { self.asyncFailure(status, session: session) }
+                return
+            }
             let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: image), rotation: rotation,
                                       timeStampNs: Int64(Double(ts) / 90_000 * 1_000_000_000))
             frame.timeStamp = Int32(bitPattern: ts)
@@ -462,6 +491,17 @@ final class HEVCDecoder: NSObject, RTCVideoDecoder, @unchecked Sendable {
             return VideoCodecStatus.error
         }
         return status == noErr ? VideoCodecStatus.ok : VideoCodecStatus.error
+    }
+
+    private func asyncFailure(_ status: OSStatus, session failed: VTDecompressionSession) {
+        let n: Int = lock.withLock {
+            needsKeyframe = true
+            failures += 1
+            // Torn down (e.g. in the background): rebuild from the keyframe.
+            if status == kVTInvalidSessionErr, session === failed { session = nil; format = nil }
+            return failures
+        }
+        if n <= 3 || n % 100 == 0 { log.error("HEVC frame failed to decode (\(status)), \(n) so far: asking for a keyframe") }
     }
 
     private func makeSessionLocked() -> Bool {

@@ -9,7 +9,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("swapCtrlCmd") private var swapCtrlCmd = false
     @AppStorage("forceRelay") private var forceRelay = false
-    @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = true
+    @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = HEVCSupport.defaultEnabled
     @State private var usageData = Telemetry.isEnabled
     @State private var forgetting: TrustedPeer?
 

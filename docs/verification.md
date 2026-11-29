@@ -109,7 +109,7 @@ Repeat checks 2 to 7 with the second Mac as the client. Use the menu's **Add a M
 4. **Turned off:** untick Mac Settings › Allow file transfer; the phone's file items disappear or report "turned off".
 5. **Mac client:** drag a file onto the remote window; it lands in the host's Downloads.
 6. **Two displays:** with a second display connected, the Display picker lists both (main first). Switching shows the other screen within about a second and clicks land on it. Unplug the selected one: the view falls back to the main display.
-7. **HEVC:** the HUD shows codec H265 on a Mac and a recent iPhone. Scroll a page of small text, stop: within half a second the text sharpens. Turn off Use HEVC video: the next session shows H264.
+7. **HEVC:** the HUD shows codec H265 on a Mac client. On the iPhone it is off by default (it stayed black, 2026-11-29); to retry, turn on Use HEVC Video there: the picture must keep moving, not stop after the first frame. Scroll a page of small text, stop: within half a second the text sharpens. Turn off Use HEVC video: the next session shows H264.
 
 ## End-to-end tests against the real apps (automated, on demand)
 

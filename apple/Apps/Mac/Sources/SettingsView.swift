@@ -206,7 +206,7 @@ private struct RemoteControlSettings: View {
     @AppStorage("client.swapCtrlCmd") private var swapCtrlCmd = false
     @AppStorage("client.passSystemShortcuts") private var passSystemShortcuts = false
     @AppStorage("client.forceRelay") private var forceRelay = false
-    @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = true
+    @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = HEVCSupport.defaultEnabled
 
     var body: some View {
         Form {
