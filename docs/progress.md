@@ -3,13 +3,12 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
-## Mac app: separate "share this Mac" from "control another Mac" (2026-11-28)
+## Mac app: native menu, and a Your Macs window for controlling other Macs (2026-11-29)
 
-The menu mixed the two roles: "Paired devices" meant devices controlling this Mac, and controlling another Mac was one line opening a small fixed window that showed nothing until opened. Three options were drawn in a design canvas (a tabbed menu; a menu with two sections plus a Your Macs window; a role choice during setup). The second was built.
-- **Menu:** two labelled sections. "Sharing this Mac": status with an on/off switch (replacing the "Pause remote control" checkbox), End Session, Pair a New Device…, the devices that can control this Mac. "Control another Mac": the 3 most recently used Macs, each with online status, a terminal button and Connect, then Open Your Macs… (⌘O), or Add a Mac… when there are none. The list refreshes when the menu opens.
-- **Your Macs window** (replaces Connect; resizable): a card per Mac with the blurred last frame, Online/Offline/Checking, "Used …" or "Last seen …", Connect, Terminal and a ⋯ menu (Forget, with a confirmation); double-click connects. Add a Mac (paste link → check name and key → code) is docked at the bottom. It shows pairing codes, so it's kept out of the stream like Pair a Device.
-- Decorative menu icons are hidden from VoiceOver, so buttons read as their titles.
-- E2E agent updated for the new labels and the switch. **VM** (`scripts/e2e-vm.sh run --suite mac`, run 20261128-232229): 12 of 12 passed. Screenshots in the VM confirmed both menu sections and the window's empty state; the card grid with paired Macs wasn't shown there (the VM has no Macs paired as a client).
+The old menu mixed the two roles ("Paired devices" meant devices controlling this Mac; controlling another Mac was one line opening a small fixed window). A first redesign (2026-11-28) kept the custom-drawn popup with section headers, a switch and explanatory lines; it forced dark text onto the system's light glass and read as un-Mac-like, so it was replaced the next day:
+- **Menu:** a native macOS menu (`MenuBarExtra` `.menu` style), so it gets the system glass, highlight, checkmarks and light/dark mode. Status line, End Session (⌃⌥⌘.), Pause Sharing, Pair New Device…, Paired Devices ▸ name ▸ Revoke; then Connect To with the 3 most recently used Macs (choose to connect, ⌥ for a terminal; offline ones disabled) and Your Macs… ⌘O, or Add a Mac… when none. The Macs' online state refreshes when a menu opens (at most every 15 s), not on a timer.
+- **Your Macs window** (replaces Connect; resizable; system colours and controls, no forced dark theme): a grid of Macs, each the blurred last frame, name, Online / Last seen / Checking, Connect, Terminal and ⋯ (Forget, confirmed); double-click connects. A pairing-link field sits at the bottom (paste → check name and key → code). It shows pairing codes, so it's kept out of the stream like Pair a Device. `-FarhandMacsDemo` (Debug) shows the grid with made-up Macs.
+- E2E agent drives the native menu (AXMenuItems, submenus by hover). **VM** (`scripts/e2e-vm.sh run --suite mac`, run 20261129-083309): 12 of 12 passed. Screenshots in the VM: the menu, the window's empty state and the demo grid in light mode. Dark mode wasn't captured; everything uses system semantic colours.
 - `test-all`: all checks passed, both apps 0 warnings.
 
 ## Terminal on the Mac client; clients can choose the Mac's resolution (2026-11-28)

@@ -26,7 +26,7 @@ public enum AgentAPI {
         public static let defaults = "/farhand/defaults"
         public static let menu = "/farhand/menu"
         public static let unpause = "/farhand/unpause"
-        /// Body Flag: pauses (true) or resumes (false) remote control with the menu's switch.
+        /// Body Flag: sets the menu's Pause Sharing on or off.
         public static let pause = "/farhand/pause"
         public static let hotkeyEnd = "/keys/end-session-hotkey"
         public static let shell = "/shell"

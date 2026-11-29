@@ -46,6 +46,23 @@ final class AppServices {
         }
     }
 
+    private var menuObserver: NSObjectProtocol?
+    private var lastMenuRefresh = Date.distantPast
+
+    /// The menu lists other Macs with their online state: refresh it when a menu opens
+    /// (at most every 15 s), not on a timer.
+    func refreshMacsWhenMenuOpens() {
+        Task { await directory.refresh() }
+        menuObserver = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let s = AppServices.shared
+                guard !s.directory.hosts.isEmpty, Date().timeIntervalSince(s.lastMenuRefresh) > 15 else { return }
+                s.lastMenuRefresh = Date()
+                Task { await s.directory.refresh() }
+            }
+        }
+    }
+
     /// The device key can't be loaded or created. A key item that Farhand didn't create
     /// (planted by another app, F-01/F-02 follow-up) gets an explanation instead of a crash.
     private static func failLaunch(_ error: Error) -> Never {
@@ -87,9 +104,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if ControlledOverlayDemo.requested { ControlledOverlayDemo.run(); return }
             // A terminal window on a pretend local shell, for UI work: no host, no network.
             if ProcessInfo.processInfo.arguments.contains("-FarhandTerminalDemo") { OpenWindowBridge.request("terminal-demo"); return }
+            if ProcessInfo.processInfo.arguments.contains("-FarhandMacsDemo") { OpenWindowBridge.request("macs-demo"); return }
             #endif
             let s = AppServices.shared
             s.host.start()
+            s.refreshMacsWhenMenuOpens()
             s.updater.activity = {
                 let host = s.host
                 let pairing: Bool
@@ -153,7 +172,7 @@ struct FarhandMacApp: App {
         } label: {
             MenuBarLabel(host: host)
         }
-        .menuBarExtraStyle(.window)
+        .menuBarExtraStyle(.menu)
 
         Window("Set up Farhand", id: "onboarding") {
             OnboardingView().environmentObject(host)
@@ -202,6 +221,11 @@ struct FarhandMacApp: App {
             })
         }
         .defaultSize(width: 820, height: 520)
+
+        Window("Your Macs Demo", id: "macs-demo") {
+            MacsDemoGrid()
+        }
+        .defaultSize(width: 720, height: 520)
         #endif
 
         Settings {

@@ -31,33 +31,58 @@ enum FarhandUI {
         return FarhandState(running: true, pid: app.processIdentifier, windows: windows, bannerVisible: banner)
     }
 
-    /// The menu bar popup (MenuBarExtra, window style): opens it if needed.
+    /// Farhand's menu bar item (its only item in the extras menu bar).
+    private static func statusItem(_ ax: AXUIElement) -> AXUIElement? {
+        guard let bar = AX.element(ax, "AXExtrasMenuBar") else { return nil }
+        return AX.children(bar).first
+    }
+
+    /// The open menu (a native NSMenu: MenuBarExtra, menu style), if any.
+    private static func openedMenu(_ ax: AXUIElement) -> AXUIElement? {
+        guard let item = statusItem(ax) else { return nil }
+        return AX.children(item).first { AX.role($0) == kAXMenuRole && !AX.children($0).isEmpty }
+    }
+
+    /// Opens the menu bar menu if needed and returns it.
     static func openMenu() throws -> AXUIElement {
         hideTarget()
         guard let app = running else { throw AgentError("Farhand isn't running") }
         let ax = AX.app(app.processIdentifier)
-        if let w = menuWindow(ax) { return w }
-        guard let bar = AX.element(ax, "AXExtrasMenuBar"), let item = AX.children(bar).first else {
-            throw AgentError("Farhand's menu bar item not found")
-        }
-        // SwiftUI's MenuBarExtra ignores AXPress on its status item; a real click opens it.
+        if let m = openedMenu(ax) { return m }
+        guard let item = statusItem(ax) else { throw AgentError("Farhand's menu bar item not found") }
         Mouse.click(AX.center(item) ?? .zero)
-        if let w = AX.wait(3, { menuWindow(ax) }) { return w }
+        if let m = AX.wait(3, { openedMenu(ax) }) { return m }
         AX.press(item)
-        guard let w = AX.wait(2, { menuWindow(ax) }) else { throw AgentError("Farhand's menu didn't open") }
-        return w
+        guard let m = AX.wait(2, { openedMenu(ax) }) else { throw AgentError("Farhand's menu didn't open") }
+        return m
     }
 
     static func closeMenu() {
         guard let app = running else { return }
         let ax = AX.app(app.processIdentifier)
-        guard menuWindow(ax) != nil, let bar = AX.element(ax, "AXExtrasMenuBar"), let item = AX.children(bar).first else { return }
-        Mouse.click(AX.center(item) ?? .zero)
-        _ = AX.wait(2) { menuWindow(ax) == nil ? true : nil }
+        guard let m = openedMenu(ax) else { return }
+        AX.press(m, kAXCancelAction)
+        if AX.wait(1, { openedMenu(ax) == nil ? true : nil }) == nil { Keyboard.escape() }
+        _ = AX.wait(2) { openedMenu(ax) == nil ? true : nil }
     }
 
-    private static func menuWindow(_ ax: AXUIElement) -> AXUIElement? {
-        AX.windows(ax).first { AX.button(in: $0, labeled: "Pair a New Device…") != nil }
+    /// A menu item by title anywhere under `menu` (submenus included).
+    static func menuItem(_ menu: AXUIElement, _ title: String) -> AXUIElement? {
+        AX.find(menu, depth: 8) { AX.role($0) == kAXMenuItemRole && AX.string($0, kAXTitleAttribute) == title }
+    }
+
+    /// Titles of the menu's own items, in order (status lines included; separators skipped).
+    static func menuTitles(_ menu: AXUIElement) -> [String] {
+        AX.children(menu).filter { AX.role($0) == kAXMenuItemRole }
+            .compactMap { AX.string($0, kAXTitleAttribute) }.filter { !$0.isEmpty }
+    }
+
+    /// The submenu of `item`, opening it by hovering if AppKit hasn't built it yet.
+    static func submenu(_ item: AXUIElement) -> AXUIElement? {
+        func child() -> AXUIElement? { AX.children(item).first { AX.role($0) == kAXMenuRole && !AX.children($0).isEmpty } }
+        if let m = child() { return m }
+        if let p = AX.center(item) { Mouse.move(p) }
+        return AX.wait(2, child)
     }
 
     static func pairWindow() -> AXUIElement? {
@@ -69,7 +94,7 @@ enum FarhandUI {
     static func pairingLink() throws -> String {
         if pairWindow() == nil {
             let menu = try openMenu()
-            guard let b = AX.button(in: menu, labeled: "Pair a New Device…") else { throw AgentError("no Pair a New Device… item") }
+            guard let b = menuItem(menu, "Pair New Device…") else { closeMenu(); throw AgentError("no Pair New Device… item") }
             AX.press(b)
         }
         guard let w = AX.wait(5, { pairWindow() }) else { throw AgentError("Pair a Device didn't open") }
@@ -153,37 +178,37 @@ enum FarhandUI {
         if let close = AX.element(w, kAXCloseButtonAttribute) { AX.press(close) }
     }
 
-    /// Revokes the named devices (all when `names` is empty). Returns who was revoked.
+    /// Revokes the named devices (all when `names` is empty) with Paired Devices ▸ name ▸
+    /// Revoke. Returns who was revoked.
     static func revoke(_ names: [String]) throws -> [String] {
         var done: [String] = []
         for _ in 0..<20 {
             let menu = try openMenu()
-            let buttons = AX.all(menu) { AX.role($0) == kAXButtonRole && AX.labels($0).contains { $0.hasPrefix("Revoke ") } }
-            let target = buttons.first { b in
-                let name = AX.labels(b).first { $0.hasPrefix("Revoke ") }!.dropFirst("Revoke ".count)
-                return names.isEmpty || names.contains(String(name))
+            guard let devices = menuItem(menu, "Paired Devices"), let list = submenu(devices) else { break }
+            let rows = AX.children(list).filter { AX.role($0) == kAXMenuItemRole }
+            guard let row = rows.first(where: { r in
+                guard let n = AX.string(r, kAXTitleAttribute), !n.isEmpty else { return false }
+                return names.isEmpty || names.contains(n)
+            }), let name = AX.string(row, kAXTitleAttribute) else { break }
+            guard let actions = submenu(row), let revoke = menuItem(actions, "Revoke") else {
+                closeMenu(); throw AgentError("no Revoke item for \(name)")
             }
-            guard let target else { break }
-            done.append(String(AX.labels(target).first { $0.hasPrefix("Revoke ") }!.dropFirst("Revoke ".count)))
-            AX.press(target)
+            AX.press(revoke)
+            done.append(name)
+            // A pressed item deep in a submenu can leave the menu open on its old contents;
+            // close it so the next pass reads a freshly built one.
+            closeMenu()
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
         closeMenu()
         return done
     }
 
-    /// The menu popup's texts (section header, then the status line), then closes it.
+    /// The menu's item titles (status line first), then closes it.
     static func menuTexts() throws -> [String] {
-        let t = AX.texts(try openMenu())
+        let t = menuTitles(try openMenu())
         closeMenu()
         return t
-    }
-
-    /// The menu's remote-control switch ("Let paired devices connect"; off = paused).
-    private static func sharingSwitch(_ menu: AXUIElement) -> AXUIElement? {
-        AX.find(menu) { e in
-            [kAXCheckBoxRole, "AXSwitch"].contains(AX.role(e)) && AX.labels(e).contains("Let paired devices connect")
-        }
     }
 
     private static func isPaused(_ texts: [String]) -> Bool {
@@ -196,13 +221,13 @@ enum FarhandUI {
         try setPaused(false)
     }
 
-    /// Pauses or resumes remote control with the menu's switch. Returns the menu texts seen before.
+    /// Sets Pause Sharing. Returns the menu texts seen before.
     static func setPaused(_ on: Bool) throws -> [String] {
         let menu = try openMenu()
-        let t = AX.texts(menu)
+        let t = menuTitles(menu)
         if isPaused(t) != on {
-            guard let sw = sharingSwitch(menu) else { closeMenu(); throw AgentError("no remote-control switch in the menu") }
-            AX.press(sw)
+            guard let item = menuItem(menu, "Pause Sharing") else { closeMenu(); throw AgentError("no Pause Sharing item") }
+            AX.press(item)   // choosing an item closes the menu
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
         closeMenu()
@@ -267,6 +292,13 @@ enum ForceQuit {
 }
 
 enum Mouse {
+    /// Moves the pointer to a global top-left point (opens a submenu under it).
+    static func move(_ p: CGPoint) {
+        CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .mouseMoved,
+                mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+        usleep(150_000)
+    }
+
     /// A left click at a global top-left point.
     static func click(_ p: CGPoint) {
         let src = CGEventSource(stateID: .hidSystemState)
@@ -292,6 +324,14 @@ enum Keyboard {
                 e?.post(tap: .cghidEventTap)
                 usleep(8_000)
             }
+        }
+    }
+
+    static func escape() {
+        let src = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            CGEvent(keyboardEventSource: src, virtualKey: 0x35, keyDown: down)?.post(tap: .cghidEventTap) // kVK_Escape
+            usleep(8_000)
         }
     }
 

@@ -93,12 +93,12 @@ Not covered: a router behind another NAT (the mapper refuses a private external 
 ## Check 7: tampered SDP, revocation, ending in under 1 s
 
 - **Tampered SDP:** automated, see `LoopbackTests.testTamperedOfferIsRejectedEndToEnd` and protocol vectors `tampered-sdp`.
-- **Revocation:** on the host, use the menu bar → Paired devices → **Revoke**. A live session must end at once, and later connects must fail with "This device was removed". The worker test "revoking a client kicks its live socket and blocks reconnects" and `LoopbackTests.testRevokeEndsLiveSession` cover it.
+- **Revocation:** on the host, use the menu bar → **Paired Devices ▸ (device) ▸ Revoke**. A live session must end at once, and later connects must fail with "This device was removed". The worker test "revoking a client kicks its live socket and blocks reconnects" and `LoopbackTests.testRevokeEndsLiveSession` cover it.
 - **End and hotkey:** while a session is live, press **⌃⌥⌘.** on the host, or click **End Session**. The phone must show "Ended on the Mac" and the host's amber state must clear within **1 s**. Film it to measure. The automated tests assert that `endSessionNow` returns in under 1 s.
 
 ## Check 8: Mac to Mac
 
-Repeat checks 2 to 7 with the second Mac as the client. Use the menu's **Add a Mac…** (or **Open Your Macs…**) and paste the link into **Add a Mac** at the bottom of the window, with the link copied from the host's pairing window.
+Repeat checks 2 to 7 with the second Mac as the client. Use the menu's **Add a Mac…** (or **Your Macs…**) and paste the link into the field at the bottom of the window, with the link copied from the host's pairing window.
 
 ## Files, displays and HEVC (after 0.1.9)
 
