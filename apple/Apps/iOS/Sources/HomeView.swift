@@ -63,6 +63,12 @@ struct HomeView: View {
             }
             .refreshable { await directory.refresh() }
             .sheet(isPresented: $showSettings) { SettingsView() }
+            #if DEBUG
+            // `-FarhandDemoUnlock`: the locked-Mac pill and the Unlock prompt, for screenshots.
+            .fullScreenCover(isPresented: .constant(ProcessInfo.processInfo.arguments.contains("-FarhandDemoUnlock"))) {
+                DemoUnlockView()
+            }
+            #endif
             // Keyed on scenePhase: a plain .task captures the launch-time value (often
             // .inactive) and would never poll, leaving hosts on "Checking…".
             .task(id: scenePhase) {

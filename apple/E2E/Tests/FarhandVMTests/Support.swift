@@ -118,6 +118,9 @@ final class SessionRecorder: ClientSessionDelegate, @unchecked Sendable {
     var displayList: FHDisplayList? {
         messages.reversed().lazy.compactMap { if case .displayList(let d)? = $0.kind { d } else { nil } }.first
     }
+    var hostStatus: FHHostStatus? {
+        messages.reversed().lazy.compactMap { if case .hostStatus(let s)? = $0.kind { s } else { nil } }.first
+    }
     var features: FHHostFeatures? {
         messages.reversed().lazy.compactMap { if case .hostFeatures(let f)? = $0.kind { f } else { nil } }.first
     }

@@ -1,6 +1,7 @@
 import E2EProtocol
 @testable import FarhandCore
 import Foundation
+import ImageIO
 import XCTest
 
 /// Sessions that start while nobody is at the Mac: the display asleep, then also locked.
@@ -25,6 +26,51 @@ final class FarhandVMDisplaySleepTests: VMTestCase {
         try agent.post(AgentAPI.Path.lockScreen, Empty())
         pump(3)
         try sessionShowsScreen(after: "pmset displaysleepnow", label: "locked")
+    }
+
+    /// Still locked from test03. Asleep again, a session must light the display within a
+    /// few seconds with no input from the client (the host's pointer nudge), and the client
+    /// must learn that the Mac is locked (its Unlock button). Judged on the VM's own screen
+    /// (VNC): its capture keeps running while the display is off, so frames can't tell.
+    func test04_lockedDisplayWakesAndReportsLock() throws {
+        _ = try agent.call(AgentAPI.Path.shell, ShellCommand(command: "pmset displaysleepnow"), as: ShellResult.self)
+        pump(15)
+        XCTAssertLessThan(try vmScreenBrightness(), 5, "the VM's display is asleep before connecting")
+        let (s, rec) = try connect()
+        defer { s.end(); pump(2) }
+        pump(5)
+        let brightness = try vmScreenBrightness()
+        print("METRIC e2e locked_wake_vnc_brightness=\(Int(brightness))")
+        XCTAssertGreaterThan(brightness, 20, "the display is still dark 5 s into a session with no input")
+        try waitFor(3, "lock status") { rec.hostStatus?.screenLocked == true }
+
+        // The Unlock button's messages with a wrong, made-up password: they reach the
+        // lock screen and the Mac stays locked (never the VM's real password).
+        for m in Channel.unlock(password: "farhand-e2e-wrong") { s.send(m) }
+        pump(3)
+        XCTAssertEqual(rec.hostStatus?.screenLocked, true, "a wrong password leaves the Mac locked")
+        XCTAssertEqual(rec.phase, .live)
+    }
+
+    /// Mean brightness (0–255) of the VM's screen right now, from a VNC screenshot.
+    private func vmScreenBrightness() throws -> Double {
+        let dir = ProcessInfo.processInfo.environment["FARHAND_VM_DIR"] ?? "/Volumes/BotDisk/FarhandVM"
+        let png = FileManager.default.temporaryDirectory.appendingPathComponent("farhand-vm-shot-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: png) }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "\(dir)/vm.sh")
+        p.arguments = ["shot", png.path]
+        p.standardOutput = FileHandle.nullDevice
+        try p.run()
+        p.waitUntilExit()
+        let src = try XCTUnwrap(CGImageSourceCreateWithURL(png as CFURL, nil), "vm.sh shot wrote no image")
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(src, 0, nil))
+        let w = 64, h = 36
+        var pixels = [UInt8](repeating: 0, count: w * h)
+        let ctx = try XCTUnwrap(CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return Double(pixels.reduce(0) { $0 + Int($1) }) / Double(pixels.count)
     }
 
     /// Runs `command` (puts the display to sleep), waits, connects, waits 20 s with no

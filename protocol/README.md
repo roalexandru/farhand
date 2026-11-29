@@ -164,7 +164,7 @@ Every message is one `ChannelMessage`, at most 256 KiB serialized (the SCTP max-
 - **Keys.** USB HID usage page 0x07. Modifiers are sent as their own key events (`0xE0–0xE7`). Every event also carries the full modifier byte (boot-protocol layout), so the host can resync. `TextInput` types Unicode directly. Use it for soft keyboards, IME and emoji: it doesn't depend on the host's keyboard layout.
 - **Ctrl↔⌘.** With `SessionOptions.swap_ctrl_cmd`, the host swaps `0xE0↔0xE3` and `0xE4↔0xE7`, and the matching modifier bits.
 - **ReleaseAll.** Send it on focus loss and before ending the session.
-- **Host → client.** The host sends `DisplayInfo` (also after resolution changes), `CursorPosition` (when the cursor moves locally) and `HostStatus`.
+- **Host → client.** The host sends `DisplayInfo` (also after resolution changes), `CursorPosition` (when the cursor moves locally) and `HostStatus`: once when the channels open, then whenever it changes. `screen_locked` is set while the host shows its lock screen (screen sessions only); a client may then offer to type the password, as one `TextInput` per character followed by the Return key (HID 0x28). The password is typed like any other input and is never stored.
 - **HostFeatures** (host → client, once the channels open, again when a setting changes): `files` (accepts file transfer on `fh-f`), `display_select` (accepts `SelectDisplay`) and `resolution` (accepts `SetResolution`). A host that predates a field leaves it false; clients hide that feature.
 
 ### Displays

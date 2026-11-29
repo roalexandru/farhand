@@ -35,23 +35,39 @@ enum DisplayPower {
         nudgePointer()
     }
 
-    /// Moves the pointer one point and back: an input event, which the lock screen counts
+    /// Moves the pointer one point (alternately left and right): an input event, which the lock screen counts
     /// as someone being there. Declared activity alone isn't enough on macOS 27: a Mac mini
     /// whose locked external display was asleep showed black until the remote mouse moved,
     /// and its display went off ~10 s after the wake (2026-11-29). Never while a mouse
     /// button is down (it would end a drag). Needs Accessibility, like all input.
     static func nudgePointer() {
         guard !anyButtonDown(), let here = CGEvent(source: nil)?.location else { return }
-        let src = CGEventSource(stateID: .hidSystemState)
-        let away = CGPoint(x: here.x + (here.x >= 1 ? -1 : 1), y: here.y)
-        for p in [away, here] {
-            CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?
-                .post(tap: .cghidEventTap)
+        // One point left, the next time one point right: a move that returns to the same
+        // spot at once doesn't wake the display (seen in the test VM, 2026-11-29).
+        let step: CGFloat = nudgeLeft.withLock { left in left.toggle(); return left ? -1 : 1 }
+        let to = CGPoint(x: here.x + (here.x + step < 0 ? -step : step), y: here.y)
+        nudgeSource.withLock { source in
+            CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                    mouseCursorPosition: to, mouseButton: .left)?.post(tap: .cghidEventTap)
         }
     }
+    private static let nudgeLeft = OSAllocatedUnfairLock(initialState: false)
+    /// Posted like `InputInjector`'s events: one lasting source with no local-event
+    /// suppression. A fresh default source each time often didn't wake the display; a
+    /// move from the injector always did (test VM, 2026-11-29).
+    private static let nudgeSource = OSAllocatedUnfairLock<CGEventSource?>(uncheckedState: {
+        let s = CGEventSource(stateID: .hidSystemState)
+        s?.localEventsSuppressionInterval = 0
+        return s
+    }())
 
     private static func anyButtonDown() -> Bool {
         (0..<5).contains { CGEventSource.buttonState(.combinedSessionState, button: CGMouseButton(rawValue: $0)!) }
+    }
+
+    static func screenLocked() -> Bool {
+        guard let d = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (d["CGSSessionScreenIsLocked"] as? Bool) == true
     }
 
     /// Seconds since the last keyboard, mouse or trackpad event (local or injected).
@@ -339,6 +355,10 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     // MARK: resolution
 
     public var allowsResolutionChange: Bool { allowResolution() }
+
+    /// The login window's own flag for the lock screen (the same one `ioreg` shows as
+    /// CGSSessionScreenIsLocked). Reading it needs no permission.
+    public var screenLocked: Bool { DisplayPower.screenLocked() }
 
     public func setResolution(_ mode: FHDisplayMode) {
         let restoreOnly = mode.widthPt == 0 || mode.heightPt == 0

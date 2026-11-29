@@ -133,6 +133,10 @@ struct RemoteWindow: View {
         } message: {
             Text("Sending system shortcuts like ⌘Tab to the remote Mac needs Accessibility permission for Farhand on this Mac.")
         }
+        .unlockSheet(model.unlocker)
+        .onChange(of: model.hostStatus.screenLocked) { _, locked in
+            if !locked { model.unlocker.macUnlocked() }
+        }
         .simultaneousGesture(TapGesture().onEnded { captureKeyboard = true })
     }
 
@@ -144,6 +148,12 @@ struct RemoteWindow: View {
             }
             .pickerStyle(.segmented)
             .help("Fit or Actual Size")
+
+            // Typing into the window works as well; this types a saved password after
+            // Touch ID, or asks in a secure field.
+            if model.hostStatus.screenLocked, model.display == .live {
+                UnlockToolbarButton(unlock: model.unlocker)
+            }
 
             if model.displays.count > 1 {
                 Menu {
@@ -204,6 +214,29 @@ struct RemoteWindow: View {
                 dismiss()
             } label: { Label("Disconnect", systemImage: "xmark.circle") }
                 .help("Disconnect")
+        }
+    }
+}
+
+/// Unlock: a saved password after Touch ID (or this Mac's password), else the prompt.
+/// Its menu types by hand or forgets the saved one.
+private struct UnlockToolbarButton: View {
+    @ObservedObject var unlock: UnlockController
+    var body: some View {
+        if unlock.isSaved {
+            Menu {
+                Button("Type Password…") { unlock.ask(nil) }
+                Button("Forget Saved Password") { unlock.forgetSaved() }
+            } label: {
+                Label("Unlock", systemImage: "lock.open")
+            } primaryAction: {
+                unlock.unlockTapped()
+            }
+            .disabled(unlock.busy)
+            .help("Unlock with the Saved Password")
+        } else {
+            Button { unlock.unlockTapped() } label: { Label("Unlock", systemImage: "lock.open") }
+                .help("Type the Password into Its Lock Screen")
         }
     }
 }

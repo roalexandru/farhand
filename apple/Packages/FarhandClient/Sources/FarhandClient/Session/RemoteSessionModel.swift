@@ -55,6 +55,8 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     }
 
     public let host: TrustedPeer
+    /// The Unlock button's flow (saved password, prompt) for this Mac.
+    public private(set) lazy var unlocker = UnlockController(model: self)
     public let videoView = FarhandVideoView()
     public var interpreter = TrackpadInterpreter()
     /// Light haptic hook fired when the first live frame lands.
@@ -315,6 +317,14 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
 
     public func send(_ messages: [FHChannelMessage]) {
         for m in messages { session?.send(m) }
+    }
+
+    /// Types the Mac's password into its lock screen, then Return (the Unlock button,
+    /// shown while `hostStatus.screenLocked`). Sticky modifiers don't apply: text goes
+    /// without modifier flags. The password isn't kept or logged here.
+    public func unlock(password: String) {
+        guard !password.isEmpty else { return }
+        send(Channel.unlock(password: password))
     }
 
     /// Key with sticky modifiers applied (iPhone toolbar).

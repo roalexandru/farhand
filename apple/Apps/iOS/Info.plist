@@ -26,6 +26,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Farhand uses the camera to scan the pairing code shown on your Mac.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Farhand asks for Face ID before it types a Mac password you saved.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Farhand connects directly to your Mac when it's on the same network.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>

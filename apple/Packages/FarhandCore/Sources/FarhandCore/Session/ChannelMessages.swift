@@ -53,6 +53,15 @@ public enum Channel {
         return c
     }
 
+    /// Types `password` into the host's lock screen and presses Return: one TextInput per
+    /// character (layout-independent, and a secure field takes them one by one), then the
+    /// Return key. The messages travel only over the session's encrypted data channel;
+    /// nothing keeps or logs them.
+    public static func unlock(password: String) -> [FHChannelMessage] {
+        password.prefix(ChannelLimits.maxTextUTF16).map { text(String($0)) }
+            + [key(usage: 0x28, down: true, modifiers: 0), key(usage: 0x28, down: false, modifiers: 0)]
+    }
+
     public static var releaseAll: FHChannelMessage {
         var c = FHChannelMessage()
         c.releaseAll = FHReleaseAll()

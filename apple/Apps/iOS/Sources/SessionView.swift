@@ -45,6 +45,9 @@ struct SessionView: View {
                     PathBadge(route: model.stats.route)
                 }
                 .padding(.horizontal, 12)
+                if model.hostStatus.screenLocked, model.display == .live {
+                    LockedPill(unlock: model.unlocker) { keyboardUp = false }
+                }
                 if inputMode == TrackpadInterpreter.Mode.pan.rawValue { panPill }
                 if let modeToast { toast(modeToast) }
                 Spacer()
@@ -77,6 +80,7 @@ struct SessionView: View {
                 model.sendFiles(urls)
             }
         }
+        .unlockSheet(model.unlocker)
         // A remote screen: always dark chrome (toolbar, menus, cards), whatever the system appearance.
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
@@ -106,10 +110,14 @@ struct SessionView: View {
                 }
             }
         }
+        .onChange(of: model.hostStatus.screenLocked) { _, locked in
+            if !locked { model.unlocker.macUnlocked() }
+        }
         .onChange(of: keyboardUp) { _, up in
             if up { Telemetry.feature(.keyboardOpened) }
         }
         .onChange(of: scenePhase) { _, p in
+            if p != .active { model.unlocker.cancel() }
             if p == .background { model.saveSnapshot() }
             if p == .active, model.display == .reconnecting { model.reconnect() }
         }
@@ -364,3 +372,58 @@ struct SessionToolbar: View {
             .background(on ? Theme.accent : Color.clear, in: Circle())
     }
 }
+
+/// While the Mac shows its lock screen. Typing the password with the keyboard works too;
+/// this types a saved one after Face ID, or asks for it in a secure field, then presses
+/// Return. Long-press to type it by hand when one is saved.
+struct LockedPill: View {
+    @ObservedObject var unlock: UnlockController
+    var willAct: () -> Void
+
+    var body: some View {
+        Button {
+            willAct()
+            unlock.unlockTapped()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: unlock.isSaved ? (SavedMacPasswords.biometryName == "Touch ID" ? "touchid" : "faceid") : "lock.fill")
+                Text(unlock.isSaved ? "Mac is locked · Unlock with \(SavedMacPasswords.biometryName ?? "Passcode")" : "Mac is locked · Unlock")
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Theme.textPrimary)
+            .padding(.horizontal, 12).frame(height: 30)
+            .background(.ultraThinMaterial, in: Capsule())
+        }
+        .disabled(unlock.busy)
+        .contextMenu {
+            if unlock.isSaved {
+                Button("Type Password…", systemImage: "keyboard") { willAct(); unlock.ask(nil) }
+                Button("Forget Saved Password", systemImage: "trash", role: .destructive) { unlock.forgetSaved() }
+            }
+        }
+        .accessibilityLabel(unlock.isSaved ? "The Mac is locked. Unlock with the saved password" : "The Mac is locked. Unlock")
+        .accessibilityIdentifier("unlock-mac")
+        .padding(.top, 6)
+    }
+}
+
+#if DEBUG
+/// `-FarhandDemoUnlock`: a made-up Mac whose session never starts, showing the pill and
+/// the prompt.
+struct DemoUnlockView: View {
+    @StateObject private var model = RemoteSessionModel(
+        host: TrustedPeer(deviceID: String(repeating: "0", count: 32), ed25519: Data(count: 32), x25519: Data(count: 32),
+                          name: "Studio Mac", platform: FHPlatform.macos.rawValue),
+        makeSession: { fatalError("demo only") })
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Theme.stage.ignoresSafeArea()
+            LockedPill(unlock: model.unlocker) {}
+        }
+        .preferredColorScheme(.dark)
+        .unlockSheet(model.unlocker)
+        .onAppear { model.unlocker.ask(nil) }
+    }
+}
+#endif

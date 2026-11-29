@@ -21,6 +21,9 @@ public protocol HostMediaProvider: AnyObject {
     /// Runs the captured display at `mode` (from `DisplayList.modes`; zero size = the
     /// owner's own) until the session ends. The provider sends DisplayInfo/DisplayList.
     func setResolution(_ mode: FHDisplayMode)
+    /// Whether the Mac shows its lock screen (read about once a second during a screen
+    /// session; clients offer to type the password when it is).
+    var screenLocked: Bool { get }
 }
 
 public extension HostMediaProvider {
@@ -28,6 +31,7 @@ public extension HostMediaProvider {
     func selectDisplay(_ id: UInt32) {}
     var allowsResolutionChange: Bool { false }
     func setResolution(_ mode: FHDisplayMode) {}
+    var screenLocked: Bool { false }
 }
 
 /// What is copied on the host, for a client's FileRequest.
@@ -279,6 +283,8 @@ public final class HostService: NSObject, @unchecked Sendable {
     /// Silence after which a heartbeat-capable client is treated as gone.
     public static var livenessTimeout: TimeInterval = 12
     private var statsTimer: DispatchSourceTimer?
+    /// The HostStatus last sent this session; a new one goes out only when it changes.
+    private var sentStatus: FHHostStatus?
     /// session_quality for the current session; nil once reported (queue).
     private var quality: SessionQualityCollector?
     /// The session's terminal, if one is open (queue).
@@ -655,6 +661,7 @@ public final class HostService: NSObject, @unchecked Sendable {
         connectTimer = nil
         statsTimer?.cancel()
         statsTimer = nil
+        sentStatus = nil
         pendingRemoteCandidates.removeAll()
         if !mappings.isEmpty || !mappingRequested.isEmpty { portMapper?.releaseAll() }
         mappings.removeAll()
@@ -1129,6 +1136,7 @@ public final class HostService: NSObject, @unchecked Sendable {
         t.schedule(deadline: .now() + 1, repeating: 1)
         t.setEventHandler { [weak self] in
             guard let self, let ps = self.peerSession else { return }
+            if self.sentStatus != nil { self.sendStatusLocked() }
             // While the link is recovering the recovery deadline decides, not liveness.
             if self.heartbeatSeen, self.recoveryStartedAt == nil, Date().timeIntervalSince(self.lastInbound) > Self.livenessTimeout {
                 self.log.info("client silent for \(Self.livenessTimeout, privacy: .public) s; ending session")
@@ -1248,17 +1256,29 @@ extension HostService: PeerSessionDelegate {
 
     public func peerChannelsDidOpen(_ session: PeerSession) {
         guard session === peerSession else { return }
-        var status = FHHostStatus()
-        status.paused = paused
-        var c = FHChannelMessage()
-        c.hostStatus = status
-        session.send(c)
+        sentStatus = nil
+        sendStatusLocked()
         sendFeaturesLocked()
         if !sessionOptions.terminalOnly, let list = media?.displayList() {
             var m = FHChannelMessage()
             m.displayList = list
             session.send(m)
         }
+    }
+
+    /// Sends HostStatus when it differs from what the client last got (always the first
+    /// time). `screen_locked` is only reported to screen sessions: a terminal can't type
+    /// into the lock screen.
+    private func sendStatusLocked() {
+        guard let ps = peerSession else { return }
+        var status = FHHostStatus()
+        status.paused = paused
+        status.screenLocked = !sessionOptions.terminalOnly && media?.screenLocked == true
+        guard status != sentStatus else { return }
+        sentStatus = status
+        var c = FHChannelMessage()
+        c.hostStatus = status
+        ps.send(c)
     }
 
     private func sendFeaturesLocked() {

@@ -10,6 +10,9 @@ final class FakeMedia: HostMediaProvider, @unchecked Sendable {
     let lock = NSLock()
     var inputs: [FHChannelMessage] = []
     var blocked: FHRejectReason?
+    /// What `screenLocked` reports (the host polls it during a session).
+    var locked = false
+    var screenLocked: Bool { lock.withLock { locked } }
     private var source: RTCVideoSource?
     private var capturer: RTCVideoCapturer?
     private var timer: DispatchSourceTimer?
@@ -398,6 +401,34 @@ final class LoopbackTests: LoopbackHarness {
         waitUntil(6, "host idle after silence") { rig.host.sessionPhase == .idle }
         print("METRIC loopback silent_client_release_s=\(String(format: "%.1f", Date().timeIntervalSince(t0)))")
         XCTAssertEqual(rig.clientRec.phase, .ended(.error), "client is told why")
+    }
+
+    /// The lock screen: HostStatus follows it during a session, and the Unlock button's
+    /// messages arrive as one character each, then Return.
+    func testLockStatusReachesClientAndUnlockTypes() throws {
+        let rig = makeRig()
+        rig.client.connect()
+        waitUntil(5, "channels") { rig.clientRec.channelsAreOpen }
+        func statuses() -> [FHHostStatus] {
+            rig.clientRec.lock.withLock { rig.clientRec.messages.compactMap { if case .hostStatus(let s)? = $0.kind { s } else { nil } } }
+        }
+        waitUntil(2, "first status") { !statuses().isEmpty }
+        XCTAssertFalse(statuses().last!.screenLocked)
+
+        rig.media.lock.withLock { rig.media.locked = true }
+        waitUntil(3, "locked status") { statuses().last?.screenLocked == true }
+
+        let before = rig.media.lock.withLock { rig.media.inputs.count }
+        for m in Channel.unlock(password: "pä5 ") { rig.client.send(m) }
+        waitUntil(3, "unlock input") { rig.media.lock.withLock { rig.media.inputs.count } >= before + 6 }
+        let typed = rig.media.lock.withLock { Array(rig.media.inputs[before...]) }
+        XCTAssertEqual(typed.compactMap { if case .text(let t)? = $0.kind { t.text } else { nil } }, ["p", "ä", "5", " "])
+        XCTAssertEqual(typed.compactMap { if case .key(let k)? = $0.kind { "\(k.usage):\(k.down)" } else { nil } }, ["40:true", "40:false"])
+
+        rig.media.lock.withLock { rig.media.locked = false }
+        waitUntil(3, "unlocked status") { statuses().last?.screenLocked == false }
+        XCTAssertEqual(statuses().count, 3, "a status goes out only when it changes")
+        rig.client.end()
     }
 
     func testPausedHostRejects() throws {

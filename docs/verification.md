@@ -187,6 +187,9 @@ It types only after checking that the focused element is the pairing code field.
 | 01 pairing | pairs through the Mac UI |
 | 02 display asleep | `pmset displaysleepnow`, then a session with no input for 20 s: the newest frame isn't black, and the Mac's input idle time stays under 8 s (the host's pointer nudges) |
 | 03 asleep and locked | the same after ⌃⌘Q (agent `/keys/lock`) |
+| 04 locked display wakes, lock reported | still locked, display asleep again (VNC screenshot dark first): 5 s into a session with no input the VM's own screen (VNC) is lit, the client gets `HostStatus.screen_locked`, and the Unlock messages with a made-up wrong password leave it locked |
+
+**Unlock button, on real devices** (the VM's real password is never typed by tests): lock the Mac, connect from the iPhone, tap "Mac is locked · Unlock", type the password with Save on: the Mac unlocks and the pill goes; lock again: the pill says "Unlock with Face ID", Face ID types it; type a wrong password: "Still locked…" asks again and nothing is saved; long-press ▸ Forget Saved Password; Forget the Mac on the iPhone removes the saved password too. The same from the Mac client's Unlock toolbar button (Touch ID or this Mac's password).
 
 The VM's virtual display never powers off, so this can't show the black picture a real external display gave (that needs a real Mac: lock it, let the display sleep, connect from the phone without touching anything, and wait 30 s). The next `vm_up` sees the locked session, clears `autoLoginUserScreenLocked` and reboots once.
 
