@@ -3,6 +3,12 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Release 0.1.10 (2026-11-30)
+
+- **Released:** Mac 0.1.10 (86) from 0a1dc9f: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.10.dmg`. Installed Macs get it through Sparkle once idle. iOS 0.1.10 (86) uploaded to App Store Connect with `scripts/release-ios.sh` (TestFlight Internal after processing). Worker and site deployed the same day (version dfd9841a; smoke test passed; site files unchanged).
+- **In it:** iPhone HEVC off by default (black screen), the decoder asking for a keyframe after a failure, the iPhone Paste key, and the shared clipboard (below).
+- **Note:** the Mac release waited until this Mac was unlocked (signing and notarization need the login keychain). The iOS export warns that the prebuilt WebRTC.framework has no dSYM; it doesn't affect the app.
+
 ## Shared clipboard: copy on the Mac, paste on the iPhone (2026-11-30)
 
 - **Asked:** copy text on the controlled Mac and have it on the iPhone's clipboard, ideally a shared clipboard. Before, Mac → iPhone was a manual menu item (Get What's Copied on the Mac), shown only with file transfer on. Not released yet.
