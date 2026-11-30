@@ -273,6 +273,17 @@ export declare type SessionOptions = Message<"farhand.v1.SessionOptions"> & {
    * @generated from field: bool terminal_only = 4;
    */
   terminalOnly: boolean;
+
+  /**
+   * Shared clipboard: the client asks the host to send `Clipboard` on its own whenever
+   * text is copied on the host during this (screen) session. The host does so only if its
+   * owner allows it, and says so with HostFeatures.clipboard_sync. Never in a
+   * terminal-only or paused session; text a password manager marks as concealed or
+   * transient is never sent.
+   *
+   * @generated from field: bool clipboard_sync = 5;
+   */
+  clipboardSync: boolean;
 };
 
 /**

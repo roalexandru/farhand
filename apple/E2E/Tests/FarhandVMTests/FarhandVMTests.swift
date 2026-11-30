@@ -112,6 +112,33 @@ final class FarhandVMTests: VMTestCase {
         try waitFor(5, "clipboard from the Mac") { rec.clipboardTexts.contains(fromMac) }
     }
 
+    /// Shared clipboard: text copied on the Mac reaches the client by itself; the client's
+    /// own text isn't echoed back, and a password manager's concealed item is never sent.
+    func test06c_sharedClipboard() throws {
+        let (s, rec) = try sharedSession()
+        XCTAssertEqual(rec.features?.clipboardSync, true, "the Mac shares its clipboard")
+        let token = UUID().uuidString.prefix(8)
+        let copied = "copied on the Mac \(token) ✓"
+        try agent.post(AgentAPI.Path.pasteboardSet, PasteboardSet(text: copied))
+        try waitFor(3, "the copy reached the client by itself") { rec.clipboardTexts.contains(copied) }
+
+        let toMac = "from the client \(token)"
+        s.send(Channel.clipboard(toMac))
+        try waitFor(5, "clipboard at the Mac") { (try agent.call(AgentAPI.Path.pasteboard) as PasteboardState).text == toMac }
+
+        let secret = "concealed \(token)"
+        // JavaScript for Automation in single quotes, so zsh leaves its $(...) alone.
+        let jxa = #"ObjC.import("AppKit"); var pb = $.NSPasteboard.generalPasteboard; pb.clearContents; "#
+            + #"pb.declareTypesOwner($(["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]), null); "#
+            + #"pb.setStringForType($("\#(secret)"), $("public.utf8-plain-text"))"#
+        let r: ShellResult = try agent.call(AgentAPI.Path.shell, ShellCommand(command: "osascript -l JavaScript -e '\(jxa)'"), as: ShellResult.self)
+        XCTAssertEqual(r.status, 0, r.output)
+        try waitFor(3, "concealed item on the Mac") { (try agent.call(AgentAPI.Path.pasteboard) as PasteboardState).text == secret }
+        pump(2) // four checks of the Mac's pasteboard
+        XCTAssertFalse(rec.clipboardTexts.contains(toMac), "the client's own text came back")
+        XCTAssertFalse(rec.clipboardTexts.contains(secret), "a concealed item was sent")
+    }
+
     /// The iPhone's Paste key: copied lines typed into Terminal on the Mac, Return between,
     /// run by its shell (Terminal takes the synthetic Unicode text as typing).
     func test06b_pasteIntoTerminal() throws {

@@ -64,6 +64,7 @@ public final class HostFiles: HostFileProvider, @unchecked Sendable {
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setData(data, forType: type)
+            HostClipboard.noteOwnWrite(pb)
         }
     }
 

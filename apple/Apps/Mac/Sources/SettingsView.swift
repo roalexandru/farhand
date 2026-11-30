@@ -65,6 +65,9 @@ private struct GeneralSettings: View {
                 Toggle(isOn: $host.allowFileTransfer) {
                     Text("Allow file transfer")
                 }
+                Toggle(isOn: $host.shareClipboard) {
+                    SettingLabel("Share clipboard with devices", detail: "Text you copy here goes to the device controlling this Mac.")
+                }
                 Toggle(isOn: $host.allowResolutionChange) {
                     Text("Allow devices to change the resolution")
                 }
@@ -206,6 +209,7 @@ private struct RemoteControlSettings: View {
     @AppStorage("client.swapCtrlCmd") private var swapCtrlCmd = false
     @AppStorage("client.passSystemShortcuts") private var passSystemShortcuts = false
     @AppStorage("client.forceRelay") private var forceRelay = false
+    @AppStorage(ClipboardSharing.preferenceKey) private var shareClipboard = true
     @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = HEVCSupport.defaultEnabled
 
     var body: some View {
@@ -219,6 +223,14 @@ private struct RemoteControlSettings: View {
                 }
             } header: {
                 Text("Keyboard")
+            }
+
+            Section {
+                Toggle(isOn: $shareClipboard) {
+                    SettingLabel("Share clipboard", detail: "Copy on either Mac, paste on the other. Applies from the next connection.")
+                }
+            } header: {
+                Text("Clipboard")
             }
 
             Section {

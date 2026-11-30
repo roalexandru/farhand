@@ -683,6 +683,13 @@ export declare type HostFeatures = Message<"farhand.v1.HostFeatures"> & {
    * @generated from field: bool resolution = 3;
    */
   resolution: boolean;
+
+  /**
+   * sends Clipboard when text is copied (SessionOptions.clipboard_sync)
+   *
+   * @generated from field: bool clipboard_sync = 4;
+   */
+  clipboardSync: boolean;
 };
 
 /**

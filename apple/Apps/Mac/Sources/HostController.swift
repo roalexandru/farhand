@@ -58,6 +58,16 @@ final class HostController: NSObject, ObservableObject {
         }
     }
     let hostFiles = HostFiles()
+    /// "Share clipboard with devices" (Settings): text copied on this Mac goes to the
+    /// device controlling it (when that device asks). Turning it off stops at once.
+    @Published var shareClipboard = ClipboardDefaults.sharing {
+        didSet {
+            guard shareClipboard != oldValue else { return }
+            UserDefaults.standard.set(shareClipboard, forKey: ClipboardDefaults.shareKey)
+            service.clipboardSettingChanged()
+        }
+    }
+    let hostClipboard = HostClipboard()
     /// "Allow devices to change the resolution" (Settings): a client may run the shown
     /// display at another resolution during its session. Turning it off puts it back.
     @Published var allowResolutionChange = ResolutionDefaults.allowed {
@@ -183,6 +193,7 @@ final class HostController: NSObject, ObservableObject {
         allowTerminal = !trust.flag(Self.terminalDisabledFlag)
         service.terminals = terminalHost
         service.files = hostFiles
+        service.clipboard = hostClipboard
         hostFiles.onEvent = { event in
             switch event {
             case .receivedFile(_, _, let index, let count) where index == count - 1: Telemetry.feature(.filesReceived)

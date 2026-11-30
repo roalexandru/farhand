@@ -416,7 +416,8 @@ struct SessionToolbar: View {
 
     /// Types what is copied on this iPhone into the Mac's focused app. The system paste
     /// button reads the clipboard without iOS asking "Allow Paste?" each time, and is
-    /// dimmed when nothing is copied.
+    /// dimmed when nothing is copied. Touch and hold: put it on the Mac's clipboard instead
+    /// (that read goes through iOS's paste prompt, unless allowed in Settings).
     private var pasteKey: some View {
         PasteButton(payloadType: String.self) { strings in
             let text = strings.joined(separator: "\n")
@@ -428,6 +429,9 @@ struct SessionToolbar: View {
         .foregroundStyle(Theme.textPrimary)
         .controlSize(.small)
         .accessibilityIdentifier("paste-key")
+        .contextMenu {
+            Button { model.sendClipboard() } label: { Label("Copy to the Mac's Clipboard", systemImage: "doc.on.clipboard") }
+        }
     }
 
     /// A modifier styled like the keys beside it.

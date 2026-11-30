@@ -137,6 +137,21 @@ final class FarhandiOSE2ETests: XCTestCase {
         try eventually(8, "pasted text on the Mac") {
             (try dict("/target/state")["text"] as? String ?? "").contains("hello e2e pasted ✓")
         }
+        // Touch and hold: the copied text goes on the Mac's clipboard instead. iOS may ask
+        // "Allow Paste" for that read (Simulator only, in this test).
+        UIPasteboard.general.string = "to the Mac's clipboard"
+        paste.press(forDuration: 1.0)
+        let toClipboard = app.buttons["Copy to the Mac's Clipboard"]
+        XCTAssertTrue(toClipboard.waitForExistence(timeout: 5), "touch-and-hold menu")
+        toClipboard.tap()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
+        if allow.waitForExistence(timeout: 2) { allow.tap() }
+        try eventually(8, "text on the Mac's clipboard") {
+            try dict("/pasteboard")["text"] as? String == "to the Mac's clipboard"
+        }
+        // Shared clipboard: copied on the Mac, ready on the phone (the app says so).
+        _ = try call("/pasteboard/set", ["text": "copied on the Mac for the phone"])
+        XCTAssertTrue(app.staticTexts["Copied on the Mac: paste it here too"].waitForExistence(timeout: 5), "shared clipboard reached the phone")
         app.buttons["Keyboard"].tap()
 
         // End.

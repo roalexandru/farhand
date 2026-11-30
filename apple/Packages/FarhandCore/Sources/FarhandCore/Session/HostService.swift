@@ -56,6 +56,18 @@ public protocol HostFileProvider: AnyObject {
     func fileEvent(_ event: FileTransferEvent)
 }
 
+/// What the Mac host app plugs in for the shared clipboard (README §6, Shared clipboard):
+/// text copied on this Mac goes to the client during a screen session that asked for it.
+public protocol HostClipboardProvider: AnyObject {
+    /// The owner's "Share clipboard with devices" setting.
+    var sharingAllowed: Bool { get }
+    /// From now on, calls `copied` (on any queue) with each text copied on this Mac: only
+    /// new copies, not what was copied before; never text the host put there itself (a
+    /// client's Clipboard) or that a password manager marked concealed or transient.
+    func startWatching(_ copied: @escaping @Sendable (String) -> Void)
+    func stopWatching()
+}
+
 /// What the Mac host app plugs in for Terminal (README §6, Terminal): a shell on a
 /// pseudo-terminal. Separate from `HostMediaProvider` because a terminal-only session
 /// needs no capture and no Screen Recording permission.
@@ -201,6 +213,10 @@ public final class HostService: NSObject, @unchecked Sendable {
     public weak var terminals: HostTerminalProvider?
     /// File transfer support; nil on hosts without it (no HostFeatures.files).
     public weak var files: HostFileProvider?
+    /// Shared clipboard support; nil on hosts without it (no HostFeatures.clipboard_sync).
+    public weak var clipboard: HostClipboardProvider?
+    /// Whether `clipboard` is watching for the current session (queue).
+    private var clipboardWatching = false
     /// The current session's transfers (queue).
     private var transfer: FileTransfer?
     /// Forwards the session's UDP port on the router, so a client behind a carrier NAT
@@ -685,6 +701,7 @@ public final class HostService: NSObject, @unchecked Sendable {
         sessionPeer = nil
         sessionID = ""
         sessionOptions = FHSessionOptions()
+        updateClipboardWatchLocked()
         lastMoveSeq = nil
         heartbeatSeen = false
         sessionPhase = .idle
@@ -1259,6 +1276,7 @@ extension HostService: PeerSessionDelegate {
         sentStatus = nil
         sendStatusLocked()
         sendFeaturesLocked()
+        updateClipboardWatchLocked()
         if !sessionOptions.terminalOnly, let list = media?.displayList() {
             var m = FHChannelMessage()
             m.displayList = list
@@ -1287,6 +1305,7 @@ extension HostService: PeerSessionDelegate {
         f.files = !sessionOptions.terminalOnly && files != nil && filesBlockedLocked() == nil
         f.displaySelect = !sessionOptions.terminalOnly && media?.displayList() != nil
         f.resolution = !sessionOptions.terminalOnly && media?.allowsResolutionChange == true
+        f.clipboardSync = clipboardSyncLocked
         var m = FHChannelMessage()
         m.hostFeatures = f
         ps.send(m)
@@ -1298,6 +1317,40 @@ extension HostService: PeerSessionDelegate {
         queue.async {
             if let why = self.filesBlockedLocked() { self.transfer?.cancelAll(reason: why) }
             self.sendFeaturesLocked()
+        }
+    }
+
+    /// The owner changed "Share clipboard with devices": starts or stops sending copies and
+    /// tells the client.
+    public func clipboardSettingChanged() {
+        queue.async {
+            self.updateClipboardWatchLocked()
+            self.sendFeaturesLocked()
+        }
+    }
+
+    // MARK: - Shared clipboard (queue)
+
+    /// The client asked for it, the owner allows it, and this is a live screen session.
+    private var clipboardSyncLocked: Bool {
+        sessionOptions.clipboardSync && !sessionOptions.terminalOnly && peerSession != nil
+            && clipboard?.sharingAllowed == true
+    }
+
+    private func updateClipboardWatchLocked() {
+        let want = clipboardSyncLocked
+        guard want != clipboardWatching else { return }
+        clipboardWatching = want
+        guard want else { clipboard?.stopWatching(); return }
+        let gen = generation
+        clipboard?.startWatching { [weak self] text in
+            guard let self else { return }
+            self.queue.async {
+                // Only to the session it was started for, and never while sharing is paused.
+                guard self.generation == gen, self.clipboardSyncLocked, !self.paused, let ps = self.peerSession,
+                      !text.isEmpty, ChannelLimits.clipboardFits(text) else { return }
+                ps.send(Channel.clipboard(text))
+            }
         }
     }
 

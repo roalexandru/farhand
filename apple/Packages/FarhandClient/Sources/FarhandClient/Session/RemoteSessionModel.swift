@@ -91,6 +91,9 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             let s = ClientSession(host: host, identity: identity, transport: transport) {
                 try await api.iceConfig(forceRelay: options.forceRelay)
             }
+            var options = options
+            // Shared clipboard: the Mac sends text copied on it, if its owner allows that.
+            options.clipboardSync = !options.terminalOnly && ClipboardSharing.enabled
             s.options = options
             return s
         }
@@ -201,6 +204,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     /// Fetches what is copied on the host: files are saved here, an image or text goes
     /// on this device's clipboard.
     public func getFromHost() {
+        awaitingHostClipboard = true
         transferStatus = TransferStatus(text: "Asking the Mac…", fraction: 0)
         session?.requestHostClipboard()
     }
@@ -212,6 +216,8 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
 
     public func dismissTransferStatus() { transferStatus = nil }
 
+    /// "Get What's Copied on the Mac" is waiting for its answer.
+    private var awaitingHostClipboard = false
     private var statusClear: Task<Void, Never>?
     /// Shows a result, cleared after a few seconds unless something newer replaced it.
     private func show(_ status: TransferStatus) {
@@ -453,9 +459,13 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         case .display(let d)?:
             currentDisplayID = d.displayID
         case .clipboard(let c)?:
-            // Only arrives in answer to "Get from Mac".
+            // The answer to "Get from Mac", or text just copied on the Mac (shared clipboard,
+            // which this device asked for when the session started and may have turned off since).
+            let requested = awaitingHostClipboard
+            awaitingHostClipboard = false
+            guard requested || ClipboardSharing.enabled else { return }
             LocalPasteboard.write(text: c.text)
-            show(TransferStatus(text: "Text from the Mac copied to this device"))
+            show(TransferStatus(text: requested ? "Text from the Mac copied to this device" : "Copied on the Mac: paste it here too"))
         default:
             break
         }

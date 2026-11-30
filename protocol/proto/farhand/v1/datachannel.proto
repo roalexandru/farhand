@@ -205,6 +205,7 @@ message HostFeatures {
   bool files = 1;            // accepts FileOffer / FileRequest on "fh-f"
   bool display_select = 2;   // accepts SelectDisplay, sends DisplayList
   bool resolution = 3;       // accepts SetResolution, lists DisplayList.modes
+  bool clipboard_sync = 4;   // sends Clipboard when text is copied (SessionOptions.clipboard_sync)
 }
 
 // Host -> client: the host's active displays, sent when the channels open and

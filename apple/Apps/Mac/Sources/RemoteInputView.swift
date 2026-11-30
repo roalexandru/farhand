@@ -22,6 +22,7 @@ final class RemoteInputView: NSView {
     private var keyUpMonitor: Any?
     private var commandChordKeys = Set<UInt16>()
     private var clipboardReported = false
+    private var lastSyncedChangeCount = -1
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -157,8 +158,17 @@ final class RemoteInputView: NSView {
         onReleaseCapture?()
     }
 
+    /// Shared clipboard, this Mac → host: what is copied here goes over when the remote
+    /// window becomes key. Not when "Share Clipboard" is off, not the text the host itself
+    /// sent (no ping-pong), not the same copy twice, and never password-manager items.
     private func syncClipboard() {
-        guard let s = NSPasteboard.general.string(forType: .string), !s.isEmpty, s.utf8.count < 256 * 1024 else { return }
+        let pb = NSPasteboard.general
+        guard ClipboardSharing.enabled, pb.changeCount != lastSyncedChangeCount,
+              pb.changeCount != LocalPasteboard.lastWrittenChangeCount else { return }
+        lastSyncedChangeCount = pb.changeCount
+        let types = Set((pb.types ?? []).map(\.rawValue))
+        guard types.isDisjoint(with: ClipboardSharing.privateTypes),
+              let s = pb.string(forType: .string), !s.isEmpty, ChannelLimits.clipboardFits(s) else { return }
         model?.send([Channel.clipboard(s)])
         // Counted once per window (one window = one session); never the text itself.
         if !clipboardReported {

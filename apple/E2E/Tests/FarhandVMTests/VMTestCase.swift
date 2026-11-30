@@ -162,6 +162,7 @@ class VMTestCase: XCTestCase {
         s.delegate = rec
         s.delegateQueue = DispatchQueue(label: "e2e.client")
         s.options.terminalOnly = terminalOnly
+        s.options.clipboardSync = !terminalOnly // like the apps (Share Clipboard on)
         let incoming = FileManager.default.temporaryDirectory.appendingPathComponent("farhand-e2e-in-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
         s.incomingDirectory = incoming

@@ -760,6 +760,9 @@ public nonisolated struct FHHostFeatures: Sendable {
   /// accepts SetResolution, lists DisplayList.modes
   public var resolution: Bool = false
 
+  /// sends Clipboard when text is copied (SessionOptions.clipboard_sync)
+  public var clipboardSync: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2086,7 +2089,7 @@ nonisolated extension FHTerminalExit: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HostFeatures"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0\u{1}resolution\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0\u{1}resolution\0\u{3}clipboard_sync\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2097,6 +2100,7 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
       case 1: try { try decoder.decodeSingularBoolField(value: &self.files) }()
       case 2: try { try decoder.decodeSingularBoolField(value: &self.displaySelect) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.resolution) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.clipboardSync) }()
       default: break
       }
     }
@@ -2112,6 +2116,9 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if self.resolution != false {
       try visitor.visitSingularBoolField(value: self.resolution, fieldNumber: 3)
     }
+    if self.clipboardSync != false {
+      try visitor.visitSingularBoolField(value: self.clipboardSync, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2119,6 +2126,7 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if lhs.files != rhs.files {return false}
     if lhs.displaySelect != rhs.displaySelect {return false}
     if lhs.resolution != rhs.resolution {return false}
+    if lhs.clipboardSync != rhs.clipboardSync {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

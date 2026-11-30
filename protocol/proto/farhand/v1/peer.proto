@@ -94,6 +94,12 @@ message SessionOptions {
   // (so it needs no Screen Recording permission), ignores pointer/keyboard/
   // clipboard input, and the client shows only the terminal (README §6, Terminal).
   bool terminal_only = 4;
+  // Shared clipboard: the client asks the host to send `Clipboard` on its own whenever
+  // text is copied on the host during this (screen) session. The host does so only if its
+  // owner allows it, and says so with HostFeatures.clipboard_sync. Never in a
+  // terminal-only or paused session; text a password manager marks as concealed or
+  // transient is never sent.
+  bool clipboard_sync = 5;
 }
 
 enum QualityPreset {

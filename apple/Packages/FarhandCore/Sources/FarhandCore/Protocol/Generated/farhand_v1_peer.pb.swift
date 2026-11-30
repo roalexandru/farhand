@@ -404,6 +404,13 @@ public nonisolated struct FHSessionOptions: Sendable {
   /// clipboard input, and the client shows only the terminal (README §6, Terminal).
   public var terminalOnly: Bool = false
 
+  /// Shared clipboard: the client asks the host to send `Clipboard` on its own whenever
+  /// text is copied on the host during this (screen) session. The host does so only if its
+  /// owner allows it, and says so with HostFeatures.clipboard_sync. Never in a
+  /// terminal-only or paused session; text a password manager marks as concealed or
+  /// transient is never sent.
+  public var clipboardSync: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -845,7 +852,7 @@ nonisolated extension FHSessionReject: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionOptions"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}swap_ctrl_cmd\0\u{3}force_relay\0\u{1}quality\0\u{3}terminal_only\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}swap_ctrl_cmd\0\u{3}force_relay\0\u{1}quality\0\u{3}terminal_only\0\u{3}clipboard_sync\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -857,6 +864,7 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
       case 2: try { try decoder.decodeSingularBoolField(value: &self.forceRelay) }()
       case 3: try { try decoder.decodeSingularMessageField(value: &self._quality) }()
       case 4: try { try decoder.decodeSingularBoolField(value: &self.terminalOnly) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.clipboardSync) }()
       default: break
       }
     }
@@ -879,6 +887,9 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
     if self.terminalOnly != false {
       try visitor.visitSingularBoolField(value: self.terminalOnly, fieldNumber: 4)
     }
+    if self.clipboardSync != false {
+      try visitor.visitSingularBoolField(value: self.clipboardSync, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -887,6 +898,7 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
     if lhs.forceRelay != rhs.forceRelay {return false}
     if lhs._quality != rhs._quality {return false}
     if lhs.terminalOnly != rhs.terminalOnly {return false}
+    if lhs.clipboardSync != rhs.clipboardSync {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

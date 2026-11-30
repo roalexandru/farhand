@@ -224,6 +224,7 @@ public final class InputInjector: @unchecked Sendable {
         DispatchQueue.main.async {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(s, forType: .string)
+            HostClipboard.noteOwnWrite(.general)
         }
     }
 

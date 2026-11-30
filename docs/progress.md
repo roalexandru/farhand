@@ -3,6 +3,15 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Shared clipboard: copy on the Mac, paste on the iPhone (2026-11-30)
+
+- **Asked:** copy text on the controlled Mac and have it on the iPhone's clipboard, ideally a shared clipboard. Before, Mac → iPhone was a manual menu item (Get What's Copied on the Mac), shown only with file transfer on. Not released yet.
+- **Now:** in a screen session, text copied on the Mac is on the phone's clipboard within about a second, with a pill "Copied on the Mac: paste it here too". The Mac checks its pasteboard's change count twice a second (which reads nothing) and reads the text only after a change (`HostClipboard`). Never sent: what was copied before the session, text the host put there itself (no ping-pong), file copies, and items password managers mark concealed, transient or auto-generated (nspasteboard.org). On the phone it's written local only (no Universal Clipboard). iPhone → Mac stays a tap, because iOS asks before an app reads the clipboard: the Paste key types the text; touch and hold › Copy to the Mac's Clipboard puts it there instead. The Mac client shares both ways: its clipboard goes over when the remote window becomes key (same filters, never the host's own text back).
+- **Settings:** Mac › Safety › "Share clipboard with devices" (`host.shareClipboard`, default on; turning it off stops at once and tells the client). Client "Share Clipboard" on iPhone and in the Mac's Remote Control settings (`client.shareClipboard`, default on; from the next connection).
+- **Protocol:** `SessionOptions.clipboard_sync = 5` (client asks) and `HostFeatures.clipboard_sync = 4` (host shares). An older Mac ignores the request; an older client never asks, so nothing changes for them. Never in terminal-only or paused sessions.
+- **Checked:** `HostClipboardTests` (5: only new copies, once each; concealed/transient/auto-generated never; file copies not as text; the host's own write not sent back; nothing after stop). `SharedClipboardTests` (4, loopback session: reaches the client that asked until the end; nothing unasked; the owner's setting stops and restarts it; never terminal-only). VM `test06c_sharedClipboard` against the real Mac app: a copy reached the client unasked, the client's text wasn't echoed, a concealed item wasn't sent (Mac suite 14/14). iOS UI test in the Simulator against the VM: touch-and-hold put the text on the Mac's clipboard, and a copy on the Mac showed the pill on the phone.
+- **Not checked:** whether a future macOS asks the person at the host before Farhand reads its pasteboard on its own; the VM (macOS 27.2.1) didn't.
+
 ## iPhone Paste key: type what's copied into the Mac (2026-11-30)
 
 - **Reported:** pasting from the iPhone didn't work with focus in Terminal on the Mac: the copied text was never typed. Not released yet.

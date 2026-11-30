@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("swapCtrlCmd") private var swapCtrlCmd = false
     @AppStorage("forceRelay") private var forceRelay = false
+    @AppStorage(ClipboardSharing.preferenceKey) private var shareClipboard = true
     @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = HEVCSupport.defaultEnabled
     @State private var usageData = Telemetry.isEnabled
     @State private var forgetting: TrustedPeer?
@@ -17,6 +18,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 keyboard
+                clipboard
                 pairedMacs
                 privacy
                 advanced
@@ -56,6 +58,19 @@ struct SettingsView: View {
             Text("Hardware Keyboard")
         } footer: {
             Text("For PC keyboards: Ctrl+C sends ⌘C.")
+        }
+    }
+
+    private var clipboard: some View {
+        Section {
+            Toggle(isOn: $shareClipboard) {
+                SettingLabel("Share Clipboard", symbol: "doc.on.clipboard", color: .teal)
+            }
+            .accessibilityIdentifier("setting-share-clipboard")
+        } header: {
+            Text("Clipboard")
+        } footer: {
+            Text("Text you copy on the Mac during a session is ready to paste on this iPhone. To send text to the Mac, tap the paste key above the keyboard; touch and hold it to put the text on the Mac's clipboard instead.")
         }
     }
 

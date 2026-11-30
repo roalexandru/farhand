@@ -107,6 +107,7 @@ Repeat checks 2 to 7 with the second Mac as the client. Use the menu's **Add a M
 2. **Files Mac → phone:** copy two files in Finder, then on the phone ⋯ › Get What's Copied on the Mac. They appear in Files › On My iPhone › Farhand. Copy a screenshot instead: it lands on the phone's clipboard.
 3. **Clipboard image phone → Mac:** copy a photo, Send Clipboard, paste into Preview on the Mac.
 3b. **Paste key:** copy two lines of shell commands on the phone, click into Terminal on the Mac, open the keyboard and tap the paste key at the left of the key strip (no "Allow Paste?" prompt): both lines are typed and run. It works with file transfer turned off.
+3c. **Shared clipboard:** in a session, copy a line of text on the Mac: within a second the phone shows "Copied on the Mac: paste it here too", and it pastes in Notes. Copy a password from a password manager on the Mac: nothing arrives. Touch and hold the paste key › Copy to the Mac's Clipboard, then ⌘V on the Mac. Turn off Mac Settings › Share clipboard with devices: copies stop at once. Turn off Share Clipboard on the phone: from the next session nothing arrives.
 4. **Turned off:** untick Mac Settings › Allow file transfer; the phone's file items disappear or report "turned off".
 5. **Mac client:** drag a file onto the remote window; it lands in the host's Downloads.
 6. **Two displays:** with a second display connected, the Display picker lists both (main first). Switching shows the other screen within about a second and clicks land on it. Unplug the selected one: the view falls back to the main display.
@@ -151,6 +152,7 @@ It types only after checking that the focused element is the pairing code field.
 | 05 Force Quit | ⌘⌥Esc opens Force Quit Applications |
 | 06 clipboard | text both ways |
 | 06b paste into Terminal | two copied lines typed into Terminal (Return between) run in its shell |
+| 06c shared clipboard | a copy on the Mac reaches the client unasked; the client's own text and a concealed item never come back |
 | 07 files | 700 KB to ~/Downloads (SHA-256 and quarantine), a copied file back, a clipboard image |
 | 08 file transfer off | the offer is refused and nothing is written |
 | 09 terminal | terminal-only session runs a command; files are not offered |
