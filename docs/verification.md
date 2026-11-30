@@ -106,6 +106,7 @@ Repeat checks 2 to 7 with the second Mac as the client. Use the menu's **Add a M
 1. **Files phone → Mac:** in a session, ⋯ › Send Files, pick a large file (≥500 MB) and a photo. The pill shows progress; both appear in the Mac's ~/Downloads with matching size. Cancel one midway: no `.farhand-*.part` file is left behind.
 2. **Files Mac → phone:** copy two files in Finder, then on the phone ⋯ › Get What's Copied on the Mac. They appear in Files › On My iPhone › Farhand. Copy a screenshot instead: it lands on the phone's clipboard.
 3. **Clipboard image phone → Mac:** copy a photo, Send Clipboard, paste into Preview on the Mac.
+3b. **Paste key:** copy two lines of shell commands on the phone, click into Terminal on the Mac, open the keyboard and tap the paste key at the left of the key strip (no "Allow Paste?" prompt): both lines are typed and run. It works with file transfer turned off.
 4. **Turned off:** untick Mac Settings › Allow file transfer; the phone's file items disappear or report "turned off".
 5. **Mac client:** drag a file onto the remote window; it lands in the host's Downloads.
 6. **Two displays:** with a second display connected, the Display picker lists both (main first). Switching shows the other screen within about a second and clicks land on it. Unplug the selected one: the view falls back to the main display.
@@ -149,6 +150,7 @@ It types only after checking that the focused element is the pairing code field.
 | 04 keyboard | HID keys (Shift, Return) and Unicode text input |
 | 05 Force Quit | ⌘⌥Esc opens Force Quit Applications |
 | 06 clipboard | text both ways |
+| 06b paste into Terminal | two copied lines typed into Terminal (Return between) run in its shell |
 | 07 files | 700 KB to ~/Downloads (SHA-256 and quarantine), a copied file back, a clipboard image |
 | 08 file transfer off | the offer is refused and nothing is written |
 | 09 terminal | terminal-only session runs a command; files are not offered |

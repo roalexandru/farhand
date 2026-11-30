@@ -205,6 +205,9 @@ suite_ios() {
   # diagnostics collection) on the external volume, xcodebuild sat ~9 min after the test.
   local XCR=$(mktemp -d)/ios.xcresult
   # Same pins as build-apps.sh; the UI test runs from the autocreated FarhandiOS scheme.
+  # netrc, not the keychain, for package downloads: with this Mac locked, SwiftPM's keychain
+  # lookup before fetching the WebRTC binary waited 10 h for a prompt nobody could see
+  # (2026-11-30). The packages are public; no credentials are needed.
   # DerivedData stays on the home volume: a test run loads the app's frameworks from it,
   # and the Simulator blocks on files on an external volume (removable-volume access).
   (cd "$ROOT/apple" && xcodegen generate --quiet \
@@ -212,7 +215,7 @@ suite_ios() {
     && cp Package.resolved Farhand.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved \
     && TEST_RUNNER_FARHAND_E2E_AGENT="http://127.0.0.1:$APORT" \
        xcodebuild test -project Farhand.xcodeproj -scheme FarhandiOS -destination "id=$UDID" \
-       -only-testing:FarhandiOSUITests -derivedDataPath "$HOME/Library/Developer/Xcode/DerivedData/FarhandE2E" -onlyUsePackageVersionsFromResolvedFile \
+       -only-testing:FarhandiOSUITests -derivedDataPath "$HOME/Library/Developer/Xcode/DerivedData/FarhandE2E" -onlyUsePackageVersionsFromResolvedFile -packageAuthorizationProvider netrc \
        -collect-test-diagnostics never -resultBundlePath "$XCR" CODE_SIGNING_ALLOWED=NO) > "$OUT/ios.log" 2>&1
   local rc=$?
   mv "$XCR" "$OUT/" 2>/dev/null

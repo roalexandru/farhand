@@ -396,6 +396,7 @@ struct SessionToolbar: View {
             // Pinned: the modifiers stay put while the keys scroll.
             ForEach(Self.modifierKeys, id: \.usage) { k in stripModifier(k.label, k.usage) }
             Rectangle().fill(Theme.textPrimary.opacity(0.2)).frame(width: 1, height: 22)
+            pasteKey
             specialKeyScroller
         }
         .padding(.leading, 10)
@@ -411,6 +412,22 @@ struct SessionToolbar: View {
             }
             .padding(.trailing, 10)
         }
+    }
+
+    /// Types what is copied on this iPhone into the Mac's focused app. The system paste
+    /// button reads the clipboard without iOS asking "Allow Paste?" each time, and is
+    /// dimmed when nothing is copied.
+    private var pasteKey: some View {
+        PasteButton(payloadType: String.self) { strings in
+            let text = strings.joined(separator: "\n")
+            DispatchQueue.main.async { model.paste(text) }
+        }
+        .labelStyle(.iconOnly)
+        .buttonBorderShape(.roundedRectangle(radius: 8))
+        .tint(Theme.surfaceRaised)
+        .foregroundStyle(Theme.textPrimary)
+        .controlSize(.small)
+        .accessibilityIdentifier("paste-key")
     }
 
     /// A modifier styled like the keys beside it.

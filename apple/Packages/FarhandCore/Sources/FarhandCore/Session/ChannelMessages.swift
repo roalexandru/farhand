@@ -62,6 +62,27 @@ public enum Channel {
             + [key(usage: 0x28, down: true, modifiers: 0), key(usage: 0x28, down: false, modifiers: 0)]
     }
 
+    /// Types pasted text into the host's focused app: each line as TextInput (split under
+    /// `maxTextUTF16`, never inside a character), with a Return key press between lines, as
+    /// typing it would. CRLF and CR count as line breaks. Nil when the text is longer than
+    /// `maxPasteUTF16`.
+    public static func paste(_ s: String) -> [FHChannelMessage]? {
+        guard s.utf16.count <= ChannelLimits.maxPasteUTF16 else { return nil }
+        let lines = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        var out: [FHChannelMessage] = []
+        for (i, line) in lines.enumerated() {
+            if i > 0 { out += [key(usage: 0x28, down: true, modifiers: 0), key(usage: 0x28, down: false, modifiers: 0)] }
+            var chunk = ""
+            for ch in line {
+                if chunk.utf16.count + ch.utf16.count > ChannelLimits.maxTextUTF16 { out.append(text(chunk)); chunk = "" }
+                chunk.append(ch)
+            }
+            if !chunk.isEmpty { out.append(text(chunk)) }
+        }
+        return out
+    }
+
     public static var releaseAll: FHChannelMessage {
         var c = FHChannelMessage()
         c.releaseAll = FHReleaseAll()
@@ -240,6 +261,9 @@ public enum ChannelLimits {
     public static let maxMessageBytes = 256 * 1024
     /// TextInput is typed as synthetic key events under the injector lock; keep it bounded.
     public static let maxTextUTF16 = 4096
+    /// Pasted text the client types out as key events (`Channel.paste`); longer text goes
+    /// on the clipboard instead.
+    public static let maxPasteUTF16 = 64 * 1024
     /// Clipboard text, in UTF-8 bytes (what goes on the wire), with room for the message
     /// framing under maxMessageBytes.
     public static let maxClipboardUTF8 = 240 * 1024

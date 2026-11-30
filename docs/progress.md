@@ -3,6 +3,14 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## iPhone Paste key: type what's copied into the Mac (2026-11-30)
+
+- **Reported:** pasting from the iPhone didn't work with focus in Terminal on the Mac: the copied text was never typed. Not released yet.
+- **Cause:** the session had no way to type the phone's clipboard. The session surface ignored Paste, and Send Clipboard only puts the text on the Mac's clipboard (⌘V still needed), from a menu shown only when file transfer is allowed.
+- **Now:** a Paste key on the key strip above the keyboard, after ⌘⌥⌃⇧. It types the copied text into the Mac's focused app (`Channel.paste`): each line as TextInput chunks under the 4096-unit limit, never split inside a character, with a Return press between lines (CRLF and CR count). It's the system `PasteButton`, so iOS doesn't ask "Allow Paste?", and it's dimmed when nothing is copied. It works without file transfer. Over 64 KB is refused with a message. The Mac client is unchanged (its clipboard already goes to the host when the remote window becomes key, so ⌘V works).
+- **Checked:** `PasteTests` (6). VM `test06b_pasteIntoTerminal`: two copied lines (CRLF, umlauts, ✓) typed into Terminal ran in its shell; the Mac suite passed 13/13. The iOS UI test taps the key in the Simulator against the VM host and finds the text on the Mac; screenshot of the key strip in the evidence folder.
+- **Also:** the iOS E2E sat 10 hours in `xcodebuild`: SwiftPM looked up github.com credentials in the login keychain before fetching the WebRTC binary, with this Mac locked, and waited for a prompt nobody could see. `e2e-vm.sh` (iOS suite) and `build-apps.sh` now pass `-packageAuthorizationProvider netrc` (the packages are public). The rerun passed in about 3 minutes with the Mac still locked.
+
 ## Fix: black screen on the iPhone with HEVC (2026-11-29)
 
 - **Seen:** the iPhone (0.1.9) showed black over the relay: 1–2 frames decoded in a whole session, 0–1 fps, while the Mac's log showed its HEVC encoder sending 13–56 fps of real 1920×1080 video and answering the phone's keyframe requests. **With Use HEVC Video turned off on the phone, the same phone and Mac showed the screen after 1–2 s** (user-tested). HEVC on a real iPhone had never been checked (it was still to do in the 2026-11-28 entry). Not released yet.

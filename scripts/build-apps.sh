@@ -17,7 +17,7 @@ build() { # scheme destination
   local log="$DD/$1.log"
   mkdir -p "$DD"
   if ! xcodebuild -project Farhand.xcodeproj -scheme "$1" -configuration "${CONFIGURATION:-Debug}" \
-       -destination "$2" -derivedDataPath "$DD" -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1; then
+       -destination "$2" -derivedDataPath "$DD" -onlyUsePackageVersionsFromResolvedFile -packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1; then
     grep -E "error:" "$log" | sort -u | head -30; echo "build failed: $log"; exit 1
   fi
   # The AppIntents metadata tool prints a "warning:" log line for apps without App Intents; it is not a build diagnostic.

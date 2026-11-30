@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// End-to-end with the real iOS app in the Simulator and the real Farhand Mac app in the
@@ -123,6 +124,18 @@ final class FarhandiOSE2ETests: XCTestCase {
         app.typeText("hello e2e")
         try eventually(8, "typed text on the Mac") {
             (try dict("/target/state")["text"] as? String ?? "").contains("hello e2e")
+        }
+        // Paste key: what's copied on the phone is typed on the Mac, no "Allow Paste?" prompt.
+        UIPasteboard.general.string = " pasted ✓"
+        let paste = app.buttons["paste-key"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "paste key on the key strip")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "key-strip"
+        shot.lifetime = .keepAlways
+        add(shot)
+        paste.tap()
+        try eventually(8, "pasted text on the Mac") {
+            (try dict("/target/state")["text"] as? String ?? "").contains("hello e2e pasted ✓")
         }
         app.buttons["Keyboard"].tap()
 

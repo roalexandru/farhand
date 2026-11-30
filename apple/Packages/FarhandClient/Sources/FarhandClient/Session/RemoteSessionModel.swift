@@ -187,6 +187,17 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         }
     }
 
+    /// Types copied text into the Mac's focused app, line by line with Return between (the
+    /// iPhone's Paste key). Works where the Mac's clipboard can't help, like a terminal the
+    /// user is in or a field that blocks ⌘V. Sticky modifiers don't apply.
+    public func paste(_ text: String) {
+        guard !text.isEmpty else { return }
+        guard let messages = Channel.paste(text) else {
+            return show(TransferStatus(text: "The copied text is too long to type (over 64 KB).", isError: true))
+        }
+        send(messages)
+    }
+
     /// Fetches what is copied on the host: files are saved here, an image or text goes
     /// on this device's clipboard.
     public func getFromHost() {

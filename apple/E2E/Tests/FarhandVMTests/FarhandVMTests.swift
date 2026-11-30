@@ -112,6 +112,22 @@ final class FarhandVMTests: VMTestCase {
         try waitFor(5, "clipboard from the Mac") { rec.clipboardTexts.contains(fromMac) }
     }
 
+    /// The iPhone's Paste key: copied lines typed into Terminal on the Mac, Return between,
+    /// run by its shell (Terminal takes the synthetic Unicode text as typing).
+    func test06b_pasteIntoTerminal() throws {
+        let (s, _) = try sharedSession()
+        let token = UUID().uuidString.prefix(8)
+        let file = "/tmp/farhand-e2e-paste-\(token)"
+        func shell(_ c: String) throws -> ShellResult { try agent.call(AgentAPI.Path.shell, ShellCommand(command: c), as: ShellResult.self) }
+        _ = try shell("open -a Terminal && sleep 2 && osascript -e 'tell application \"Terminal\" to activate'")
+        defer { _ = try? shell("killall Terminal; rm -f \(file)") }
+        pump(2)
+        let pasted = "echo 'one \(token) Grüße ✓' > \(file)\r\necho two \(token) >> \(file)\n"
+        for m in try XCTUnwrap(Channel.paste(pasted)) { s.send(m) }
+        let expected = "one \(token) Grüße ✓\ntwo \(token)\n"
+        try waitFor(8, "pasted commands ran in Terminal") { (try? shell("cat \(file) 2>/dev/null"))?.output == expected }
+    }
+
     /// Files both ways (checked by SHA-256, quarantined on the Mac) and a clipboard image.
     func test07_files() throws {
         try agent.post(AgentAPI.Path.downloadsClear, Prefix(prefix: "e2e-"))
