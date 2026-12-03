@@ -1,0 +1,19 @@
+# Secret scanning for scripts/test-all.sh (gitleaks). Default rules, plus an allowlist
+# for known false positives. Add to it only after checking a finding is not a secret.
+title = "Farhand gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fixed, published test keys and vectors"
+paths = ['''^protocol/test-vectors/''']
+
+[[allowlists]]
+description = "Type names and code, not values; public Cloudflare Access audience tag"
+regexTarget = "line"
+regexes = [
+  '''Curve25519\.(Signing|KeyAgreement)\.PrivateKey''',
+  '''keys\.ed25519\.length''',
+  '''"ACCESS_AUD":''',
+]

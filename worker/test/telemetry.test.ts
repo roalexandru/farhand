@@ -135,7 +135,7 @@ describe("telemetry allowlist validation", () => {
   });
 
   it("strips user names from paths", () => {
-    expect(stripUserPaths("0 Farhand /Users/alex/Library/Developer/Farhand.app + 12\n1 /home/bob/x")).toBe("0 Farhand /Users/_/Library/Developer/Farhand.app + 12\n1 /home/_/x");
+    expect(stripUserPaths("0 Farhand /Users/jane/Library/Developer/Farhand.app + 12\n1 /home/bob/x")).toBe("0 Farhand /Users/_/Library/Developer/Farhand.app + 12\n1 /home/_/x");
     expect(stripUserPaths("libsystem_kernel.dylib __pthread_kill + 8")).toBe("libsystem_kernel.dylib __pthread_kill + 8");
   });
 });
@@ -363,8 +363,8 @@ describe("POST /api/v1/telemetry/diagnostics", () => {
   it("stores a crash report with user paths stripped", async () => {
     const d = await loggedIn("Mac", "PLATFORM_MACOS");
     const marker = `EXC_${crypto.randomUUID().slice(0, 8)}`;
-    const frames = "0 Farhand 0x1000 /Users/alex/Projects/Farhand/Host.swift:42\n1 libsystem_c.dylib abort + 12";
-    const res = await post(d, { app: APP, kind: "crash", exception_type: marker, exception_code: "0x1", signal: "SIGABRT", termination_reason: "Namespace SIGNAL /Users/alex/x", frames }, "/telemetry/diagnostics");
+    const frames = "0 Farhand 0x1000 /Users/jane/Projects/Farhand/Host.swift:42\n1 libsystem_c.dylib abort + 12";
+    const res = await post(d, { app: APP, kind: "crash", exception_type: marker, exception_code: "0x1", signal: "SIGABRT", termination_reason: "Namespace SIGNAL /Users/jane/x", frames }, "/telemetry/diagnostics");
     expect(res.status).toBe(202);
     const row = await DB.prepare(`SELECT * FROM crash_reports WHERE exception_type = ?1`).bind(marker).first<Record<string, unknown>>();
     expect(row).toMatchObject({ aid: await aidFor(E, d.id), platform: "mac", version: "0.2.0", build: 61, os: "27.1", kind: "crash", signal: "SIGABRT" });
