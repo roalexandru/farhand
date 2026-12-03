@@ -1,6 +1,7 @@
 {
   "name": "farhand-protocol-tools",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "Reference (non-Swift) implementation of the Farhand v1 crypto + encoding rules; generates and verifies test vectors.",
   "scripts": {

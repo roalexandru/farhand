@@ -3,6 +3,13 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Open-source preparation (2026-12-03)
+
+- **License:** Apache-2.0 (`LICENSE`, `NOTICE`, `license` in both `package.json`). New `README.md`, `CONTRIBUTING.md`, `SECURITY.md` (private reporting through GitHub).
+- **Secrets audit:** gitleaks over every commit on every branch, plus a pattern search (private keys, cloud/GitHub/Slack tokens, JWTs, password/secret/token assignments, long random strings) across all commits. No secrets: the hits were type names, published test vectors, test-only values in `worker/vitest.config.ts`, and public identifiers (Access audience tag, D1 id, Sparkle public key, team ID). Two never-pushed local commits hold `docs/evidence/`; GitHub has neither.
+- **Guard:** `scripts/test-all.sh` now starts with a gitleaks scan of all history and uncommitted files (`.gitleaks.toml` allowlists the known false positives). Checked both ways: clean tree passes; a planted AWS key and GitHub token fail it.
+- **Scrubbed:** a local path in `docs/security-review.md`, a user name in the telemetry tests.
+
 ## Release 0.1.10 (2026-11-30)
 
 - **Released:** Mac 0.1.10 (86) from 0a1dc9f: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.10.dmg`. Installed Macs get it through Sparkle once idle. iOS 0.1.10 (86) uploaded to App Store Connect with `scripts/release-ios.sh` (TestFlight Internal after processing). Worker and site deployed the same day (version dfd9841a; smoke test passed; site files unchanged).

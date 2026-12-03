@@ -1,6 +1,6 @@
 # Farhand: Security Architecture Review
 
-Review date: 2026-11-27. Scope: `/Volumes/BotDisk/MyProjects/Farhand` (Worker, protocol, Swift packages, Mac and iOS apps, release scripts, docs).
+Review date: 2026-11-27. Scope: this repository (Worker, protocol, Swift packages, Mac and iOS apps, release scripts, docs).
 
 Method: six read-only domain reviews, each independently verified, then consolidated here. Nothing was built, run, deployed or tested against production. I re-read the code behind the most consequential claims myself; that list is in section 7.
 

@@ -8,6 +8,14 @@ mkdir -p "$LOG"
 pass() { printf '  \033[32m✔\033[0m %s\n' "$1"; }
 fail() { printf '  \033[31m✘\033[0m %s (log: %s)\n' "$1" "$2"; exit 1; }
 
+echo "Secrets"
+command -v gitleaks >/dev/null || fail "gitleaks not installed (brew install gitleaks)" "-"
+# Every commit on every branch, then files not committed yet (changed or new, not ignored).
+{ (cd "$ROOT" && gitleaks git --log-opts="--all" --no-banner --redact .) \
+  && (cd "$ROOT" && git ls-files -z -m -o --exclude-standard | while IFS= read -r -d '' f; do
+        [ -f "$f" ] && { gitleaks dir --no-banner --redact --config .gitleaks.toml "$f" || exit 1; }; done); } \
+  > "$LOG/gitleaks.log" 2>&1 && pass "no secrets in history or working tree (gitleaks)" || fail "gitleaks found a possible secret" "$LOG/gitleaks.log"
+
 echo "Protocol vectors"
 (cd "$ROOT/protocol/tools" && npm run --silent verify) > "$LOG/vectors.log" 2>&1 && pass "$(tail -1 "$LOG/vectors.log")" || fail "vectors" "$LOG/vectors.log"
 

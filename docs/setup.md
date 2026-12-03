@@ -7,7 +7,7 @@ Everything else runs from the CLI.
 ## 0. Tools
 
 ```bash
-brew install node xcodegen protobuf swift-protobuf
+brew install node xcodegen protobuf swift-protobuf gitleaks
 ```
 
 - **Xcode:** 27.x, with the iOS platform installed.
