@@ -9,6 +9,7 @@ bottom tracks each acceptance check and the evidence for it.
 - **Secrets audit:** gitleaks over every commit on every branch, plus a pattern search (private keys, cloud/GitHub/Slack tokens, JWTs, password/secret/token assignments, long random strings) across all commits. No secrets: the hits were type names, published test vectors, test-only values in `worker/vitest.config.ts`, and public identifiers (Access audience tag, D1 id, Sparkle public key, team ID). Two never-pushed local commits hold `docs/evidence/`; GitHub has neither.
 - **Guard:** `scripts/test-all.sh` now starts with a gitleaks scan of all history and uncommitted files (`.gitleaks.toml` allowlists the known false positives). Checked both ways: clean tree passes; a planted AWS key and GitHub token fail it.
 - **Scrubbed:** a local path in `docs/security-review.md`, a user name in the telemetry tests.
+- **Public (2026-12-03):** repo made public. Turned on private vulnerability reporting, secret scanning (0 alerts), push protection, Dependabot alerts and security updates. Dependabot's one alert (`ws` < 8.23.0, high, memory DoS; dev-only via `miniflare`, never in the deployed Worker) fixed by an exact `overrides` pin to 8.23.1; `npm audit` 0 in `worker/` and `protocol/tools/`.
 
 ## Release 0.1.10 (2026-11-30)
 

@@ -26,5 +26,8 @@
     "esbuild@0.28.2": true,
     "workerd@1.20260815.1": true,
     "workerd@1.20261123.1": true
+  },
+  "overrides": {
+    "ws": "8.23.1"
   }
 }
