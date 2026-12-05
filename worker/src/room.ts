@@ -140,9 +140,20 @@ export class HostRoom extends DurableObject<Env> {
       case "/ws":
         return this.accept(req);
       case "/kick": {
-        const { deviceId, reason } = (await req.json()) as { deviceId: string; reason: KickReason };
+        const { deviceId, reason, forget } = (await req.json()) as { deviceId: string; reason: KickReason; forget?: boolean };
         const n = await this.kick(deviceId, reason);
+        // The device was deleted (DELETE /device): nothing named after it stays here.
+        if (forget) await this.ctx.storage.delete([`rate:${deviceId}`, `${WINDOW_PREFIX}j:${deviceId}`, `${WINDOW_PREFIX}p:${deviceId}`]);
         return Response.json({ kicked: n });
+      }
+      case "/purge": {
+        // The host this room belongs to was deleted: everyone is dropped the way a
+        // revoke drops a client, and the room keeps nothing (window, marks, rate state).
+        const sockets = this.ctx.getWebSockets();
+        for (const ws of sockets) await this.closeWith(ws, KickReason.REVOKED);
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        return Response.json({ kicked: sockets.length });
       }
       case "/state":
         return Response.json(await this.state());

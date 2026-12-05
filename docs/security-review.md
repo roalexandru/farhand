@@ -139,12 +139,12 @@ This review is a snapshot from 2026-11-27, kept for the record. The table below 
 | F-04 | Fixed | Universal link with Associated Domains, `/pair` runs no script, no `farhand://` in release, copied link is concealed and rotated. |
 | F-05 | Fixed | End, Pause, the hotkey and Revoke stop a session that is still connecting. |
 | F-06 | Fixed | A link only stages the invite; the user confirms and types the code before anything is trusted. |
-| F-07 | Partly | Paired devices only, 10-minute credentials, per-IP and per-device daily caps, server-side alert. Open: no per-device identifier on the credential; relayed bytes have no cap in code. |
-| F-08 | Partly | Rate limits and single-use challenges. Open: device rows that never paired are not purged. |
+| F-07 | Partly | Paired devices only, 10-minute credentials, per-IP and per-device daily caps, server-side alert. Open (not planned in code; use a Cloudflare billing alert): no per-device identifier on the credential; relayed bytes have no cap. |
+| F-08 | Fixed | Rate limits and single-use challenges. The hourly cron deletes devices that never paired after 30 days unseen. |
 | F-09 | Fixed | Per-socket token bucket, window token, guest and join caps. |
-| F-10 | Open | No session history or start/end notification; the indicator shows only once live. |
+| F-10 | Fixed | The Mac keeps a local history of sessions (Settings ▸ Devices: last connected, Recent Sessions) and posts a notification when a device connects (setting, default on). The history is a plain file: anything running as the user can delete it. |
 | F-11 | Fixed | The hotkey pauses sharing until resumed; a failed registration is shown. |
-| F-12 | Partly | Snapshots are small, blurred, in Caches, not backed up, pruned. Open: no setting to turn them off. |
+| F-12 | Fixed | Snapshots are small, blurred, in Caches, not backed up, pruned; "Show previews of your Macs" turns them off and deletes them. |
 | F-13 | Fixed | Build numbers increase and are checked against the published feed. |
 | F-14 | Fixed | Exact pins, committed `Package.resolved`, checksums verified at release. |
 | F-15 | Fixed | Numeric conversions are range-checked. |
@@ -154,29 +154,29 @@ This review is a snapshot from 2026-11-27, kept for the record. The table below 
 | F-19 | Partly | `end` is peer-bound, the replay cache is bounded, the host refuses messages older than its start, session IDs are checked. Open: the answer is not bound to the offer's nonce. |
 | F-20 | Open | Signaling bodies are signed, not encrypted to the relay; ICE servers come from the Worker; no host-side relay-only setting. |
 | F-21 | Fixed | Approval is guarded and rolled back on failure. |
-| F-22 | Partly | Open: a failed server-side revoke is not retried; no reconciliation with the server's pairing list. |
-| F-23 | Partly | Pairing rows need proof the client took part; clients can unpair. Open: last-seen is not coarsened. |
+| F-22 | Partly | A failed server-side revoke is remembered in the trust store and retried whenever signaling connects. Open: no reconciliation with the server's pairing list. |
+| F-23 | Fixed | Pairing rows need proof the client took part; clients can unpair; last-seen is rounded down to the hour in every API answer. |
 | F-24 | Fixed | Closed sockets are dropped at message time; the window is checked per frame; closed and wrong-token answers match. |
-| F-25 | Partly | Token freshness is checked and a challenge-bound nonce is supported. Open: the nonce is optional until the apps send it. |
+| F-25 | Partly | Token freshness is checked and a challenge-bound nonce is supported; FarhandCore computes and sends it. Open: neither app has a Sign in with Apple screen yet, so `APPLE_REQUIRE_NONCE` stays off until one ships. |
 | F-26 | Fixed | Clipboard push follows the setting, the change count and the concealed filter. |
 | F-27 | Partly | Injected events are marked and ignored by the pill, the pairing window and Settings ▸ Devices; no pairing can open during a session; Approve during a session needs the owner. Open: not yet confirmed end to end on a real session. |
 | F-28 | Fixed | Connect and recovery deadlines. |
 | F-29 | Fixed | Channel labels, text size, candidate and bitrate caps. |
 | F-30 | Fixed | Keychain errors are not read as "no key"; no planted key file in release. |
-| F-31 | Partly | Privacy cover in the app switcher. Open: no Face ID gate before control; a session keeps running in the background. |
-| F-32 | Open | Third-party keyboards are still allowed on the iOS soft keyboard. |
-| F-33 | Open | The client's API-base check covers scheme and host only. |
-| F-34 | Partly | Open: host names in the local metrics log; revoked hosts stay listed as offline. |
+| F-31 | Partly | Privacy cover in the app switcher; optional "Require Face ID to Connect" (default off). Open: a session keeps running in the background. |
+| F-32 | Fixed | The iOS app refuses third-party keyboard extensions. |
+| F-33 | Fixed | `APIBasePolicy`: only the official server (https, no port, user, query or fragment, path `/api/v1`); Debug builds also a server on this machine. The checked form is what gets stored. |
+| F-34 | Fixed | The metrics log holds the host ID, not its name; a Mac that revoked this device shows "No longer paired" with Forget. |
 | F-35 | Fixed | Bodies are read through a bounded reader. |
 | F-36 | Fixed | Security headers on every response, method checks, the update bucket is in the committed config. |
-| F-37 | Partly | Routes to unlink Apple sign-in and delete the account. Open: no device deletion; stale rows are not purged; the apps don't call the routes yet. |
+| F-37 | Partly | Routes to unlink Apple sign-in, delete the account and delete the device (`DELETE /api/v1/device`); the cron purges devices unseen for 400 days and old revoked pairings. Open: the apps don't call the delete routes yet. |
 | F-38 | Fixed | The release script fails hard and verifies after export. |
 | F-39 | Fixed | Signed feed required; the public key is committed. |
-| F-40 | Partly | `npm ci`, then tests, secrets, migrations, deploy; secrets are never regenerated on a failed listing. Open: no documented `TOKEN_SECRET` rotation. |
-| F-41 | Partly | Replay cache is bounded. Open: no small-order key check; 128-bit device IDs; static-static agreement. |
+| F-40 | Fixed | `npm ci`, then tests, secrets, migrations, deploy; secrets are never regenerated on a failed listing; `TOKEN_SECRET` rotation is in `docs/setup.md`. |
+| F-41 | Partly | Replay cache is bounded; an all-zero key agreement is rejected (small-order keys). Open: 128-bit device IDs; static-static agreement. |
 | F-42 | Accepted | The device ID is the hash of the signing key, so a different key is a different device; there is no stored key to disagree with. |
 | F-43 | Fixed | Only a device ID can select a socket; role tags are refused as targets. |
-| F-44 | Open | Signed ICE candidates are not filtered by address. |
+| F-44 | Fixed | A peer's ICE candidates (trickled or inside the SDP) are dropped when they name loopback, unspecified, multicast, broadcast or reserved addresses, port 0, or a host name that isn't an mDNS `.local` name. |
 | F-45 | Open | No per-device permission tiers; only host-wide switches. |
 | F-46 | Partly | Apps show only locally stored, sanitized names. Open: the server still stores and relays the names devices give. |
 | F-47 | Partly | The repo is on GitHub with review rules; releases are cut only from pushed `main`. Open: no CI; the signing keys are on one machine. |

@@ -137,29 +137,32 @@ final class FarhandiOSE2ETests: XCTestCase {
         try eventually(8, "pasted text on the Mac") {
             (try dict("/target/state")["text"] as? String ?? "").contains("hello e2e pasted ✓")
         }
-        // Touch and hold: the copied text goes on the Mac's clipboard instead. iOS may ask
-        // "Allow Paste" for that read (Simulator only, in this test).
-        UIPasteboard.general.string = "to the Mac's clipboard"
-        paste.press(forDuration: 1.0)
-        let toClipboard = app.buttons["Copy to the Mac's Clipboard"]
-        XCTAssertTrue(toClipboard.waitForExistence(timeout: 5), "touch-and-hold menu")
-        toClipboard.tap()
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
-        if allow.waitForExistence(timeout: 2) { allow.tap() }
-        // The prompt can come up later than that, and the app waits behind it: keep looking.
-        // A tap on the menu item while the menu is still opening does nothing and leaves
-        // the menu up: tap again.
-        try eventually(20, "text on the Mac's clipboard") {
-            if allow.exists { allow.tap() } else if toClipboard.exists { toClipboard.tap() }
-            return try dict("/pasteboard")["text"] as? String == "to the Mac's clipboard"
-        }
         // Shared clipboard: copied on the Mac, ready on the phone (the app says so).
-        _ = try call("/pasteboard/set", ["text": "copied on the Mac for the phone"])
+        let shared = "copied on the Mac for the phone"
+        _ = try call("/pasteboard/set", ["text": shared])
         // The Mac notices within 0.5 s and the phone says so for 4 s. One look at the screen
         // takes about 4 s while video plays (the app never goes idle), so there are only two
         // looks: wait until the message must be up, so the first one already sees it.
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertTrue(app.staticTexts["Copied on the Mac: paste it here too"].waitForExistence(timeout: 5), "shared clipboard reached the phone")
+        // Touch and hold: the copied text goes on the Mac's clipboard instead. The phone's
+        // clipboard now holds what Farhand itself put there, so iOS has no "Allow Paste"
+        // question (it asks only for another app's text, and that prompt isn't reliably
+        // reachable from a UI test: it stayed up unseen for a whole run, 2026-12-05).
+        // First something else on the Mac's clipboard that is never shared: a copied file.
+        _ = try call("/shell", ["command": "osascript -e 'set the clipboard to (POSIX file \"/etc/hosts\")'"])
+        try eventually(5, "a copied file on the Mac's clipboard") { try dict("/pasteboard")["text"] as? String != shared }
+        paste.press(forDuration: 1.0)
+        let toClipboard = app.buttons["Copy to the Mac's Clipboard"]
+        XCTAssertTrue(toClipboard.waitForExistence(timeout: 5), "touch-and-hold menu")
+        toClipboard.tap()
+        // A tap on the menu item while the menu is still opening does nothing and leaves
+        // the menu up: tap again, but only while it can really be tapped.
+        try eventually(20, "text on the Mac's clipboard") {
+            if try dict("/pasteboard")["text"] as? String == shared { return true }
+            if toClipboard.exists, toClipboard.isHittable { toClipboard.tap() }
+            return false
+        }
         app.buttons["Keyboard"].tap()
 
         // End.

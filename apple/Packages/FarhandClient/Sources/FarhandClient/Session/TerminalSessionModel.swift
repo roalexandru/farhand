@@ -51,6 +51,8 @@ public final class TerminalSessionModel: ObservableObject {
     @Published public private(set) var hasOutput = false
 
     public let hostName: String
+    /// The host's device ID, for the local metrics log ("" for a demo terminal).
+    public let hostID: String
     /// Receives terminal output, in order, on main. Output that arrives before a view
     /// attaches is kept and delivered when this is set.
     public var onOutput: ((Data) -> Void)? {
@@ -69,8 +71,9 @@ public final class TerminalSessionModel: ObservableObject {
     private var pending: [Data] = []
     private var openTimer: Task<Void, Never>?
 
-    public init(hostName: String, makeLink: @escaping () -> TerminalLink) {
+    public init(hostName: String, hostID: String = "", makeLink: @escaping () -> TerminalLink) {
         self.hostName = hostName
+        self.hostID = hostID
         self.makeLink = makeLink
     }
 
@@ -78,7 +81,7 @@ public final class TerminalSessionModel: ObservableObject {
     public convenience init(host: TrustedPeer, identity: DeviceIdentity, api: APIClient, options: FHSessionOptions = FHSessionOptions()) {
         var opts = options
         opts.terminalOnly = true
-        self.init(hostName: host.name) {
+        self.init(hostName: host.name, hostID: host.deviceID) {
             let transport = SignalingClient(hostID: host.deviceID, api: api)
             let s = ClientSession(host: host, identity: identity, transport: transport) {
                 try await api.iceConfig(forceRelay: opts.forceRelay)
@@ -102,7 +105,7 @@ public final class TerminalSessionModel: ObservableObject {
         hasOutput = false
         title = ""
         state = .connecting("Finding \(hostName)…")
-        SessionMetricsLog.record("terminal_connect", ["host": hostName])
+        SessionMetricsLog.record("terminal_connect", ["host_id": hostID])
         l.connect()
     }
 

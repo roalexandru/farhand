@@ -76,6 +76,12 @@ docs/       plan.md (decisions), progress.md (log + MVP table), setup.md (deploy
 
 **Host safety.** The Mac shows an amber overlay while it's being controlled. Every event `InputInjector` posts is marked (`InjectedInput.tag` in `eventSourceUserData`), and Farhand's own security UI ignores marked events (`InjectedInputGuard`: the pill, the pairing window, Settings ▸ Devices, the Revoke alert), so a controlling device can't hide the pill or approve a pairing. The pairing window is also `sharingType = .none`. ⌃⌥⌘. ends a session from anywhere (Carbon hotkey). End stops the stream in under 1 s, and that's asserted in a test.
 
+**Session history.** The Mac records each session when it goes live (`HostSessionHistory` in FarhandHost: `session-history.jsonl` in the support folder, newest 200; device, kind, times, route, nothing typed) and shows it in Settings ▸ Devices ("Last connected", Recent Sessions). `SessionNotifier` posts "<device> is controlling this Mac"; Mac setting "Notify when a device connects" (default on, `HostSetting.sessionNotifications`, never read from UserDefaults). A revoke the Worker didn't get is a trust-store flag `revoke.pending.<deviceID>`, retried whenever signaling connects.
+
+**Peer-chosen addresses.** A peer's ICE candidates pass `ICECandidateLine.isAcceptableRemote` (trickled and inside the SDP): no loopback, unspecified, multicast, broadcast, reserved, port 0 or non-mDNS host names. An invite's server goes through `APIBasePolicy` (FarhandCore): only the official server, and in Debug builds this machine (`localhost`, `127.0.0.1`, `[::1]`); a Debug iPhone can no longer use a dev server on a LAN address.
+
+**Client privacy settings.** "Show previews of your Macs" (`client.showPreviews`, default on; off deletes the snapshots). iOS: "Require Face ID to Connect" (`requireAuthToConnect`, default off, `ConnectGate`; skipped under the Debug demo arguments and `FARHAND_DEBUG_INVITE`), and third-party keyboards are refused app-wide. A Mac that removed this device shows "No longer paired" (`HostRow.unpaired`).
+
 **Mac permissions** (macOS 27). Screen Recording and Accessibility (now labelled "System & App Protection Override") can only be granted by a person in System Settings. `tccutil` can only reset them. `PermissionGuide.swift` shows a floating panel next to System Settings that detects grants live; adding an app to the list with + needs the admin password. Screen Recording needs "Quit & Reopen". You can't type the user's password or approve the consent sheet for them.
 
 ## Commands
@@ -140,6 +146,7 @@ To install the official build on this Mac, mount the published DMG and copy the 
 - In zsh, `log` is a builtin. Use `/usr/bin/log show …`.
 - XcodeGen globs the source folders, so untracked files get built. Keep the tree clean, which `release-mac.sh` also enforces.
 - The Mac app's accessibility tree has a cycle, so limit depth in any AX tooling and target the bundle ID, not the app name (the iOS Simulator app is also called Farhand).
+- The Worker's entry module (`worker/src/index.ts`) may export only handlers and Durable Object classes: workerd refuses any other export at startup, and vitest doesn't notice (the live test in `test-all.sh` does). Shared constants go in `src/limits.ts`.
 - Workers static assets: `run_worker_first` in `worker/wrangler.jsonc` keeps `/api/*`, `/pair*`, `/.well-known/*`, `/appcast.xml`, `/downloads/*` and `/admin*` on the Worker code. The site CSP lives in `site/_headers`.
 - `scripts/deploy-worker.sh` refuses to deploy a config without the `r2_buckets` binding once the feed is live, because that would break updates.
 - ScreenCaptureKit only sends changed frames, so an idle screen shows a low fps. That's expected, not a regression.

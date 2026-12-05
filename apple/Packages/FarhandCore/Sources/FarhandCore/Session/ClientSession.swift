@@ -559,6 +559,11 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         case .ice(let c)?:
             peerSession?.addRemoteCandidate(c)
         case .reject(let r)?:
+            // Signed by the Mac, for this very session: it no longer trusts this device.
+            // The paired-Macs list marks it "No longer paired" (F-34).
+            if r.reason == .notPaired {
+                NotificationCenter.default.post(name: Self.hostSaidNotPaired, object: nil, userInfo: [Self.hostIDKey: host.deviceID])
+            }
             fail(Self.describe(r), code: Self.errorCode(r), end: r.reason == .notPaired ? .revoked : .error)
         case .end(let e)?:
             teardown(sendEnd: false, phase: .ended(e.reason), end: TelemetryEndReason(remote: e.reason))
@@ -570,6 +575,11 @@ public final class ClientSession: NSObject, @unchecked Sendable {
     /// What the signaling service says about this device (a kick, a 403, the role it
     /// assigned). Unlike a reject, the Mac didn't sign it, so the words name the service
     /// and don't tell the user to act on the Mac's authority.
+    /// Posted (on the session queue) when the host itself, in a signed reject for this
+    /// session, says this device isn't paired any more. `userInfo[hostIDKey]` is its device ID.
+    public static let hostSaidNotPaired = Notification.Name("FarhandHostSaidNotPaired")
+    public static let hostIDKey = "hostID"
+
     static func serviceSaysRemoved(_ host: String) -> String {
         "The Farhand service reports that this device was removed from \(host). If you didn't remove it, try again later."
     }

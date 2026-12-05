@@ -225,6 +225,12 @@ public final class TrustStore: @unchecked Sendable {
         return flags[name] ?? false
     }
 
+    /// The names of the flags that are set and start with `prefix`, sorted.
+    public func flagNames(withPrefix prefix: String) -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        return flags.filter { $0.value && $0.key.hasPrefix(prefix) }.map(\.key).sorted()
+    }
+
     /// Sets the flag in memory at once; returns false if it couldn't be saved. An
     /// unsaved value is retried on the next successful save or reload, so e.g. a pause
     /// set while the keychain is locked isn't undone when the store recovers.

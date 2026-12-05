@@ -35,7 +35,8 @@
   // ALERT_FROM / ALERT_TO vars below. Without the binding alerts are a no-op.
   // "send_email": [{ "name": "ALERT_EMAIL", "destination_address": "you@example.com" }],
   // Hourly: purge auth/rate-limit state, the 30-day security log, 90-day crash reports and
-  // 400-day daily totals, auto-block abusive networks, send alerts (src/index.ts scheduled).
+  // 400-day daily totals, delete devices unseen for 400 days (30 if they never paired),
+  // auto-block abusive networks, send alerts (src/index.ts scheduled).
   "triggers": { "crons": ["17 * * * *"] },
   // Sparkle updates: /appcast.xml and /downloads/* are served from an R2 bucket bound as
   // UPDATES. The routes need nothing extra (the custom domain sends every path here).

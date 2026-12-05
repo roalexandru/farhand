@@ -71,6 +71,13 @@ private struct GeneralSettings: View {
                 Toggle(isOn: $host.allowResolutionChange) {
                     Text("Allow devices to change the resolution")
                 }
+                // For the person at this Mac: the device in control can't switch it off.
+                Toggle(isOn: Binding(get: { host.notifyOnConnect }, set: { on in
+                    guard !InjectedInputGuard.currentEventIsInjected else { return NSSound.beep() }
+                    host.notifyOnConnect = on
+                })) {
+                    Text("Notify when a device connects")
+                }
                 LabeledContent {
                     Text(host.hotkeyProblem == nil ? GlobalHotkey.displayString : "Unavailable")
                         .font(.system(size: 13, design: .monospaced))
@@ -113,8 +120,7 @@ private struct DevicesSettings: View {
                     } else {
                         List(selection: $selected) {
                             ForEach(host.clients) { c in
-                                DeviceRow(name: c.name, symbol: Self.symbol(c),
-                                          detail: "Paired \(c.pairedAt.formatted(date: .abbreviated, time: .omitted))")
+                                DeviceRow(name: c.name, symbol: Self.symbol(c), detail: detail(c))
                                     .tag(c.id)
                             }
                         }
@@ -150,6 +156,29 @@ private struct DevicesSettings: View {
             }
 
             Section {
+                if host.recentSessions.isEmpty {
+                    Text("No device has connected yet.").font(.callout).foregroundStyle(Color.secondary)
+                } else {
+                    ForEach(host.recentSessions.prefix(Self.sessionsShown)) { s in
+                        LabeledContent {
+                            Text(s.start.formatted(date: .abbreviated, time: .shortened))
+                                .font(.subheadline).foregroundStyle(Color.secondary).monospacedDigit()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(s.deviceName).lineLimit(1).truncationMode(.middle)
+                                Text(s.detail(live: s.id == host.liveSessionRecord)).font(.subheadline).foregroundStyle(Color.secondary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            } header: {
+                Text("Recent Sessions")
+            } footer: {
+                footer("Kept on this Mac only.")
+            }
+
+            Section {
                 LabeledContent("Macs you can control") {
                     HStack(spacing: 10) {
                         Text("\(directory.hosts.count)").foregroundStyle(Color.secondary).monospacedDigit()
@@ -175,6 +204,16 @@ private struct DevicesSettings: View {
     private func atThisMac(_ action: () -> Void) {
         guard !InjectedInputGuard.currentEventIsInjected else { return NSSound.beep() }
         action()
+    }
+
+    /// How many of the newest sessions the list shows (the file keeps more).
+    private static let sessionsShown = 5
+
+    /// "Paired 3 Dec 2026 · Last connected yesterday".
+    private func detail(_ c: TrustedPeer) -> String {
+        let paired = "Paired \(c.pairedAt.formatted(date: .abbreviated, time: .omitted))"
+        guard let last = host.lastConnected(c) else { return paired }
+        return "\(paired) · Last connected \(last.formatted(.relative(presentation: .named)))"
     }
 
     private func client(_ id: String?) -> TrustedPeer? {
@@ -218,6 +257,8 @@ private struct RemoteControlSettings: View {
     @AppStorage("client.forceRelay") private var forceRelay = false
     @AppStorage(ClipboardSharing.preferenceKey) private var shareClipboard = true
     @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = HEVCSupport.defaultEnabled
+    @AppStorage(SnapshotStore.preferenceKey) private var showPreviews = true
+    @EnvironmentObject var directory: ClientDirectory
 
     var body: some View {
         Form {
@@ -241,6 +282,14 @@ private struct RemoteControlSettings: View {
             }
 
             Section {
+                Toggle(isOn: $showPreviews) {
+                    SettingLabel("Show previews of your Macs", detail: "A small, blurred picture of each Mac's screen from your last session. Turning this off deletes them.")
+                }
+            } header: {
+                Text("Your Macs")
+            }
+
+            Section {
                 Toggle(isOn: $forceRelay) {
                     Text("Always use relay server")
                 }
@@ -255,6 +304,10 @@ private struct RemoteControlSettings: View {
         .settingsTab()
         .onChange(of: swapCtrlCmd) { _, on in if on { Telemetry.feature(.ctrlCmdSwapOn) } }
         .onChange(of: forceRelay) { _, on in if on { Telemetry.feature(.alwaysRelayOn) } }
+        .onChange(of: showPreviews) { _, on in
+            SnapshotStore.setEnabled(on)
+            directory.reloadSnapshots()
+        }
     }
 }
 

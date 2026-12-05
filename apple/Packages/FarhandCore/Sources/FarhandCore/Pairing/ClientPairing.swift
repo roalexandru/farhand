@@ -179,7 +179,9 @@ public final class ClientPairing: NSObject, @unchecked Sendable {
                 // look-alike check on the confirm screen.
                 let name = invite.hostName
                 let peer = TrustedPeer(deviceID: invite.hostDeviceID, ed25519: invite.hostEd25519, x25519: invite.hostX25519,
-                                       name: name, platform: FHPlatform.macos.rawValue, apiBase: invite.apiBase)
+                                       name: name, platform: FHPlatform.macos.rawValue,
+                                       // The checked, canonical form, never the invite's raw text (F-33).
+                                       apiBase: APIBasePolicy.allowed(invite.apiBase))
                 if requireCodeConfirmation && !codeConfirmed {
                     approvedPeer = peer
                 } else {

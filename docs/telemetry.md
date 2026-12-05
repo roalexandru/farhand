@@ -116,7 +116,7 @@ You and most early users are in the EU, so GDPR applies. IP addresses and pseudo
   - Default off is the safest choice.
   - Your call. The plan assumes on, with the switch visible during onboarding.
 - **A privacy page** on the website lists every event and field above, the retention periods and the processor (Cloudflare). App Store Connect's privacy label must match it: "Identifiers" and "Usage Data" and "Diagnostics", linked to the device, not used for tracking. No App Tracking Transparency prompt is needed, because nothing is shared with other companies.
-- **Deletion:** revoking or deleting a device removes its `devices` row and its security events. Analytics Engine rows age out within 3 months, and aggregates contain no IDs.
+- **Deletion:** `DELETE /api/v1/device` removes the device's `devices` row, pairings, Apple link, activity days and crash reports. Its security events stay for their 30 days with the device ID cleared (deleting them would let a device erase its own failed-pairing count by deleting and re-registering). The hourly cron also removes devices not seen for 400 days, or 30 days if they never paired. Analytics Engine rows age out within 3 months, and aggregates contain no IDs.
 - **Logs:** Worker observability logs must not print IPs or tokens beyond what Cloudflare records by default.
 
 ## Costs (free tiers; check the current limits before launch)

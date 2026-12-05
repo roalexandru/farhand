@@ -52,6 +52,67 @@ public struct ICECandidateLine: Equatable, Sendable {
         type == "host" && transport == "udp" && !address.contains(":") && IPAddressKind.isLocal(address)
     }
 
+    /// Whether a candidate the *peer* sent may be handed to WebRTC (security review F-44).
+    /// A paired peer's candidates are signed, but they still name the addresses this
+    /// device will send connectivity checks to, so the ones that can't be a peer are
+    /// dropped: loopback (this device's own services), the unspecified address,
+    /// multicast and broadcast, the reserved 240/4 block, and port 0. Private, link-local,
+    /// CGNAT and public addresses stay (LAN and internet paths), and so do mDNS names
+    /// (`<uuid>.local`, which browsers and WebRTC use to hide LAN addresses). Any other
+    /// host name is dropped: DNS could point it anywhere.
+    public var isAcceptableRemote: Bool {
+        guard port != 0, transport == "udp" || transport == "tcp" else { return false }
+        return Self.isAcceptableRemoteAddress(address)
+    }
+
+    static func isAcceptableRemoteAddress(_ address: String) -> Bool {
+        // Plain addresses only: no zone ("fe80::1%en0", which inet_pton takes on macOS).
+        guard !address.contains("%") else { return false }
+        var v4 = in_addr()
+        if inet_pton(AF_INET, address, &v4) == 1 {
+            return isAcceptableIPv4(UInt32(bigEndian: v4.s_addr))
+        }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, address, &v6) == 1 {
+            let b = withUnsafeBytes(of: &v6) { Array($0) }
+            // IPv4-mapped (::ffff:a.b.c.d) and the deprecated IPv4-compatible (::a.b.c.d)
+            // forms are judged as the IPv4 address they carry; "::" and "::1" fall out here too.
+            if b[0..<10].allSatisfy({ $0 == 0 }), (b[10] == 0xFF && b[11] == 0xFF) || (b[10] == 0 && b[11] == 0) {
+                if b[10] == 0, b[12...].dropLast().allSatisfy({ $0 == 0 }), b[15] <= 1 { return false }   // :: and ::1
+                return isAcceptableIPv4(UInt32(b[12]) << 24 | UInt32(b[13]) << 16 | UInt32(b[14]) << 8 | UInt32(b[15]))
+            }
+            return b[0] != 0xFF   // multicast
+        }
+        return isMDNSName(address)
+    }
+
+    private static func isAcceptableIPv4(_ a: UInt32) -> Bool {
+        switch a >> 24 {
+        case 0, 127: false          // "this network" (0.0.0.0/8) and loopback
+        case 224...255: false       // multicast, reserved, limited broadcast
+        default: true
+        }
+    }
+
+    /// One label plus ".local", in the letters an mDNS candidate name uses.
+    private static func isMDNSName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        guard lower.hasSuffix(".local"), lower.utf8.count <= 80 else { return false }
+        let label = lower.dropLast(".local".count)
+        return !label.isEmpty && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+    }
+
+    /// `sdp` without the `a=candidate` lines a peer shouldn't be able to give us: the
+    /// same rule as for trickled candidates, for the ones written into an offer or answer.
+    public static func removingUnacceptableCandidates(fromSDP sdp: String) -> String {
+        guard sdp.contains("a=candidate:") else { return sdp }
+        let separator = sdp.contains("\r\n") ? "\r\n" : "\n"
+        return sdp.components(separatedBy: separator).filter { line in
+            guard line.hasPrefix("a=candidate:") else { return true }
+            return ICECandidateLine(line)?.isAcceptableRemote == true
+        }.joined(separator: separator)
+    }
+
     /// The server-reflexive candidate for `mapping`, advertised alongside the host's own
     /// candidates. Priority follows RFC 8445 (type preference 100 for srflx), so ICE
     /// tries it after host candidates and well before relay (type preference 0).

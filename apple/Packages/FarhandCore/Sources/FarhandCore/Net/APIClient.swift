@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The version a device reports to the Worker when it registers or pairs.
@@ -85,6 +86,18 @@ public enum PlatformName {
         #else
         .ios
         #endif
+    }
+}
+
+/// Sign in with Apple, bound to one device and one server challenge (security review F-25).
+public enum AppleSignIn {
+    public static let nonceDomain = "farhand/v1/apple-nonce"
+
+    /// Lowercase hex of SHA-256("farhand/v1/apple-nonce" ‖ 0x00 ‖ challenge ‖ "|" ‖ device_id):
+    /// the same construction as the Worker's `appleNonce` (worker/src/apple.ts).
+    public static func nonce(challenge: String, deviceID: String) -> String {
+        SHA256.hash(data: Domain.separated(nonceDomain, Data("\(challenge)|\(deviceID)".utf8)))
+            .map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -184,10 +197,33 @@ public actor APIClient {
         return IceConfig(servers: r.ice_servers, forceRelay: r.force_relay)
     }
 
-    public func linkApple(identityToken: String) async throws -> String {
+    /// A fresh server challenge for Sign in with Apple, and the nonce to put in
+    /// `ASAuthorizationAppleIDRequest.nonce` (Apple copies it into the identity token
+    /// unchanged). Pass the challenge on to `linkApple` with the token.
+    public func appleLinkChallenge() async throws -> (challenge: String, nonce: String) {
+        struct Challenge: Decodable { let challenge: String }
+        let ch: Challenge = try await request("POST", "/auth/challenge", body: [String: String](), auth: false)
+        return (ch.challenge, AppleSignIn.nonce(challenge: ch.challenge, deviceID: identity.deviceID))
+    }
+
+    /// Links this device to the Apple ID behind `identityToken`. With `challenge` (from
+    /// `appleLinkChallenge`, whose nonce the token must carry) the Worker checks that the
+    /// token was made for this device and this moment, once (security review F-25).
+    public func linkApple(identityToken: String, challenge: String? = nil) async throws -> String {
         struct R: Decodable { let user_id: String }
-        let r: R = try await request("POST", "/auth/apple", body: ["identity_token": identityToken])
+        var body = ["identity_token": identityToken]
+        if let challenge { body["challenge"] = challenge }
+        let r: R = try await request("POST", "/auth/apple", body: body)
         return r.user_id
+    }
+
+    /// "Unlink Apple ID": removes this device's link to its Apple ID on the server
+    /// (F-37). True if there was one.
+    @discardableResult
+    public func unlinkApple() async throws -> Bool {
+        struct R: Decodable { let ok: Bool; let unlinked: Bool? }
+        let r: R = try await request("DELETE", "/auth/apple")
+        return r.unlinked ?? false
     }
 
     /// WebSocket request for a room, with the bearer token attached.

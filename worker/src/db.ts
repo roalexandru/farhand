@@ -203,3 +203,91 @@ export async function purgeAbuseState(db: D1Database, now: number, cutoff: numbe
     db.prepare(`DELETE FROM rate_limits WHERE window_start < ?1`).bind(dayCutoff),
   ]);
 }
+
+// ---------------------------------------------------------------------------
+// Device deletion and retention (security review F-08, F-37)
+// ---------------------------------------------------------------------------
+
+/** A device nobody has seen for this long is deleted by the cron, with its pairings. */
+export const STALE_DEVICE_MS = 400 * 24 * 3600 * 1000;
+/** A device that registered but never paired or linked an Apple user goes after this long unseen (F-08). */
+export const UNPAIRED_DEVICE_MS = 30 * 24 * 3600 * 1000;
+/** A revoked pairing row is kept this long (it only labels a retry as "revoked" in the security log). */
+export const REVOKED_PAIRING_MS = STALE_DEVICE_MS;
+
+/**
+ * Devices the cron should delete, longest unseen first:
+ *   - not seen for 400 days, whatever they are paired or linked to;
+ *   - not seen for 30 days with no pairing row at all (as host or as client, a revoked
+ *     one counts) and no Apple user: they registered and never did anything.
+ * `last_seen_at` moves on every /auth/token (at least hourly for an app in use) and on
+ * every room connect, so it is never older than `created_at`. A host that is connected
+ * right now (`online`) is never deleted, however old its last connect.
+ */
+export async function staleDeviceIds(db: D1Database, now: number, limit: number): Promise<string[]> {
+  const r = await db
+    .prepare(
+      `SELECT d.id FROM devices d
+       WHERE d.online = 0 AND (
+         d.last_seen_at < ?1
+         OR (d.last_seen_at < ?2 AND d.user_id IS NULL
+             AND NOT EXISTS (SELECT 1 FROM pairings p WHERE p.host_id = d.id)
+             AND NOT EXISTS (SELECT 1 FROM pairings p WHERE p.client_id = d.id)))
+       ORDER BY d.last_seen_at LIMIT ?3`,
+    )
+    .bind(now - STALE_DEVICE_MS, now - UNPAIRED_DEVICE_MS, limit)
+    .all<{ id: string }>();
+  return r.results.map((x) => x.id);
+}
+
+/** Hosts this device is actively paired to as a client (the rooms it can hold a socket in). */
+export async function activeHostIdsOf(db: D1Database, clientId: string, limit: number): Promise<string[]> {
+  const r = await db
+    .prepare(`SELECT host_id FROM pairings WHERE client_id = ?1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT ?2`)
+    .bind(clientId, limit)
+    .all<{ host_id: string }>();
+  return r.results.map((x) => x.host_id);
+}
+
+export interface DeletedDevices { devices: number; pairings: number; users: number }
+
+/**
+ * Deletes device rows and what hangs off them, in one transaction:
+ *   - every pairing they are part of, as host or as client, revoked ones too;
+ *   - their link to an Apple user, and the user once no device is left on it;
+ *   - the device id on their security-log rows. The rows stay for their 30 days (IP,
+ *     event, outcome): deleting them would let a caller wipe its own failures out of
+ *     the auto-block's count by deleting and re-registering.
+ *   - with `aids` (explicit deletion only): the pseudonymous activity and crash rows.
+ * Left alone on purpose: `rate_limits` rows named after the device. They expire within
+ * an hour (a day for TURN), and dropping them would hand a re-registered key (same
+ * device id) a fresh allowance.
+ * Pairings go first and users last: D1 enforces the foreign keys.
+ */
+export async function deleteDevices(db: D1Database, ids: readonly string[], aids: readonly string[] = []): Promise<DeletedDevices> {
+  if (ids.length === 0) return { devices: 0, pairings: 0, users: 0 };
+  const list = JSON.stringify(ids);
+  const IN = `IN (SELECT value FROM json_each(?1))`;
+  const users = await db.prepare(`SELECT DISTINCT user_id FROM devices WHERE id ${IN} AND user_id IS NOT NULL`).bind(list).all<{ user_id: string }>();
+  const stmts = [
+    db.prepare(`DELETE FROM pairings WHERE host_id ${IN} OR client_id ${IN}`).bind(list),
+    db.prepare(`DELETE FROM devices WHERE id ${IN}`).bind(list),
+    db.prepare(`DELETE FROM users WHERE id ${IN} AND NOT EXISTS (SELECT 1 FROM devices WHERE user_id = users.id)`)
+      .bind(JSON.stringify(users.results.map((u) => u.user_id))),
+    db.prepare(`UPDATE security_events SET device_id = NULL WHERE device_id ${IN}`).bind(list),
+  ];
+  if (aids.length) {
+    const aidList = JSON.stringify(aids);
+    stmts.push(
+      db.prepare(`DELETE FROM device_days WHERE aid ${IN}`).bind(aidList),
+      db.prepare(`DELETE FROM crash_reports WHERE aid ${IN}`).bind(aidList),
+    );
+  }
+  const [pairings, devices, gone] = await db.batch(stmts);
+  return { devices: devices?.meta.changes ?? 0, pairings: pairings?.meta.changes ?? 0, users: gone?.meta.changes ?? 0 };
+}
+
+/** Drops pairing rows revoked more than `REVOKED_PAIRING_MS` ago. */
+export async function purgeRevokedPairings(db: D1Database, now: number) {
+  await db.prepare(`DELETE FROM pairings WHERE revoked_at IS NOT NULL AND revoked_at < ?1`).bind(now - REVOKED_PAIRING_MS).run();
+}

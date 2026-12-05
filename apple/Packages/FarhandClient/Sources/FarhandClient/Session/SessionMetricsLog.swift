@@ -12,8 +12,11 @@ public enum SessionMetricsLog {
     static let maxBytes = 512 * 1024
     private static let queue = DispatchQueue(label: "farhand.metrics")
 
+    /// The Mac's name never goes in the log, only its device ID (`host_id`; security
+    /// review F-34): a "host" field is dropped here whoever passes it.
     public static func record(_ event: String, _ fields: [String: Any]) {
         var obj = fields
+        obj["host"] = nil
         obj["event"] = event
         obj["t"] = ISO8601DateFormatter.metrics.string(from: Date())
         guard JSONSerialization.isValidJSONObject(obj),
@@ -41,6 +44,11 @@ public enum SessionMetricsLog {
         } else {
             try? line.write(to: url, options: .atomic)
         }
+    }
+
+    /// `message` with the Mac's name taken out (failure texts often quote it).
+    static func withoutName(_ message: String, of hostName: String) -> String {
+        hostName.isEmpty ? message : message.replacingOccurrences(of: hostName, with: "the Mac")
     }
 
     static func fields(_ s: SessionStats) -> [String: Any] {

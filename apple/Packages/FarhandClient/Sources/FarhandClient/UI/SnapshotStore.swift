@@ -28,6 +28,25 @@ public enum SnapshotStore {
 
     /// Overridable for tests.
     nonisolated(unsafe) static var directory: URL = defaultDirectory
+    nonisolated(unsafe) static var defaults: UserDefaults = .standard
+
+    /// "Show previews of your Macs" (client setting, default on; F-12). Off: nothing is
+    /// saved, nothing is shown, and what was stored is deleted.
+    public static let preferenceKey = "client.showPreviews"
+
+    public static var isEnabled: Bool { defaults.object(forKey: preferenceKey) as? Bool ?? true }
+
+    /// Saves the setting; turning it off deletes every stored snapshot at once.
+    public static func setEnabled(_ on: Bool) {
+        defaults.set(on, forKey: preferenceKey)
+        if !on { removeAll() }
+    }
+
+    /// Deletes every stored snapshot.
+    public static func removeAll() {
+        removeLegacy()
+        try? FileManager.default.removeItem(at: directory)
+    }
 
     static func url(for hostID: String) -> URL? {
         // Host IDs are hex/base32 device IDs; refuse anything that could escape the directory.
@@ -39,6 +58,7 @@ public enum SnapshotStore {
     @discardableResult
     public static func save(_ image: CGImage, hostID: String) -> CGImage? {
         removeLegacy()
+        guard isEnabled else { remove(hostID: hostID); return nil }
         guard let u = url(for: hostID), let safe = obscured(image), let data = jpegData(safe) else { return nil }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -59,13 +79,13 @@ public enum SnapshotStore {
     }
 
     public static func load(hostID: String) -> CGImage? {
-        guard let u = url(for: hostID), let src = CGImageSourceCreateWithURL(u as CFURL, nil) else { return nil }
+        guard isEnabled, let u = url(for: hostID), let src = CGImageSourceCreateWithURL(u as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(src, 0, nil)
     }
 
     /// When the stored snapshot was written, or nil if there is none.
     public static func modificationDate(hostID: String) -> Date? {
-        guard let u = url(for: hostID) else { return nil }
+        guard isEnabled, let u = url(for: hostID) else { return nil }
         return (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
 
@@ -76,6 +96,9 @@ public enum SnapshotStore {
 
     /// Deletes every stored snapshot whose host isn't in `hostIDs` (forgotten or revoked hosts).
     public static func prune(keeping hostIDs: Set<String>) {
+        // The setting is off (perhaps switched off by an older build's leftover or by
+        // hand): nothing stays on disk.
+        guard isEnabled else { return removeAll() }
         removeLegacy()
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
         for f in files where f.pathExtension == "jpg" && !hostIDs.contains(f.deletingPathExtension().lastPathComponent) {

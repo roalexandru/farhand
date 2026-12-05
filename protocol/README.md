@@ -53,11 +53,14 @@ JSON over HTTPS. Errors are `{ "error": "<code>", "message": "..." }` with an HT
 | `POST /auth/challenge` | none | `{}` → `{ challenge, expires_at_ms }` |
 | `POST /auth/token` | none | `{ challenge, ed25519_public, x25519_public, signature, name, platform, app_version }` (keys and signature as base64url; `platform` uses the enum names from `Platform`, e.g. `"PLATFORM_MACOS"`) → `{ token, device_id, expires_at_ms }` |
 | `POST /auth/apple` | Bearer | `{ identity_token }` → `{ user_id }`. Links this device to the Apple account. Optional. |
-| `GET /hosts` | Bearer (client) | → `{ hosts: [{ device_id, name, platform, online, last_seen_ms, ed25519_public }] }` for hosts paired with this device |
+| `GET /hosts` | Bearer (client) | → `{ hosts: [{ device_id, name, platform, online, last_seen_ms, ed25519_public }] }` for hosts paired with this device. `last_seen_ms` is rounded down to the hour here and in `GET /pairings`. |
 | `GET /pairings` | Bearer (host) | → `{ clients: [{ device_id, name, platform, paired_at_ms, last_seen_ms }] }` |
 | `POST /pairings` | Bearer (host) | `{ client_device_id, client_ed25519_public, client_name, client_platform }` → `{ ok }`. Call this after the user approves a pairing. `client_ed25519_public` is required and must be the key the server registered for that device (400 if missing, 409 `key_mismatch` on mismatch). The client must also have sent a pairing message in this host's currently open pairing window (409 `not_pairing` otherwise), so a host can't pair a device, or undo its revoke, on its own; register the pairing before closing the window. |
 | `DELETE /pairings/{client_device_id}` | Bearer (host) | → `{ ok, revoked }`. Revokes the pairing and drops the client's live socket immediately. |
 | `DELETE /pairings/{host_device_id}?as=client` | Bearer (client) | → `{ ok, revoked }`. The client forgets a host: its pairing with that host is removed on the server. |
+| `DELETE /auth/apple` | Bearer | → `{ ok, unlinked }`. Unlinks this device from its Apple account; the account goes when no device is left on it. |
+| `DELETE /account` | Bearer | → `{ ok, deleted, devices_unlinked }`. Removes the Apple account and unlinks every device on it. The devices and their pairings stay. |
+| `DELETE /device` | Bearer | → `{ ok, deleted, pairings_removed, account_deleted }`. Removes this device from the server: its row, every pairing, its Apple link and its room. Stop calling the API afterwards: the next `POST /auth/token` registers the same device ID again, unpaired. |
 | `GET /ice` | Bearer | → `{ ice_servers: [{ urls, username?, credential? }], force_relay, ttl_seconds }` |
 | `GET /rooms/{host_device_id}/ws` | Bearer | WebSocket upgrade (§3) |
 

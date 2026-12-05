@@ -13,14 +13,21 @@ public final class ClientDirectory: NSObject, ObservableObject {
         /// When the card's snapshot was last written, so a card redraws once a session
         /// ends and saves a new one (the row would otherwise compare equal and be skipped).
         public var snapshotDate: Date?
+        /// That Mac removed this device, or the pairing is gone from the service: it is
+        /// shown as "No longer paired" with Forget, not as a Mac that is merely offline
+        /// (F-34). Connecting can't work until it is paired again.
+        public var unpaired: Bool
         public var id: String { peer.deviceID }
 
-        public init(peer: TrustedPeer, online: Bool? = nil, lastSeen: Date? = nil, snapshotDate: Date? = nil) {
+        public init(peer: TrustedPeer, online: Bool? = nil, lastSeen: Date? = nil, snapshotDate: Date? = nil, unpaired: Bool = false) {
             self.peer = peer
             self.online = online
             self.lastSeen = lastSeen
             self.snapshotDate = snapshotDate
+            self.unpaired = unpaired
         }
+
+        public static let unpairedLabel = "No longer paired"
     }
 
     /// An invite that arrived by link and waits for the user to tap Pair. Nothing has
@@ -61,7 +68,12 @@ public final class ClientDirectory: NSObject, ObservableObject {
     private var apis: [String: APIClient] = [:]
     private var activePairing: ClientPairing?
     private var online: [String: (Bool, Date?)] = [:]
+    /// Paired Macs the service's last answer didn't list (replaced by every answer).
+    private var unlistedHosts: [String: Set<String>] = [:]
+    /// Macs that said so themselves, in a signed reject (until paired again or relaunch).
+    private var rejectedBy: Set<String> = []
     private var observer: NSObjectProtocol?
+    private var rejectObserver: NSObjectProtocol?
     /// Last failed save from `forget`, kept so a later rebuild doesn't hide it.
     private var saveProblem: String?
 
@@ -74,6 +86,19 @@ public final class ClientDirectory: NSObject, ObservableObject {
         observer = NotificationCenter.default.addObserver(forName: TrustStore.didChange, object: trust, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rebuild() }
         }
+        rejectObserver = NotificationCenter.default.addObserver(forName: ClientSession.hostSaidNotPaired, object: nil, queue: .main) { [weak self] note in
+            guard let id = note.userInfo?[ClientSession.hostIDKey] as? String else { return }
+            MainActor.assumeIsolated { self?.hostSaidNotPaired(id) }
+        }
+    }
+
+    /// The Mac `hostID` refused this device as not paired (signed, for a session this
+    /// device started): mark it, and don't keep a picture of its screen.
+    func hostSaidNotPaired(_ hostID: String) {
+        guard trust.peer(hostID) != nil, !rejectedBy.contains(hostID) else { return }
+        rejectedBy.insert(hostID)
+        SnapshotStore.remove(hostID: hostID)
+        rebuild()
     }
 
     /// One API client per server (hosts paired through a dev server carry their own base).
@@ -86,15 +111,10 @@ public final class ClientDirectory: NSObject, ObservableObject {
         return a
     }
 
-    /// Release builds only talk to the official server; a QR can't redirect them.
-    /// Debug builds accept any base so local `wrangler dev` works.
+    /// The server an invite or a stored Mac may name: the official one, or in Debug
+    /// builds one on this machine (`APIBasePolicy`, F-33). "" is the official server.
     nonisolated static func allowedAPIBase(_ apiBase: String) -> String {
-        #if DEBUG
-        return apiBase
-        #else
-        guard let u = URL(string: apiBase), u.scheme == "https", u.host == APIClient.defaultBase.host else { return "" }
-        return apiBase
-        #endif
+        APIBasePolicy.allowed(apiBase)
     }
 
     private func rebuild() {
@@ -104,9 +124,14 @@ public final class ClientDirectory: NSObject, ObservableObject {
         trustProblem = trust.problem?.message ?? saveProblem
         // Any host that left the trust store (forgotten, revoked elsewhere) loses its snapshot.
         SnapshotStore.prune(keeping: Set(trust.all.map(\.deviceID)))
-        hosts = Self.dedupedByName(trust.all.map { p in
+        let all = trust.all
+        rejectedBy.formIntersection(all.map(\.deviceID))
+        let unpaired = unlistedHosts.values.reduce(into: rejectedBy) { $0.formUnion($1) }
+        hosts = Self.dedupedByName(all.map { p in
             let o = online[p.deviceID]
-            return HostRow(peer: p, online: o?.0, lastSeen: o?.1, snapshotDate: SnapshotStore.modificationDate(hostID: p.deviceID))
+            let gone = unpaired.contains(p.deviceID)
+            return HostRow(peer: p, online: gone ? false : o?.0, lastSeen: o?.1,
+                           snapshotDate: SnapshotStore.modificationDate(hostID: p.deviceID), unpaired: gone)
         })
     }
 
@@ -164,7 +189,9 @@ public final class ClientDirectory: NSObject, ObservableObject {
                 Self.merge(list, pairedIDs: paired, into: &online)
                 // The server no longer lists these as paired with us (revoked on the Mac):
                 // keep the entry, but don't keep a picture of its screen.
-                for id in Self.unlisted(list, pairedIDs: paired) { SnapshotStore.remove(hostID: id) }
+                let gone = Self.unlisted(list, pairedIDs: paired)
+                for id in gone { SnapshotStore.remove(hostID: id) }
+                unlistedHosts[base] = Set(gone)
                 refreshError = nil
             } catch {
                 refreshError = "Couldn't reach Farhand: \(error.localizedDescription)"
@@ -319,7 +346,13 @@ extension ClientDirectory: ClientPairingDelegate {
         guard p === activePairing else { return }
         pairing = phase
         switch phase {
-        case .paired, .rejected: activePairing = nil
+        case .paired(let peer):
+            activePairing = nil
+            // Paired (again): whatever said it wasn't is out of date.
+            rejectedBy.remove(peer.deviceID)
+            for base in unlistedHosts.keys { unlistedHosts[base]?.remove(peer.deviceID) }
+            rebuild()
+        case .rejected: activePairing = nil
         case .failed:
             activePairing = nil
             Telemetry.error(.pairingFailed)

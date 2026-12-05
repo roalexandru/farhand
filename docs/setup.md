@@ -82,10 +82,28 @@ The Worker serves `farhand.pmnotes.ai/api/*`, `/pair*` (the QR landing page) and
 - Rate limits are fixed windows counted in D1. Per client IP (IPv6 by /64): 30 auth calls a minute, 10 new device registrations an hour, and 600 authenticated calls a minute. Per device: 120 authenticated calls a minute and 10 `/ice` calls a minute. Over the limit, the Worker answers `429 rate_limited` with `Retry-After`. The limits are in `worker/src/ratelimit.ts`.
 - Each auth challenge can be redeemed for a token once.
 - Each host room accepts at most 4 pairing guests and 32 sockets in all; extra joins get `429 room_full`. Each socket may send bursts of 100 frames, refilled at 20 a second. A socket that keeps flooding, or a guest that sends more than 8 pairing frames, is closed with code 4008.
-- An hourly cron trigger purges used challenge ids and old rate-limit rows.
+- An hourly cron trigger purges used challenge ids, old rate-limit rows, devices not seen for 400 days (30 days if they never paired, at most 25 a run) and pairings revoked more than 400 days ago.
 - Public pages (`/pair`, the association file, `/appcast.xml`, `/downloads/*`) accept only GET and HEAD and send `Content-Security-Policy: default-src 'none'`, `nosniff`, `Referrer-Policy: no-referrer` and `frame-ancestors 'none'`. `/pair` runs no script, so nothing it serves can read the invite secret in the URL fragment. It also no longer hands off to `farhand://`.
 
 **Forcing TURN relay (check 4):** set `"FORCE_RELAY": "true"` in `wrangler.jsonc` and deploy again. To force it for one device only, turn on **Settings → Always relay** in the Mac app or **⚙ → Always relay** on iPhone. Either way the client shows a **Relayed** badge when media goes through TURN.
+
+### Rotating `TOKEN_SECRET`
+
+**🔑 you.** Do this if the secret may have leaked (anyone holding it can mint a token for any device ID), or as routine hygiene. It needs `worker/node_modules` (`npm ci`) and a logged-in Wrangler:
+
+```bash
+cd worker && openssl rand -base64 48 | tr -d '\n' | npx --no-install wrangler secret put TOKEN_SECRET
+```
+
+The secret takes effect at once; no deploy is needed. What happens:
+
+- `TOKEN_SECRET` is the HMAC key for the 1-hour device tokens and for the 2-minute auth challenges (`worker/src/auth.ts`), and nothing else. Every token issued before the rotation now fails with `401`, and so does a challenge that was fetched but not yet redeemed.
+- The apps recover on their own: on a `401` they drop the token, fetch a new challenge, sign it with the device key and retry the request once (`APIClient.swift`). Nobody has to sign in or pair again.
+- A WebSocket that is already connected stays connected (the token is checked only when the socket joins its room), so a session in progress isn't cut. The next reconnect gets a `401` and then a new token.
+- Pairings, device keys, Apple links and everything else in D1 are unaffected.
+- A sign-in or a Sign in with Apple link that was mid-flight at that moment fails once and works on the next try.
+
+Do **not** rotate `TELEMETRY_SALT` along with it. The salt turns device IDs into the pseudonymous analytics IDs; a new one unlinks all past product data for good (`docs/telemetry.md`), and it isn't an access credential.
 
 ### Local development without Cloudflare credentials
 

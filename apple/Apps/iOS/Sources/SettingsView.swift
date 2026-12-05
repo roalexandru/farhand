@@ -12,6 +12,10 @@ struct SettingsView: View {
     @AppStorage(ClipboardSharing.preferenceKey) private var shareClipboard = true
     @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = HEVCSupport.defaultEnabled
     @State private var usageData = Telemetry.isEnabled
+    @AppStorage(SnapshotStore.preferenceKey) private var showPreviews = true
+    @AppStorage(ConnectGate.preferenceKey) private var requireAuth = false
+    /// "Face ID", "Touch ID", "Passcode"; nil if this device has no passcode.
+    @State private var authMethod = ConnectGate.method
     @State private var forgetting: TrustedPeer?
 
     var body: some View {
@@ -20,6 +24,7 @@ struct SettingsView: View {
                 keyboard
                 clipboard
                 pairedMacs
+                security
                 privacy
                 advanced
                 about
@@ -100,6 +105,45 @@ struct SettingsView: View {
         }
     }
 
+    private var security: some View {
+        Section {
+            // Both directions ask first: switching it off without the owner would defeat it.
+            Toggle(isOn: Binding(get: { requireAuth }, set: { on in
+                Task {
+                    let reason = on ? "Turn on \(ConnectGate.title(method: authMethod))" : "Turn off \(ConnectGate.title(method: authMethod))"
+                    if await ConnectGate.authenticate(reason: reason) { requireAuth = on }
+                }
+            })) {
+                SettingLabel(ConnectGate.title(method: authMethod), symbol: authSymbol, color: .green)
+            }
+            .disabled(authMethod == nil && !requireAuth)
+            .accessibilityIdentifier("setting-require-auth")
+            Toggle(isOn: $showPreviews) {
+                SettingLabel("Show Previews of Your Macs", symbol: "photo", color: .purple)
+            }
+            .accessibilityIdentifier("setting-show-previews")
+        } header: {
+            Text("Security")
+        } footer: {
+            Text(authMethod == nil
+                 ? "Set a passcode on this \(deviceKind) to require it before connecting. Previews are small, blurred pictures of each Mac's screen from your last session; turning them off deletes them."
+                 : "Asks before a session starts from this screen. Previews are small, blurred pictures of each Mac's screen from your last session; turning them off deletes them.")
+        }
+        .onChange(of: showPreviews) { _, on in
+            SnapshotStore.setEnabled(on)
+            directory.reloadSnapshots()
+        }
+    }
+
+    private var authSymbol: String {
+        switch authMethod {
+        case "Face ID": "faceid"
+        case "Touch ID": "touchid"
+        case "Optic ID": "opticid"
+        default: "lock.fill"
+        }
+    }
+
     private var privacy: some View {
         Section {
             Toggle(isOn: Binding(get: { usageData }, set: { on in
@@ -171,10 +215,11 @@ struct SettingsView: View {
     private var deviceKind: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
 
     private func macStatus(_ row: ClientDirectory.HostRow) -> String {
+        if row.unpaired { return ClientDirectory.HostRow.unpairedLabel }
         switch row.online {
-        case true?: "Online"
-        case false?: "Offline"
-        case nil: ""
+        case true?: return "Online"
+        case false?: return "Offline"
+        case nil: return ""
         }
     }
 

@@ -328,7 +328,7 @@ function releases(o) {
 var EVENT_LABEL = {
   auth_failed: ["Sign-in failed", "ev-warn"], rate_limited: ["Rate limited", "ev-warn"], device_registered: ["New device", "ev-ok"],
   pair_failed: ["Pairing failed", "ev-warn"], pair_completed: ["Paired", "ev-ok"], revoke: ["Device revoked", "ev-ok"],
-  revoked_retry: ["Revoked device retried", "ev-bad"], apple_link: ["Apple ID linked", "ev-ok"], blocked: ["Blocked request", "ev-bad"],
+  revoked_retry: ["Revoked device retried", "ev-bad"], apple_link: ["Apple ID linked", "ev-ok"], device_deleted: ["Device deleted", "ev-ok"], blocked: ["Blocked request", "ev-bad"],
   auto_block: ["Auto-blocked", "ev-bad"], admin_block_add: ["Block added", "ev-ok"], admin_block_remove: ["Block removed", "ev-ok"]
 };
 var secFilter = { ip: "", asn: "", device: "", event: "" };

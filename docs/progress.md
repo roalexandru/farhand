@@ -3,6 +3,20 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Older review findings closed (2026-12-05)
+
+Branch `security-hardening`, not released yet. `docs/security-review.md` §4a: 33 fixed, 11 partly, 2 open (per-device permissions F-45 and signaling encryption F-20, both left as larger features), 1 accepted.
+
+- **Mac host:** local session history (`session-history.jsonl`, newest 200; Settings ▸ Devices shows last connected and Recent Sessions) and a notification when a device connects ("Notify when a device connects", default on, a trust-store flag). A failed server-side revoke is remembered and retried when signaling connects.
+- **Both ends:** a peer's ICE candidates are filtered by address (no loopback, unspecified, multicast, broadcast, reserved, port 0 or non-mDNS host names), trickled and inside the SDP. An all-zero key agreement is rejected.
+- **Clients:** `APIBasePolicy` (only the official server; Debug builds also this machine); "Show previews of your Macs" (off deletes them); the metrics log holds host IDs, not names; a Mac that removed this device shows "No longer paired" with Forget. iOS: third-party keyboards refused; optional "Require Face ID to Connect" (default off).
+- **Worker:** the cron deletes devices unseen for 400 days (30 if never paired, 25 a run) and old revoked pairings; `DELETE /api/v1/device`; last-seen rounded to the hour; `TOKEN_SECRET` rotation documented. No migration.
+- **Apple sign-in nonce:** FarhandCore computes and sends it, but neither app has a Sign in with Apple screen, so nothing uses it yet.
+- **Caught by `test-all`:** the Worker change exported a constant from the entry module, which workerd refuses at startup (unit tests passed; the live Swift ↔ Worker test failed). Moved to `src/limits.ts`.
+- **iOS E2E clipboard step:** it failed when iOS's "Allow Paste" prompt stayed up unseen by the test (screen recording; the prompt wasn't in the home-screen process's tree). The step now sends back text Farhand itself put on the phone's clipboard, which iOS doesn't ask about.
+- **Evidence:** `scripts/test-all.sh` green (290 vectors, Worker 171, Core 244 / Client 94 / Host 107, both apps 0 warnings). `scripts/e2e-vm.sh`: mac and probe 11/11 pass, loss 2/2, sleep 4/4, ios twice in a row with the new clipboard step (`docs/evidence/e2e/20261205-19*`). `scripts/ux-tour.sh`: menu texts pass in 11 states × 2 appearances; the new Mac settings rows and Recent Sessions, and the iPhone's Security section (Simulator), were looked at.
+- **Not exercised:** the notification banner and its permission prompt, the Face ID prompt, the keyboard refusal on a real iPhone, "No longer paired".
+
 ## Release 0.1.11 (2026-12-05)
 
 - **Released:** Mac 0.1.11 (90) from 62c9c07: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.11.dmg`. Installed Macs get it through Sparkle once idle. iOS 0.1.11 (90) uploaded to App Store Connect with `scripts/release-ios.sh` (TestFlight Internal after processing). Worker and site deployed the same day (version 76923289; migration `0005_security_fixes.sql` applied; smoke test passed; HSTS header live).

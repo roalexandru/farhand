@@ -381,6 +381,10 @@ public final class HostService: NSObject, @unchecked Sendable {
     /// Latest stats of the live session (refreshed every second).
     public private(set) var lastStats = SessionStats()
 
+    /// The current session is terminal-only (set before the phase leaves `.idle`); for
+    /// the host app's session history.
+    public private(set) var sessionIsTerminalOnly = false
+
     public init(identity: DeviceIdentity, trust: TrustStore, transport: SignalingTransport, api: APIClient?,
                 hostName: String, iceProvider: @escaping () async throws -> IceConfig) {
         self.identity = identity
@@ -565,6 +569,9 @@ public final class HostService: NSObject, @unchecked Sendable {
 
     /// The code matched (and the owner check passed): register with the server, then trust.
     private func registerPairingLocked(_ client: FHDeviceInfo) {
+        // Pairing it again supersedes a revoke the server never heard of (F-22): a late
+        // retry must not delete the pairing made now.
+        trust.setFlag(Self.pendingRevokePrefix + client.deviceID, false)
         Task {
             do {
                 try await self.api?.addPairing(client: client)
@@ -712,16 +719,59 @@ public final class HostService: NSObject, @unchecked Sendable {
     /// Removes a paired client locally and on the server, ending its session if live.
     /// Throws `HostServiceError.revokeNotSaved` if the local removal couldn't be saved
     /// (it still applies in memory and the server call is still made), else the
-    /// server's error, if any.
+    /// server's error, if any. A server call that fails is remembered and retried
+    /// (`retryPendingRevokes`); the local removal never waits for it.
     public func revoke(_ deviceID: String) async throws {
         let saved = trust.remove(deviceID)
         queue.async {
             if self.sessionPeer?.deviceID == deviceID { self.endSessionLocked(reason: .revoked) }
         }
         var serverError: Error?
-        do { try await api?.revokePairing(clientID: deviceID) } catch { serverError = error }
+        if let api {
+            // On record before the call, so quitting in the middle doesn't lose it.
+            trust.setFlag(Self.pendingRevokePrefix + deviceID, true)
+            do {
+                try await api.revokePairing(clientID: deviceID)
+                trust.setFlag(Self.pendingRevokePrefix + deviceID, false)
+            } catch { serverError = error }
+        }
         if !saved { throw HostServiceError.revokeNotSaved }
         if let serverError { throw serverError }
+    }
+
+    /// Trust-store flags (HMAC-protected, like the list itself) naming the devices whose
+    /// server-side revoke hasn't succeeded yet (security review F-22).
+    static let pendingRevokePrefix = "revoke.pending."
+
+    /// Devices revoked here that the server hasn't been told about yet.
+    public var pendingRevokes: [String] {
+        trust.flagNames(withPrefix: Self.pendingRevokePrefix).map { String($0.dropFirst(Self.pendingRevokePrefix.count)) }
+    }
+
+    /// Tells the server about revokes it missed (it was unreachable). Runs whenever
+    /// signaling connects, which covers launch and every reconnect. Stops at the first
+    /// failure and tries again at the next connect. A device that was paired again
+    /// meanwhile is left alone. Returns how many are still pending.
+    @discardableResult
+    public func retryPendingRevokes() async -> Int {
+        guard let api else { return 0 }
+        for id in pendingRevokes {
+            let flag = Self.pendingRevokePrefix + id
+            // Paired again since (its new server pairing must stay), or not a device ID.
+            guard trust.peer(id) == nil, id.count == 32, id.allSatisfy({ $0.isHexDigit && $0.isASCII }) else {
+                trust.setFlag(flag, false)
+                continue
+            }
+            do {
+                try await api.revokePairing(clientID: id)
+                trust.setFlag(flag, false)
+                log.notice("server-side revoke of \(id.prefix(8), privacy: .public) caught up")
+            } catch {
+                log.error("server-side revoke still pending: \(String(describing: error), privacy: .public)")
+                break
+            }
+        }
+        return pendingRevokes.count
     }
 
     // MARK: - Sessions
@@ -1004,6 +1054,7 @@ public final class HostService: NSObject, @unchecked Sendable {
         sessionPeer = peer
         pendingRemoteCandidates.removeAll()
         sessionOptions = offer.options
+        sessionIsTerminalOnly = offer.options.terminalOnly
         clientIsPhone = peer.platform == FHPlatform.ios.rawValue
         sessionPhase = .connecting(peer: peer)
         quality = SessionQualityCollector(role: .host, peerPlatform: TelemetryPeerPlatform(fhPlatform: peer.platform),
@@ -1300,6 +1351,8 @@ extension HostService: SignalingTransportDelegate {
     public func transport(_ transport: SignalingTransport, didChange state: SignalingState) {
         delegateQueue.async { self.delegate?.hostService(self, signalingDidChange: state) }
         guard case .connected = state else { return }
+        // Back online: finish the revokes the server missed (F-22).
+        if !pendingRevokes.isEmpty { Task { await self.retryPendingRevokes() } }
         queue.async {
             // Re-open the pairing window (same token) after a reconnect.
             guard let expiry = self.pairingExpiry, expiry > Date(), let secret = self.inviteSecret else { return }

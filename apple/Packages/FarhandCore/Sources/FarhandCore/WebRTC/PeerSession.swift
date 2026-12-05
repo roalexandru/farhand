@@ -132,6 +132,8 @@ public final class PeerSession: NSObject, @unchecked Sendable {
     private var reliable: RTCDataChannel?
     private var files: RTCDataChannel?
     private var pendingCandidates: [RTCIceCandidate] = []
+    /// Read on `queue` (tests).
+    var pendingCandidateCountForTests: Int { pendingCandidates.count }
     private var hasRemoteDescription = false
     private var channelsOpened = false
     private var videoSender: RTCRtpSender?
@@ -232,7 +234,7 @@ public final class PeerSession: NSObject, @unchecked Sendable {
     /// Host: apply the signed offer and produce the answer SDP.
     public func answer(offerSDP: String) async throws -> String {
         guard let pc else { throw PeerSessionError.noPeerConnection }
-        try await setRemote(RTCSessionDescription(type: .offer, sdp: H264SDP.raiseLevel(offerSDP)))
+        try await setRemote(RTCSessionDescription(type: .offer, sdp: H264SDP.raiseLevel(ICECandidateLine.removingUnacceptableCandidates(fromSDP: offerSDP))))
         attachPendingVideo()
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         let answer: RTCSessionDescription = try await withCheckedThrowingContinuation { cont in
@@ -264,7 +266,7 @@ public final class PeerSession: NSObject, @unchecked Sendable {
     }
 
     public func applyAnswer(sdp: String) async throws {
-        try await setRemote(RTCSessionDescription(type: .answer, sdp: H264SDP.raiseLevel(sdp)))
+        try await setRemote(RTCSessionDescription(type: .answer, sdp: H264SDP.raiseLevel(ICECandidateLine.removingUnacceptableCandidates(fromSDP: sdp))))
     }
 
     // MARK: - Both
@@ -276,6 +278,12 @@ public final class PeerSession: NSObject, @unchecked Sendable {
         guard c.candidate.utf8.count <= ChannelLimits.maxCandidateLength, c.sdpMid.utf8.count <= 64,
               let mLine = ChannelValidator.mLineIndex(c.sdpMlineIndex) else {
             log.error("dropped malformed remote ICE candidate")
+            return
+        }
+        // Signed by a paired peer, but it still chooses where our connectivity checks go:
+        // never to this device itself, multicast or broadcast (security review F-44).
+        guard ICECandidateLine(c.candidate)?.isAcceptableRemote == true else {
+            log.error("dropped a remote ICE candidate with an address that can't be a peer")
             return
         }
         debugLog("\(role) remote candidate \(c.candidate)")

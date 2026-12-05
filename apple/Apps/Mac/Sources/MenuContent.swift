@@ -80,7 +80,7 @@ struct MenuContent: View {
             openWindow(id: "remote", value: row.id); NSApp.activate()
         } label: {
             Text(row.peer.name)
-            if offline { Text("Offline") }
+            if offline { Text(row.unpaired ? ClientDirectory.HostRow.unpairedLabel : "Offline") }
         }
         .disabled(offline)
         if #available(macOS 15.0, *) {

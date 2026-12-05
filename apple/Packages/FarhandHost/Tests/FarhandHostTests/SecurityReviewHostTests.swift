@@ -160,7 +160,7 @@ final class HostSettingTests: XCTestCase {
         XCTAssertFalse(HostSetting.clipboard.isOn(trust, defaults: defaults))
         XCTAssertTrue(HostSetting.fileTransfer.isOn(trust, defaults: defaults), "the others are untouched")
         XCTAssertFalse(HostSetting.clipboard.isOn(open(), defaults: defaults), "kept across a relaunch, in the signed file")
-        XCTAssertEqual(Set(HostSetting.allCases.map(\.flag)).count, 4)
+        XCTAssertEqual(Set(HostSetting.allCases.map(\.flag)).count, 5)
     }
 
     /// The attack from the review: `defaults write … host.allowFileTransfer -bool true`.

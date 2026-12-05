@@ -86,6 +86,21 @@ final class HostController: NSObject, ObservableObject {
         }
     }
 
+    /// "Notify when a device connects" (Settings): a notification when a session starts
+    /// (F-10). Asks for notification permission when switched on.
+    @Published var notifyOnConnect = true {
+        didSet {
+            guard notifyOnConnect != oldValue, !loadingSettings else { return }
+            save(.sessionNotifications, notifyOnConnect)
+            if notifyOnConnect { SessionNotifier.requestPermission() }
+        }
+    }
+    /// Who connected and when (F-10), newest first; shown in Settings ▸ Devices.
+    @Published private(set) var recentSessions: [HostSessionRecord] = []
+    private let history = HostSessionHistory()
+    /// The history entry of the live session.
+    private(set) var liveSessionRecord: String?
+
     private func save(_ setting: HostSetting, _ on: Bool) {
         if !setting.set(on, in: trust) { lastError = "Couldn't save the setting. It holds until Farhand quits and is saved once your keychain is unlocked." }
     }
@@ -101,6 +116,7 @@ final class HostController: NSObject, ObservableObject {
         allowFileTransfer = HostSetting.fileTransfer.isOn(trust)
         shareClipboard = HostSetting.clipboard.isOn(trust)
         allowResolutionChange = HostSetting.resolutionChange.isOn(trust)
+        notifyOnConnect = HostSetting.sessionNotifications.isOn(trust)
     }
     /// "Allow terminal access" (Settings). Stored, like Pause, in the HMAC-authenticated
     /// trust store rather than UserDefaults, so another process can't quietly turn shell
@@ -156,8 +172,10 @@ final class HostController: NSObject, ObservableObject {
     #if DEBUG
     /// Debug builds only: pairing and session states for screenshots (`-FarhandDemoPairing`,
     /// `-FarhandDemoSession`). Nothing reaches the network.
-    func showDemo(pairing p: HostPairingPhase? = nil, session s: HostSessionPhase? = nil, clients c: [TrustedPeer]? = nil) {
+    func showDemo(pairing p: HostPairingPhase? = nil, session s: HostSessionPhase? = nil, clients c: [TrustedPeer]? = nil,
+                  sessions: [HostSessionRecord]? = nil) {
         if let c { clients = c }
+        if let sessions { recentSessions = sessions }
         if let p { pairing = p }
         if let s { session = s }
     }
@@ -258,6 +276,7 @@ final class HostController: NSObject, ObservableObject {
             DispatchQueue.main.async { self?.lastError = msg; self?.endSession(.error) }
         }
         clients = trust.all
+        recentSessions = history.sessions
         trustObserver = NotificationCenter.default.addObserver(forName: TrustStore.didChange, object: trust, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.clients = self?.trust.all ?? [] }
         }
@@ -369,7 +388,8 @@ final class HostController: NSObject, ObservableObject {
             do { try await service.revoke(peer.deviceID) } catch HostServiceError.revokeNotSaved {
                 lastError = HostServiceError.revokeNotSaved.localizedDescription
             } catch {
-                lastError = "Removed locally; the server didn't confirm: \(error.localizedDescription)"
+                // Remembered and retried when the connection is back (F-22).
+                lastError = "Removed from this Mac. Farhand couldn't reach its service (\(error.localizedDescription)); it will finish removing the device there when it's back online."
             }
         }
     }
@@ -391,7 +411,8 @@ final class HostController: NSObject, ObservableObject {
     private func applySession(_ phase: HostSessionPhase) {
         session = phase
         switch phase {
-        case .live(let peer, _):
+        case .live(let peer, let since):
+            noteSessionStarted(peer, at: since)
             sleep.begin()
             showOverlay(peer)
             statsTimer?.invalidate()
@@ -399,8 +420,9 @@ final class HostController: NSObject, ObservableObject {
                 MainActor.assumeIsolated { if let s = self?.service.lastStats { self?.stats = s } }
             }
         case .connecting:
-            break
+            noteSessionEnded()
         case .idle:
+            noteSessionEnded()
             sleep.end()
             terminalActive = false
             bannerHiddenFor = nil
@@ -414,6 +436,29 @@ final class HostController: NSObject, ObservableObject {
 }
 
 extension HostController {
+    /// A session went live: put it in the history and tell the owner (F-10). The
+    /// notification setting is read from the protected store, not the published copy.
+    fileprivate func noteSessionStarted(_ peer: TrustedPeer, at start: Date) {
+        guard liveSessionRecord == nil else { return }
+        let terminal = service.sessionIsTerminalOnly
+        liveSessionRecord = history.begin(deviceID: peer.deviceID, deviceName: peer.name, kind: terminal ? .terminal : .screen, at: start)
+        recentSessions = history.sessions
+        if HostSetting.sessionNotifications.isOn(trust) { SessionNotifier.sessionStarted(deviceName: peer.name, terminal: terminal) }
+    }
+
+    /// Call before `stats` is reset: the route is the last one the session used.
+    fileprivate func noteSessionEnded() {
+        guard let id = liveSessionRecord else { return }
+        liveSessionRecord = nil
+        history.end(id, route: stats.route)
+        recentSessions = history.sessions
+    }
+
+    /// When `peer` last connected, if the history still has it.
+    func lastConnected(_ peer: TrustedPeer) -> Date? {
+        recentSessions.first { $0.deviceID == peer.deviceID }?.start
+    }
+
     /// The amber "being controlled" pill, also for terminal sessions. Stays tucked in the
     /// menu bar if the person hid it for this same session.
     fileprivate func showOverlay(_ peer: TrustedPeer) {

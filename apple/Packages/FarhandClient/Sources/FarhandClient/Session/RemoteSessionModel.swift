@@ -110,7 +110,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         zoomReported = false
         quality = s.options.quality.preset
         display = .connecting("Finding your Mac…")
-        SessionMetricsLog.record("connect", ["host": host.name, "force_relay": s.options.forceRelay])
+        SessionMetricsLog.record("connect", ["host_id": host.deviceID, "force_relay": s.options.forceRelay])
         s.connect()
     }
 
@@ -412,10 +412,10 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
 
     private func applyTimings(_ t: ClientTimings) {
         if firstFrameMs == nil, let ms = t.firstFrameMs {
-            SessionMetricsLog.record("first_frame", ["ms": ms.rounded(), "host": host.name])
+            SessionMetricsLog.record("first_frame", ["ms": ms.rounded(), "host_id": host.deviceID])
         }
         if let ms = t.lastRecoveryMs, ms != lastRecoveryMs {
-            var f: [String: Any] = ["ms": ms.rounded(), "host": host.name]
+            var f: [String: Any] = ["ms": ms.rounded(), "host_id": host.deviceID]
             for (k, v) in t.lastRecoverySteps { f["at_\(k)"] = v }
             SessionMetricsLog.record("recovery", f)
         }
@@ -450,12 +450,12 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         case .reconnecting: display = .reconnecting
         case .ended(let r):
             saveSnapshot()
-            SessionMetricsLog.record("end", ["reason": "\(r)", "host": host.name])
+            SessionMetricsLog.record("end", ["reason": "\(r)", "host_id": host.deviceID])
             display = .ended(Self.describe(r))
             onEnded?()
         case .failed(let s):
             saveSnapshot()
-            SessionMetricsLog.record("failed", ["message": s, "host": host.name])
+            SessionMetricsLog.record("failed", ["message": SessionMetricsLog.withoutName(s, of: host.name), "host_id": host.deviceID])
             display = .failed(s)
         }
     }

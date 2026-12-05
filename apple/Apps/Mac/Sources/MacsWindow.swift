@@ -1,5 +1,6 @@
 import FarhandClient
 import FarhandCore
+import FarhandHost
 import SwiftUI
 
 /// When this Mac last opened a screen or terminal session to another Mac, so the menu
@@ -189,11 +190,14 @@ extension MacsWindow {
     private var selectedRow: ClientDirectory.HostRow? { shown.first { $0.id == selection } }
 
     private func connect(_ row: ClientDirectory.HostRow) {
+        // That Mac removed this one: connecting can't work, so offer Forget.
+        guard !row.unpaired else { forgetting = row.peer; return }
         guard row.online != false else { NSSound.beep(); return }
         openWindow(id: "remote", value: row.id)
     }
 
     private func terminal(_ row: ClientDirectory.HostRow) {
+        guard !row.unpaired else { forgetting = row.peer; return }
         guard row.online != false else { NSSound.beep(); return }
         openWindow(id: "terminal", value: row.id)
     }
@@ -279,6 +283,7 @@ struct MacCard: View {
     }
 
     private var detail: String {
+        if row.unpaired { return ClientDirectory.HostRow.unpairedLabel }
         switch row.online {
         case true?: return "Online"
         case false?: return row.lastSeen.map { "Last seen \($0.formatted(.relative(presentation: .named)))" } ?? "Offline"
@@ -470,13 +475,24 @@ enum DemoData {
     static let iPhone = TrustedPeer(deviceID: "demo-iphone", ed25519: Data(), x25519: Data(), name: "Alex's iPhone", platform: FHPlatform.ios.rawValue)
     static let iPad = TrustedPeer(deviceID: "demo-ipad", ed25519: Data(), x25519: Data(), name: "Alex's iPad", platform: FHPlatform.ios.rawValue)
 
+    /// Made-up session history for Settings ▸ Devices.
+    static var sessions: [HostSessionRecord] {
+        func record(_ peer: TrustedPeer, _ kind: HostSessionRecord.Kind, ago: TimeInterval, minutes: Double, _ route: SessionStats.Route) -> HostSessionRecord {
+            let start = Date().addingTimeInterval(-ago)
+            return HostSessionRecord(id: "demo-\(Int(ago))", deviceID: peer.deviceID, deviceName: peer.name, kind: kind, start: start,
+                                     end: start.addingTimeInterval(minutes * 60), route: route.rawValue)
+        }
+        return [record(iPhone, .screen, ago: 2 * 3600, minutes: 12, .relay), record(iPad, .screen, ago: 26 * 3600, minutes: 48, .lan),
+                record(iPhone, .terminal, ago: 3 * 86400, minutes: 3, .internet)]
+    }
+
     /// Applies the demo launch arguments (any `-Key value`, or `defaults write`).
     @MainActor static func apply(_ s: AppServices) {
         let d = UserDefaults.standard
         if d.bool(forKey: "FarhandDemoMacs") || d.string(forKey: "FarhandDemoMacs") == "many" {
             // "many": enough Macs for the search field.
             s.directory.showDemo(hosts: d.string(forKey: "FarhandDemoMacs") == "many" ? macs + more : macs)
-            s.host.showDemo(clients: [iPhone, iPad])
+            s.host.showDemo(clients: [iPhone, iPad], sessions: sessions)
         }
         switch d.string(forKey: "FarhandDemoAddMac") {
         case "confirm": s.directory.showDemo(hosts: nil, pending: ClientDirectory.demoPending(hostName: "Studio"))

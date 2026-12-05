@@ -293,6 +293,11 @@ export async function noteActive(env: Env, deviceId: string, meta: ReqMeta, now 
   }
 }
 
+/** The device was deleted: drop this isolate's cached context for it. */
+export function forgetDevice(deviceId: string) {
+  ctxCache.delete(deviceId);
+}
+
 /** Test hook: forget isolate caches. */
 export function resetAnalyticsCaches() {
   activeSeen.clear();

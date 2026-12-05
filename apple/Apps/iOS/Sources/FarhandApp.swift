@@ -23,6 +23,8 @@ final class Services {
 
 @main
 struct FarhandApp: App {
+    /// Refuses third-party keyboards app-wide (F-32).
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var directory = Services.shared.directory
     @State private var pairingError: String?
     @Environment(\.scenePhase) private var scenePhase

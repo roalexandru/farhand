@@ -112,7 +112,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSCameraUsageDescription: Farhand uses the camera to scan the pairing code shown on your Mac.
-        NSFaceIDUsageDescription: Farhand asks for Face ID before it types a Mac password you saved.
+        NSFaceIDUsageDescription: Farhand asks for Face ID before it types a Mac password you saved, and before connecting if you turn that on.
         NSLocalNetworkUsageDescription: Farhand connects directly to your Mac when it's on the same network.
         # Files received from a Mac show up in Files > On My iPhone > Farhand.
         UIFileSharingEnabled: true

@@ -4,8 +4,9 @@ import { HttpError, errorResponse, json, methodNotAllowed, preflight, readJson, 
 import { bearerFrom, checkChallenge, issueChallenge, issueToken, verifyToken, type TokenInfo, type TokenRequest } from "./auth";
 import { DEVICE_ID_RE, deviceIdFor, hex, randomBytes, unb64url } from "./crypto";
 import {
-  addPairing, clientsForHost, consumeChallenge, deleteUserOf, devicesForUser, getDevice, hasActivePairing, hostsForClient,
-  linkAppleUser, pairingState, purgeAbuseState, revokePairing, unlinkAppleUser,
+  activeHostIdsOf, addPairing, clientsForHost, consumeChallenge, deleteDevices, deleteUserOf, devicesForUser, getDevice,
+  hasActivePairing, hostsForClient, linkAppleUser, pairingState, purgeAbuseState, purgeRevokedPairings, revokePairing,
+  staleDeviceIds, unlinkAppleUser,
 } from "./db";
 import { DAY_BUCKETS, DAY_WINDOW_MS, MAX_WINDOW_MS, RULES, clientIp, rateLimit, rateLimitAll, underLimit } from "./ratelimit";
 import { iceServers } from "./turn";
@@ -13,7 +14,7 @@ import { appleNonce, fetchAppleJwks, verifyAppleIdentityToken } from "./apple";
 import { KickReason } from "./gen/farhand/v1/signaling_pb";
 import { Platform } from "./gen/farhand/v1/common_pb";
 import {
-  APP_VERSION_RE, bumpCounters, counter, geoOf, noteActive, platformName, productCtx, releasedVersion, requestMeta, serverEvent, type ReqMeta,
+  APP_VERSION_RE, aidFor, bumpCounters, counter, forgetDevice, geoOf, noteActive, platformName, productCtx, releasedVersion, requestMeta, serverEvent, type ReqMeta,
 } from "./analytics";
 import { autoBlock, findBlock, noteAuthOk, purgeTelemetry, securityLog } from "./security";
 import { handleBatch, handleDiagnostics, handlePreference } from "./telemetry";
@@ -23,6 +24,11 @@ import { runAlerts } from "./alerts";
 import { notPaired } from "./room";
 
 export { HostRoom } from "./room";
+import { DEVICE_PURGE_BATCH, coarseLastSeen } from "./limits";
+// Nothing else is exported here: workerd treats every export of the entry module as a handler.
+
+/** Rooms of other hosts that DELETE /device tells to drop the device's sockets. */
+const MAX_ROOMS_ON_DELETE = 40;
 
 const PLATFORM_NUM: Record<string, Platform> = {
   PLATFORM_MACOS: Platform.MACOS,
@@ -50,13 +56,15 @@ export default {
   /**
    * Hourly cron: drop expired challenge ids and stale rate-limit windows, purge the
    * security log (30 days), crash reports (90 days) and daily totals (400 days),
-   * auto-block abusive networks, alerts.
+   * delete devices nobody has seen for 400 days (30 days if they never paired) and
+   * pairings revoked 400 days ago, auto-block abusive networks, alerts.
    * Each step is independent, so one failing doesn't skip the others.
    */
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
     const now = controller.scheduledTime || Date.now();
     await purgeAbuseState(env.DB, now, now - MAX_WINDOW_MS, DAY_BUCKETS, now - DAY_WINDOW_MS);
     try { await purgeTelemetry(env.DB, now); } catch (e) { console.error("telemetry purge failed", e); }
+    try { await purgeDevices(env, now); } catch (e) { console.error("device purge failed", e); }
     let blocks: Array<{ ip: string; failures: number }> = [];
     try { blocks = await autoBlock(env, now); } catch (e) { console.error("auto-block failed", e); }
     try { await runAlerts(env, now, blocks); } catch (e) { console.error("alerts failed", e); }
@@ -69,6 +77,7 @@ const API_ROUTES: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
   [/^\/auth\/(challenge|token)$/, ["POST"]],
   [/^\/auth\/apple$/, ["POST", "DELETE"]],
   [/^\/account$/, ["DELETE"]],
+  [/^\/device$/, ["DELETE"]],
   [/^\/rooms\/[0-9a-f]{32}\/ws$/, ["GET"]],
   [/^\/(me|hosts|ice)$/, ["GET"]],
   [/^\/pairings$/, ["GET", "POST"]],
@@ -156,7 +165,7 @@ async function route(req: Request, env: Env, meta: ReqMeta, ctx?: ExecutionConte
     const devices = d.user_id ? await devicesForUser(env.DB, d.user_id) : [];
     return json({
       device_id: d.id, name: d.name, platform: d.platform, user_id: d.user_id,
-      account_devices: devices.map((x) => ({ device_id: x.id, name: x.name, platform: x.platform, online: !!x.online, last_seen_ms: x.last_seen_at })),
+      account_devices: devices.map((x) => ({ device_id: x.id, name: x.name, platform: x.platform, online: !!x.online, last_seen_ms: coarseLastSeen(x.last_seen_at) })),
     });
   }
 
@@ -164,7 +173,7 @@ async function route(req: Request, env: Env, meta: ReqMeta, ctx?: ExecutionConte
     const hosts = await hostsForClient(env.DB, me);
     return json({
       hosts: hosts.map((h) => ({
-        device_id: h.id, name: h.name, platform: h.platform, online: !!h.online, last_seen_ms: h.last_seen_at,
+        device_id: h.id, name: h.name, platform: h.platform, online: !!h.online, last_seen_ms: coarseLastSeen(h.last_seen_at),
         ed25519_public: h.ed25519_public, x25519_public: h.x25519_public,
       })),
     });
@@ -173,7 +182,7 @@ async function route(req: Request, env: Env, meta: ReqMeta, ctx?: ExecutionConte
   if (m === "GET" && p === "/pairings") {
     const clients = await clientsForHost(env.DB, me);
     return json({
-      clients: clients.map((c) => ({ device_id: c.id, name: c.name, platform: c.platform, paired_at_ms: c.paired_at, last_seen_ms: c.last_seen_at })),
+      clients: clients.map((c) => ({ device_id: c.id, name: c.name, platform: c.platform, paired_at_ms: c.paired_at, last_seen_ms: coarseLastSeen(c.last_seen_at) })),
     });
   }
 
@@ -188,6 +197,8 @@ async function route(req: Request, env: Env, meta: ReqMeta, ctx?: ExecutionConte
     const claimed = str(body.client_ed25519_public, "client_ed25519_public", 64);
     const client = await getDevice(env.DB, clientId);
     if (!client) throw new HttpError(404, "unknown_client", "client has never authenticated");
+    // A token outlives a deleted device row (DELETE /device, the cron) by up to an hour.
+    if (!(await getDevice(env.DB, me))) throw new HttpError(401, "unknown_device");
     let raw: Uint8Array;
     try { raw = unb64url(claimed); } catch { throw new HttpError(400, "bad_request", "client_ed25519_public"); }
     if ((await deviceIdFor(raw)) !== clientId || claimed !== client.ed25519_public) throw new HttpError(409, "key_mismatch");
@@ -251,6 +262,8 @@ async function route(req: Request, env: Env, meta: ReqMeta, ctx?: ExecutionConte
     try {
       const body = await readJson<Record<string, unknown>>(req, 8 * 1024);
       const token = str(body.identity_token, "identity_token", 4096);
+      // As for POST /pairings: a deleted device must sign in again before it links a user.
+      if (!(await getDevice(env.DB, me))) throw new HttpError(401, "unknown_device");
       // Optional until APPLE_REQUIRE_NONCE: a challenge from POST /auth/challenge binds the
       // identity token to this device and this moment through its nonce (apple.ts
       // appleNonce), so a token captured elsewhere can't be replayed to link another device.
@@ -285,7 +298,67 @@ async function route(req: Request, env: Env, meta: ReqMeta, ctx?: ExecutionConte
     return json({ ok: true, deleted: devices > 0, devices_unlinked: devices });
   }
 
+  // DELETE /account vs DELETE /device:
+  //   /account removes the Sign in with Apple user and unlinks every device of that user.
+  //            The devices themselves stay registered and keep their pairings.
+  //   /device  removes this one device from the server: its row (name, keys, last seen),
+  //            every pairing it is part of as host or client, its link to an Apple user
+  //            (the user goes only when no other device is left on it, as with
+  //            DELETE /auth/apple), its activity and crash rows, and its room. Other
+  //            devices of the same user are untouched.
+  // The device's key and trust store live on the device; the server can't delete those.
+  // Signing in again (POST /auth/token) registers the same device id afresh, unpaired,
+  // so an app that means it must stop using the API after this call. The bearer token
+  // can't be withdrawn and stays valid until it expires (at most an hour), but without a
+  // device row it can't join a room, pair, link an Apple user or read /me.
+  if (m === "DELETE" && p === "/device") {
+    const existed = !!(await getDevice(env.DB, me));
+    // Read before the rows go: the rooms this device can hold a socket in.
+    const hostIds = existed ? await activeHostIdsOf(env.DB, me, MAX_ROOMS_ON_DELETE) : [];
+    const aid = await aidFor(env, me);
+    const gone = await deleteDevices(env.DB, [me], aid ? [aid] : []);
+    forgetDevice(me);
+    // D1 first, then the sockets, as revoke does: a socket that reconnects finds no row.
+    let kicked = 0;
+    for (const hostId of hostIds) {
+      kicked += await roomCall(env, hostId, "/kick", { deviceId: me, reason: KickReason.REVOKED, forget: true });
+    }
+    kicked += await roomCall(env, me, "/purge", {});
+    // Logged without the device id, so the log doesn't keep the row we just removed.
+    await securityLog(env, meta, { event: "device_deleted", outcome: existed ? "deleted" : "noop", detail: `pairings=${gone.pairings} users=${gone.users} kicked=${kicked}` });
+    return json({ ok: true, deleted: gone.devices > 0, pairings_removed: gone.pairings, account_deleted: gone.users > 0 });
+  }
+
   throw new HttpError(404, "not_found");
+}
+
+/** Calls a HostRoom's internal route; returns how many sockets it closed. Never throws: the D1 rows are already gone. */
+async function roomCall(env: Env, hostId: string, path: "/kick" | "/purge", body: unknown): Promise<number> {
+  try {
+    const res = await env.ROOMS.get(env.ROOMS.idFromName(hostId)).fetch(`https://room${path}`, { method: "POST", body: JSON.stringify(body) });
+    return ((await res.json().catch(() => ({}))) as { kicked?: number }).kicked ?? 0;
+  } catch (e) {
+    console.error("room call failed", path, e);
+    return 0;
+  }
+}
+
+/**
+ * Cron retention for devices (F-08, F-37): see `staleDeviceIds` for who goes. A batch
+ * per run, oldest first; a backlog drains over the following hours. Their pseudonymous
+ * activity rows (`device_days`) stay: with the device row gone nothing stored links
+ * them to a device, and removing them would rewrite the cohort history. An explicit
+ * DELETE /device does remove them.
+ */
+async function purgeDevices(env: Env, now: number) {
+  await purgeRevokedPairings(env.DB, now);
+  const ids = await staleDeviceIds(env.DB, now, DEVICE_PURGE_BATCH);
+  if (ids.length === 0) return;
+  await deleteDevices(env.DB, ids);
+  for (const id of ids) {
+    forgetDevice(id);
+    await roomCall(env, id, "/purge", {});
+  }
 }
 
 /** /auth/token plus its telemetry: auth outcome, first registration, security log. */

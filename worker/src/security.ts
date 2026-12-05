@@ -28,7 +28,7 @@ const AUTO_BLOCK_SCAN = 5000;
 
 export type SecurityEvent =
   | "auth_failed" | "rate_limited" | "device_registered" | "pair_failed" | "pair_completed"
-  | "revoke" | "kick" | "revoked_retry" | "apple_link" | "apple_unlink" | "blocked"
+  | "revoke" | "kick" | "revoked_retry" | "apple_link" | "apple_unlink" | "device_deleted" | "blocked"
   | "auto_block" | "admin_block_add" | "admin_block_remove";
 
 export interface SecurityEntry {

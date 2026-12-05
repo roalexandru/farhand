@@ -10,6 +10,8 @@ struct HomeView: View {
     @AppStorage("forceRelay") private var forceRelay = false
     @AppStorage("swapCtrlCmd") private var swapCtrlCmd = false
     @State private var showSettings = Self.settingsRequested
+    /// A Mac that removed this device was tapped: offer Forget instead of connecting.
+    @State private var unpaired: TrustedPeer?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -21,15 +23,17 @@ struct HomeView: View {
                     // (landscape, the open iPhone Duo, iPad).
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 14)], spacing: 14) {
                         ForEach(directory.hosts) { row in
-                            Button { active = row.peer } label: { HostCard(row: row) }
+                            Button { open(row) } label: { HostCard(row: row) }
                                 .buttonStyle(.plain)
                                 .overlay(alignment: .bottomTrailing) {
-                                    TerminalCardButton { terminal = row.peer }
+                                    TerminalCardButton { open(row, terminal: true) }
                                         .padding(.trailing, HostCard.inset + HostCard.chevronSize + 8)
                                         .padding(.bottom, HostCard.inset)
                                 }
                                 .contextMenu {
-                                    Button { terminal = row.peer } label: { Label("Open Terminal", systemImage: "terminal") }
+                                    if !row.unpaired {
+                                        Button { open(row, terminal: true) } label: { Label("Open Terminal", systemImage: "terminal") }
+                                    }
                                     Button("Forget", role: .destructive) { directory.forget(row.peer) }
                                 }
                         }
@@ -81,6 +85,16 @@ struct HomeView: View {
             .onChange(of: directory.hosts.map(\.peer.deviceID)) { Task { await directory.refresh() } }
         }
         .sheet(isPresented: $scanning) { PairSheet(isPresented: $scanning) }
+        .confirmationDialog(
+            unpaired.map { "\($0.name) is no longer paired" } ?? "",
+            isPresented: Binding(get: { unpaired != nil }, set: { if !$0 { unpaired = nil } }),
+            titleVisibility: .visible,
+            presenting: unpaired
+        ) { peer in
+            Button("Forget Mac", role: .destructive) { directory.forget(peer) }
+        } message: { _ in
+            Text("This \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") was removed on that Mac. To connect again, pair it again.")
+        }
         .sheet(isPresented: pairingSheetVisible) { PairSheet(isPresented: pairingSheetVisible, startScanning: false) }
         .fullScreenCover(item: $active, onDismiss: { directory.reloadSnapshots() }) { peer in
             SessionView(model: makeModel(peer)) { active = nil }
@@ -106,6 +120,17 @@ struct HomeView: View {
             default: return false
             }
         }, set: { if !$0 { directory.cancelPairing() } })
+    }
+
+    /// A card or its terminal button was tapped. A Mac that is no longer paired offers
+    /// Forget; otherwise, with "Require Face ID to Connect" on, the owner is asked first.
+    private func open(_ row: ClientDirectory.HostRow, terminal wantsTerminal: Bool = false) {
+        guard !row.unpaired else { unpaired = row.peer; return }
+        let peer = row.peer
+        Task {
+            guard await ConnectGate.mayConnect(to: peer.name) else { return }
+            if wantsTerminal { terminal = peer } else { active = peer }
+        }
     }
 
     private func makeModel(_ peer: TrustedPeer) -> RemoteSessionModel {
@@ -219,18 +244,20 @@ struct HostCard: View {
     }
 
     private var statusLabel: String {
+        if row.unpaired { return ClientDirectory.HostRow.unpairedLabel }
         switch row.online {
-        case true?: "Online"
-        case false?: "Offline"
-        case nil: "Checking"
+        case true?: return "Online"
+        case false?: return "Offline"
+        case nil: return "Checking"
         }
     }
 
     private var detail: String? {
+        if row.unpaired { return "Pair it again, or forget it" }
         switch row.online {
-        case true?: "Tap to connect"
-        case false?: row.lastSeen.map { "Last seen \($0.formatted(.relative(presentation: .named)))" }
-        case nil: nil
+        case true?: return "Tap to connect"
+        case false?: return row.lastSeen.map { "Last seen \($0.formatted(.relative(presentation: .named)))" }
+        case nil: return nil
         }
     }
 }

@@ -1,6 +1,11 @@
 import CryptoKit
 import Foundation
 
+public enum KeyAgreementError: Error, Equatable {
+    /// The peer's X25519 key is a small-order point: the shared secret would be all zeros.
+    case weakPeerKey
+}
+
 /// A device's long-term keys: Ed25519 for signing, X25519 for pairing key agreement.
 public final class DeviceIdentity: @unchecked Sendable {
     public let signingKey: Curve25519.Signing.PrivateKey
@@ -36,8 +41,15 @@ public final class DeviceIdentity: @unchecked Sendable {
         try signingKey.signature(for: message)
     }
 
+    /// X25519 with the peer's key. A small-order peer key (the all-zero point and its
+    /// kin) makes the result all zeros whatever our key is, so anyone could compute the
+    /// pairing code from it: refused (RFC 7748 §6.1; security review F-41). CryptoKit
+    /// may refuse such keys itself; this check doesn't depend on that.
     public func sharedSecret(with peerX25519: Data) throws -> SharedSecret {
-        try agreementKey.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: peerX25519))
+        let secret = try agreementKey.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: peerX25519))
+        // OR over every byte: no early exit.
+        guard secret.withUnsafeBytes({ $0.reduce(UInt8(0)) { $0 | $1 } }) != 0 else { throw KeyAgreementError.weakPeerKey }
+        return secret
     }
 
     /// Loads the identity from the key store, creating and saving a new one only when

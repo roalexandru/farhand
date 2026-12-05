@@ -16,6 +16,9 @@ public enum HostSetting: String, CaseIterable, Sendable {
     case resolutionChange
     /// "Use router port mapping"
     case routerMapping
+    /// "Notify when a device connects" (F-10). Not a gate, but kept here for the same
+    /// reason: a `defaults write` must not be able to silence the notification.
+    case sessionNotifications
 
     /// The trust-store flag: true when the owner turned the feature off.
     public var flag: String {
@@ -24,6 +27,7 @@ public enum HostSetting: String, CaseIterable, Sendable {
         case .clipboard: "host.clipboardDisabled"
         case .resolutionChange: "host.resolutionChangeDisabled"
         case .routerMapping: "host.routerMappingDisabled"
+        case .sessionNotifications: "host.sessionNotificationsDisabled"
         }
     }
 
@@ -34,6 +38,8 @@ public enum HostSetting: String, CaseIterable, Sendable {
         case .clipboard: "host.shareClipboard"
         case .resolutionChange: "host.allowResolutionChange"
         case .routerMapping: "host.allowRouterMapping"
+        // Never a default in any build, and never read (see `readsDefault`).
+        case .sessionNotifications: "host.notifyOnConnect"
         }
     }
 
@@ -46,9 +52,13 @@ public enum HostSetting: String, CaseIterable, Sendable {
     /// Debug builds, where the end-to-end suite switches file transfer off that way.
     public func isOn(_ trust: TrustStore, defaults: UserDefaults = .standard) -> Bool {
         if trust.flag(flag) { return false }
-        if Self.readsLegacyDefaults(trust), defaults.object(forKey: legacyDefaultsKey) as? Bool == false { return false }
+        if readsDefault, Self.readsLegacyDefaults(trust), defaults.object(forKey: legacyDefaultsKey) as? Bool == false { return false }
         return true
     }
+
+    /// A default may only ever make this Mac *more* closed. For the four gates "off" is
+    /// that; for the notification "off" is the weaker state, so no default is read for it.
+    var readsDefault: Bool { self != .sessionNotifications }
 
     static func readsLegacyDefaults(_ trust: TrustStore) -> Bool {
         #if DEBUG
@@ -78,7 +88,7 @@ public enum HostSetting: String, CaseIterable, Sendable {
     public static func migrate(from defaults: UserDefaults = .standard, into trust: TrustStore) -> Bool {
         if trust.flag(migratedFlag) { return true }
         var saved = true
-        for s in allCases where defaults.object(forKey: s.legacyDefaultsKey) as? Bool == false {
+        for s in allCases where s.readsDefault && defaults.object(forKey: s.legacyDefaultsKey) as? Bool == false {
             saved = trust.setFlag(s.flag, true) && saved
         }
         guard saved, trust.setFlag(migratedFlag, true) else { return false }
