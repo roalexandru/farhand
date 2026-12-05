@@ -19,6 +19,13 @@ public enum HostSetting: String, CaseIterable, Sendable {
     /// "Notify when a device connects" (F-10). Not a gate, but kept here for the same
     /// reason: a `defaults write` must not be able to silence the notification.
     case sessionNotifications
+    /// "Allow devices to hide this Mac's screen" (the privacy screen).
+    case privacyScreen
+    /// "Block this Mac's keyboard and mouse while its screen is hidden". Off by default.
+    case privacyInputLock
+    /// "Put the Mac back as it was when a session ends" (lock again, display off again).
+    /// Not a gate: its "off" is the weaker state, like the notification's.
+    case restoreOnEnd
 
     /// The trust-store flag: true when the owner turned the feature off.
     public var flag: String {
@@ -28,8 +35,15 @@ public enum HostSetting: String, CaseIterable, Sendable {
         case .resolutionChange: "host.resolutionChangeDisabled"
         case .routerMapping: "host.routerMappingDisabled"
         case .sessionNotifications: "host.sessionNotificationsDisabled"
+        case .privacyScreen: "host.privacyScreenDisabled"
+        case .privacyInputLock: "host.privacyInputLockEnabled"
+        case .restoreOnEnd: "host.restoreOnEndDisabled"
         }
     }
+
+    /// On in a new install. For the one switch that starts off, its flag is set when the
+    /// owner turned it *on*.
+    public var onByDefault: Bool { self != .privacyInputLock }
 
     /// Where builds up to 0.1.10 kept it (UserDefaults, true = on, absent = on).
     public var legacyDefaultsKey: String {
@@ -40,6 +54,9 @@ public enum HostSetting: String, CaseIterable, Sendable {
         case .routerMapping: "host.allowRouterMapping"
         // Never a default in any build, and never read (see `readsDefault`).
         case .sessionNotifications: "host.notifyOnConnect"
+        case .privacyScreen: "host.allowPrivacyScreen"
+        case .privacyInputLock: "host.privacyInputLock"
+        case .restoreOnEnd: "host.restoreOnEnd"
         }
     }
 
@@ -51,14 +68,16 @@ public enum HostSetting: String, CaseIterable, Sendable {
     /// until `migrate` has run (so an owner's "off" holds from the first moment), and in
     /// Debug builds, where the end-to-end suite switches file transfer off that way.
     public func isOn(_ trust: TrustStore, defaults: UserDefaults = .standard) -> Bool {
+        guard onByDefault else { return trust.flag(flag) }
         if trust.flag(flag) { return false }
         if readsDefault, Self.readsLegacyDefaults(trust), defaults.object(forKey: legacyDefaultsKey) as? Bool == false { return false }
         return true
     }
 
-    /// A default may only ever make this Mac *more* closed. For the four gates "off" is
-    /// that; for the notification "off" is the weaker state, so no default is read for it.
-    var readsDefault: Bool { self != .sessionNotifications }
+    /// A default may only ever make this Mac *more* closed. For the four gates of 0.1.10
+    /// "off" is that. The notification never had a default (its "off" is the weaker state),
+    /// and the switches added since read none at all.
+    var readsDefault: Bool { [.fileTransfer, .clipboard, .resolutionChange, .routerMapping].contains(self) }
 
     static func readsLegacyDefaults(_ trust: TrustStore) -> Bool {
         #if DEBUG
@@ -76,7 +95,7 @@ public enum HostSetting: String, CaseIterable, Sendable {
         // The switch in Settings wins over a default left by a test run.
         defaults.removeObject(forKey: legacyDefaultsKey)
         #endif
-        return trust.setFlag(flag, !on)
+        return trust.setFlag(flag, onByDefault ? !on : on)
     }
 
     /// Takes the choices of an install that kept them in UserDefaults into the trust

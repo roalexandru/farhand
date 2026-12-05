@@ -341,6 +341,59 @@
           "reason": "Terminal access is turned off on this Mac."
         }
       }
+    },
+    {
+      "name": "set_privacy_screen_frosted",
+      "note": "fh-r; cover the host's own screen with frosted glass (HostFeatures.privacy_screen)",
+      "hex": "c201020801",
+      "json": {
+        "setPrivacyScreen": {
+          "mode": "PRIVACY_SCREEN_FROSTED"
+        }
+      }
+    },
+    {
+      "name": "set_privacy_screen_opaque",
+      "note": "fh-r; cover the host's own screen completely",
+      "hex": "c201020802",
+      "json": {
+        "setPrivacyScreen": {
+          "mode": "PRIVACY_SCREEN_OPAQUE"
+        }
+      }
+    },
+    {
+      "name": "set_privacy_screen_off",
+      "note": "fh-r; uncover it: OFF is 0, so the message body is empty",
+      "hex": "c20100",
+      "json": {
+        "setPrivacyScreen": {}
+      }
+    },
+    {
+      "name": "host_status_privacy",
+      "note": "host -> client: the screen is covered (frosted)",
+      "hex": "8202022001",
+      "json": {
+        "hostStatus": {
+          "privacyScreen": "PRIVACY_SCREEN_FROSTED"
+        }
+      }
+    },
+    {
+      "name": "host_features_privacy",
+      "note": "host -> client: also accepts SetPrivacyScreen",
+      "hex": "92020c080110011801200128013001",
+      "json": {
+        "hostFeatures": {
+          "files": true,
+          "displaySelect": true,
+          "resolution": true,
+          "clipboardSync": true,
+          "unlock": true,
+          "privacyScreen": true
+        }
+      }
     }
   ],
   "seq_newer": {

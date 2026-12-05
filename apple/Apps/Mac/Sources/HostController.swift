@@ -86,6 +86,43 @@ final class HostController: NSObject, ObservableObject {
         }
     }
 
+    /// "Allow devices to hide this Mac's screen" (Settings): the device in control may cover
+    /// this Mac's screen (the privacy screen). Turning it off uncovers it at once.
+    @Published var allowPrivacyScreen = true {
+        didSet {
+            guard allowPrivacyScreen != oldValue else { return }
+            if !loadingSettings { save(.privacyScreen, allowPrivacyScreen) }
+            service.privacySettingChanged()
+        }
+    }
+    /// "Block this Mac's keyboard and mouse while its screen is hidden" (Settings, off by
+    /// default). Never without a working emergency shortcut.
+    @Published var privacyInputLock = false {
+        didSet {
+            guard privacyInputLock != oldValue else { return }
+            if !loadingSettings { save(.privacyInputLock, privacyInputLock) }
+            updateInputLock()
+        }
+    }
+    /// "Put the Mac back as it was when a session ends" (Settings): lock it again if the
+    /// session found it locked, turn the display off again if it was off.
+    @Published var restoreOnEnd = true {
+        didSet {
+            guard restoreOnEnd != oldValue, !loadingSettings else { return }
+            save(.restoreOnEnd, restoreOnEnd)
+        }
+    }
+    /// The privacy screen's cover over this Mac's displays.
+    let privacyCover = PrivacyCover()
+    /// What the cover shows now (`.off` when nothing covers the screen).
+    @Published private(set) var privacyScreen: FHPrivacyScreen = .off
+    /// Bumped by every privacy-screen request: an older one still waiting is dropped.
+    private var privacyRequest = 0
+    /// The input lock holds the local-input tap.
+    private var inputLockHeld = false
+    /// The cover went up before the session's history entry existed: noted when it does.
+    fileprivate var privacyNotePending = false
+
     /// "Notify when a device connects" (Settings): a notification when a session starts
     /// (F-10). Asks for notification permission when switched on.
     @Published var notifyOnConnect = true {
@@ -117,6 +154,9 @@ final class HostController: NSObject, ObservableObject {
         shareClipboard = HostSetting.clipboard.isOn(trust)
         allowResolutionChange = HostSetting.resolutionChange.isOn(trust)
         notifyOnConnect = HostSetting.sessionNotifications.isOn(trust)
+        allowPrivacyScreen = HostSetting.privacyScreen.isOn(trust)
+        privacyInputLock = HostSetting.privacyInputLock.isOn(trust)
+        restoreOnEnd = HostSetting.restoreOnEnd.isOn(trust)
     }
     /// "Allow terminal access" (Settings). Stored, like Pause, in the HMAC-authenticated
     /// trust store rather than UserDefaults, so another process can't quietly turn shell
@@ -246,6 +286,8 @@ final class HostController: NSObject, ObservableObject {
         hostClipboard.isAllowed = { [trust] in HostSetting.clipboard.isOn(trust) }
         service.files = hostFiles
         service.clipboard = hostClipboard
+        service.privacy = self
+        media.restoreOnEnd = { [trust] in HostSetting.restoreOnEnd.isOn(trust) }
         #if !DEBUG
         // Approving a pairing while a device is in control needs the person at this Mac:
         // Touch ID or the account password, which injected clicks can't give (S2). Debug
@@ -319,6 +361,7 @@ final class HostController: NSObject, ObservableObject {
     /// Pause off in the menu.
     func emergencyStop() {
         service.paused = true                 // refuse offers before anything else
+        removePrivacyCover()                  // the Mac's own keyboard and screen back at once
         endSession(.hotkey, now: true)        // stream stopped before this returns (< 1 s)
         setPausedByHotkey(true)
         if !paused { paused = true }          // persist; its own end is a no-op by now
@@ -428,6 +471,7 @@ final class HostController: NSObject, ObservableObject {
             bannerHiddenFor = nil
             bannerHidden = false
             overlay?.hide()
+            removePrivacyCover()
             statsTimer?.invalidate()
             statsTimer = nil
             stats = SessionStats()
@@ -442,12 +486,15 @@ extension HostController {
         guard liveSessionRecord == nil else { return }
         let terminal = service.sessionIsTerminalOnly
         liveSessionRecord = history.begin(deviceID: peer.deviceID, deviceName: peer.name, kind: terminal ? .terminal : .screen, at: start)
+        if privacyNotePending, let id = liveSessionRecord { history.notePrivacyScreen(id) }
+        privacyNotePending = false
         recentSessions = history.sessions
         if HostSetting.sessionNotifications.isOn(trust) { SessionNotifier.sessionStarted(deviceName: peer.name, terminal: terminal) }
     }
 
     /// Call before `stats` is reset: the route is the last one the session used.
     fileprivate func noteSessionEnded() {
+        if case .idle = session { privacyNotePending = false }
         guard let id = liveSessionRecord else { return }
         liveSessionRecord = nil
         history.end(id, route: stats.route)
@@ -500,6 +547,83 @@ extension HostController {
         bannerHiddenFor = nil
         if case .live(let peer, _) = session { showOverlay(peer) }
     }
+}
+
+// MARK: - Privacy screen
+
+extension HostController: HostPrivacyProvider {
+    /// Read on the session queue; the trust store is thread-safe.
+    nonisolated var privacyScreenAllowed: Bool { HostSetting.privacyScreen.isOn(trust) }
+
+    nonisolated func setPrivacyScreen(_ mode: FHPrivacyScreen, deviceName: String, done: @escaping @Sendable (FHPrivacyScreen) -> Void) {
+        Task { @MainActor in await self.applyPrivacyScreen(mode, deviceName: deviceName, done: done) }
+    }
+
+    /// Shows the cover, and reports it only once it is out of the stream; otherwise the
+    /// device would see the cover instead of the screen, so it is taken away again.
+    private func applyPrivacyScreen(_ mode: FHPrivacyScreen, deviceName: String, done: @escaping @Sendable (FHPrivacyScreen) -> Void) async {
+        privacyRequest += 1
+        let request = privacyRequest
+        let style: PrivacyCover.Style
+        switch mode {
+        case .frosted: style = .frosted
+        case .opaque: style = .opaque
+        default:
+            removePrivacyCover()
+            return done(.off)
+        }
+        guard HostSetting.privacyScreen.isOn(trust), isLive || controllingPeer != nil else {
+            removePrivacyCover()
+            return done(.off)
+        }
+        let hotkey = hotkeyProblem == nil
+        privacyCover.show(style, deviceName: deviceName,
+                          stopHint: hotkey ? "Press \(GlobalHotkey.displayString) to end the session." : "To end the session, use Farhand in the menu bar.",
+                          coversMenuBar: hotkey)
+        let excluded = media.hasStream ? await media.excludePrivateWindows(expecting: PrivacyScreenWindow.title) : true
+        guard request == privacyRequest else { return }      // a newer request answers for itself
+        guard excluded else {
+            log.error("privacy screen not excluded from the stream; removed")
+            removePrivacyCover()
+            return done(.off)
+        }
+        privacyScreen = mode
+        updateInputLock()
+        if let id = liveSessionRecord { history.notePrivacyScreen(id); recentSessions = history.sessions } else { privacyNotePending = true }
+        Telemetry.feature(.privacyScreen)
+        done(mode)
+    }
+
+    /// Takes the cover and the input lock away (session end, emergency stop, setting off).
+    func removePrivacyCover() {
+        privacyRequest += 1
+        privacyCover.hide()
+        privacyScreen = .off
+        updateInputLock()
+    }
+
+    /// The input lock holds while the cover shows, the owner wants it, and the emergency
+    /// shortcut works (the one way back for the person at the Mac).
+    private func updateInputLock() {
+        let want = privacyScreen != .off && privacyInputLock && HostSetting.privacyInputLock.isOn(trust) && hotkeyProblem == nil
+        if want && !inputLockHeld {
+            media.localInput.acquire()
+            inputLockHeld = true
+        }
+        media.localInput.blocking = want
+        if !want && inputLockHeld {
+            media.localInput.release()
+            inputLockHeld = false
+        }
+    }
+
+    #if DEBUG
+    /// Debug builds only (`-FarhandDemoPrivacy frosted|opaque`): the cover for screenshots.
+    func showDemoPrivacy(_ name: String) {
+        privacyCover.show(name == "opaque" ? .opaque : .frosted, deviceName: "Alex's iPhone",
+                          stopHint: "Press \(GlobalHotkey.displayString) to end the session.", coversMenuBar: true)
+    }
+    #endif
 }
 
 extension HostController: HostServiceDelegate {

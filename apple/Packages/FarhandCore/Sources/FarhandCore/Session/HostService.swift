@@ -42,6 +42,18 @@ public extension HostMediaProvider {
     func typeUnlock(password: String) {}
 }
 
+/// What the Mac host app plugs in for the privacy screen (README §6, Privacy screen): a
+/// cover over the host's own screen, left out of the stream, so people near the Mac
+/// can't watch the session.
+public protocol HostPrivacyProvider: AnyObject {
+    /// The owner's "Allow devices to hide this Mac's screen" setting (any queue).
+    var privacyScreenAllowed: Bool { get }
+    /// Shows the cover in `mode` naming `deviceName`, or removes it (`.off`). Calls `done`
+    /// (on any queue) with the mode now showing: `.off` when it couldn't keep the cover
+    /// out of the stream. A newer call wins over one still in flight.
+    func setPrivacyScreen(_ mode: FHPrivacyScreen, deviceName: String, done: @escaping @Sendable (FHPrivacyScreen) -> Void)
+}
+
 /// What is copied on the host, for a client's FileRequest.
 public enum HostCopiedItems: Sendable {
     case files([URL])
@@ -225,6 +237,14 @@ public final class HostService: NSObject, @unchecked Sendable {
     public weak var files: HostFileProvider?
     /// Shared clipboard support; nil on hosts without it (no HostFeatures.clipboard_sync).
     public weak var clipboard: HostClipboardProvider?
+    /// Privacy screen support; nil on hosts without it (no HostFeatures.privacy_screen).
+    public weak var privacy: HostPrivacyProvider?
+    /// What covers this Mac's screen in the current session (queue; HostStatus.privacy_screen).
+    private var privacyScreen: FHPrivacyScreen = .off
+    /// Bumped by every SetPrivacyScreen and teardown: only the newest answer counts (queue).
+    private var privacyRequest: UInt64 = 0
+    /// The provider was asked for a cover this session, so teardown takes it away (queue).
+    private var privacyAsked = false
     /// Whether `clipboard` is watching for the current session (queue).
     private var clipboardWatching = false
     /// The client was told once this session that the clipboard isn't shared (queue).
@@ -822,6 +842,7 @@ public final class HostService: NSObject, @unchecked Sendable {
         closeTerminalLocked()
         transfer?.close()
         transfer = nil
+        clearPrivacyLocked()
         guard peerSession != nil || sessionPeer != nil || !sessionID.isEmpty else { return }
         if let ps = peerSession {
             if notify { ps.send(Channel.end(reason)) }
@@ -1192,6 +1213,9 @@ public final class HostService: NSObject, @unchecked Sendable {
         case .setResolution(let r)?:
             guard screenInput, media?.allowsResolutionChange == true else { return }
             media?.setResolution(r.mode)
+        case .setPrivacyScreen(let p)?:
+            guard screenInput else { return }
+            setPrivacyLocked(p.mode)
         case .fileOffer?, .fileChunk?, .fileEnd?, .fileCancel?:
             // Like the clipboard: never in a terminal-only or paused session.
             guard screenInput, let transfer else { return }
@@ -1466,6 +1490,7 @@ extension HostService: PeerSessionDelegate {
         var status = FHHostStatus()
         status.paused = paused
         status.screenLocked = !sessionOptions.terminalOnly && media?.screenLocked == true
+        status.privacyScreen = privacyScreen
         guard status != sentStatus else { return }
         sentStatus = status
         var c = FHChannelMessage()
@@ -1481,6 +1506,7 @@ extension HostService: PeerSessionDelegate {
         f.resolution = !sessionOptions.terminalOnly && media?.allowsResolutionChange == true
         f.clipboardSync = clipboardSyncLocked
         f.unlock = !sessionOptions.terminalOnly && media?.canTypeUnlock == true
+        f.privacyScreen = !sessionOptions.terminalOnly && privacy?.privacyScreenAllowed == true
         var m = FHChannelMessage()
         m.hostFeatures = f
         ps.send(m)
@@ -1548,6 +1574,51 @@ extension HostService: PeerSessionDelegate {
             self.sendFeaturesLocked()
         }
     }
+
+    // MARK: - Privacy screen (queue)
+
+    /// The owner changed "Allow devices to hide this Mac's screen": tells the client, and
+    /// takes the cover away when it was turned off.
+    public func privacySettingChanged() {
+        queue.async {
+            if self.privacy?.privacyScreenAllowed != true, self.privacyScreen != .off || self.privacyAsked {
+                self.setPrivacyLocked(.off)
+            }
+            self.sendFeaturesLocked()
+        }
+    }
+
+    /// A SetPrivacyScreen from the client in control. The cover names that device; a
+    /// host whose owner doesn't allow it stays uncovered (and says so in HostStatus).
+    private func setPrivacyLocked(_ requested: FHPrivacyScreen) {
+        guard let privacy, let peer = sessionPeer, peerSession != nil else { return }
+        let mode: FHPrivacyScreen = privacy.privacyScreenAllowed ? requested : .off
+        guard mode != .off || privacyAsked else { return sendStatusLocked() }
+        privacyAsked = true
+        privacyRequest &+= 1
+        let request = privacyRequest
+        let gen = generation
+        privacy.setPrivacyScreen(mode, deviceName: peer.name) { [weak self] shown in
+            guard let self else { return }
+            self.queue.async {
+                guard self.generation == gen, self.privacyRequest == request else { return }
+                self.privacyScreen = shown
+                self.sendStatusLocked()
+            }
+        }
+    }
+
+    /// Teardown: the cover goes with the session, whatever was still in flight.
+    private func clearPrivacyLocked() {
+        privacyRequest &+= 1
+        privacyScreen = .off
+        guard privacyAsked else { return }
+        privacyAsked = false
+        privacy?.setPrivacyScreen(.off, deviceName: "") { _ in }
+    }
+
+    /// What covers the screen in the current session (tests).
+    var privacyScreenForTests: FHPrivacyScreen { queue.sync { privacyScreen } }
 
     /// The host's answer SDP for the current session (tests).
     var answerSDPForTests: String? { queue.sync { peerSession?.localSDP } }

@@ -229,7 +229,8 @@
           "display_switched",
           "files_sent",
           "files_received",
-          "resolution_changed"
+          "resolution_changed",
+          "privacy_screen"
         ]
       },
       "numbers": {

@@ -193,7 +193,7 @@ private func menuIcon(_ symbol: String) -> some View {
         .foregroundStyle(Theme.textPrimary)
 }
 
-/// Display, quality, resolution, zoom, stats, reconnect.
+/// Display, quality, resolution, privacy screen, zoom, stats, reconnect.
 struct SessionOptionsMenu: View, Equatable {
     private let displays: [FHDisplayInfo]
     private let currentDisplayID: UInt32
@@ -201,6 +201,10 @@ struct SessionOptionsMenu: View, Equatable {
     private let resolution: ResolutionPicker?
     private let zoomed: Bool
     private let showsStats: Bool
+    /// The Mac lets this device hide its screen; what was chosen; what it shows.
+    private let canHideScreen: Bool
+    private let privacyChoice: FHPrivacyScreen
+    private let privacyShown: FHPrivacyScreen
     @Binding private var showHUD: Bool
     private unowned let model: RemoteSessionModel
 
@@ -212,6 +216,9 @@ struct SessionOptionsMenu: View, Equatable {
         // Only HiDPI modes on a phone: the low-resolution ones are blurry here anyway.
         resolution = model.canChangeResolution ? ResolutionPicker(model: model, fitTitle: "Fit This Screen", includeLowResolution: false) : nil
         zoomed = model.viewport.zoom > 1
+        canHideScreen = model.canHideScreen
+        privacyChoice = model.privacyChoice
+        privacyShown = model.privacyScreen
         showsStats = showHUD.wrappedValue
         _showHUD = showHUD
     }
@@ -219,6 +226,7 @@ struct SessionOptionsMenu: View, Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.displays == b.displays && a.currentDisplayID == b.currentDisplayID && a.quality == b.quality
             && a.resolution == b.resolution && a.zoomed == b.zoomed && a.showsStats == b.showsStats
+            && a.canHideScreen == b.canHideScreen && a.privacyChoice == b.privacyChoice && a.privacyShown == b.privacyShown
     }
 
     var body: some View {
@@ -241,6 +249,16 @@ struct SessionOptionsMenu: View, Equatable {
                     resolution
                 } label: {
                     Label("Resolution", systemImage: "rectangle.dashed")
+                }
+            }
+            if canHideScreen {
+                Menu {
+                    Picker("Hide Mac's Screen", selection: Binding(get: { privacyChoice }, set: { model.setPrivacyScreen($0) })) {
+                        ForEach(PrivacyChoice.menuModes, id: \.self) { Text(PrivacyChoice.title($0)).tag($0) }
+                    }
+                } label: {
+                    Label(privacyShown == .off ? "Hide Mac's Screen" : "Mac's Screen Hidden",
+                          systemImage: privacyShown == .off ? "eye.slash" : "eye.slash.fill")
                 }
             }
             Button(zoomed ? "Reset zoom" : "Fit screen") { model.resetZoom() }

@@ -131,6 +131,50 @@ public nonisolated enum FHScrollPhase: SwiftProtobuf.Enum, Swift.CaseIterable {
 
 }
 
+/// How the host's own screen is covered while it is controlled. The cover is left out of
+/// the stream, so the client still sees the real screen.
+public nonisolated enum FHPrivacyScreen: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case off // = 0
+
+  /// blurred and tinted: movement shows, nothing can be read
+  case frosted // = 1
+
+  /// solid: nothing of the session shows
+  case opaque // = 2
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .off
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .off
+    case 1: self = .frosted
+    case 2: self = .opaque
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .off: return 0
+    case .frosted: return 1
+    case .opaque: return 2
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [FHPrivacyScreen] = [
+    .off,
+    .frosted,
+    .opaque,
+  ]
+
+}
+
 public nonisolated enum FHFilePurpose: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
 
@@ -299,6 +343,14 @@ public nonisolated struct FHChannelMessage: Sendable {
     set {kind = .setResolution(newValue)}
   }
 
+  public var setPrivacyScreen: FHSetPrivacyScreen {
+    get {
+      if case .setPrivacyScreen(let v)? = kind {return v}
+      return FHSetPrivacyScreen()
+    }
+    set {kind = .setPrivacyScreen(newValue)}
+  }
+
   /// host -> client
   public var display: FHDisplayInfo {
     get {
@@ -448,6 +500,7 @@ public nonisolated struct FHChannelMessage: Sendable {
     case quality(FHVideoQuality)
     case selectDisplay(FHSelectDisplay)
     case setResolution(FHSetResolution)
+    case setPrivacyScreen(FHSetPrivacyScreen)
     /// host -> client
     case display(FHDisplayInfo)
     case cursor(FHCursorPosition)
@@ -687,6 +740,9 @@ public nonisolated struct FHHostStatus: Sendable {
 
   public var accessibilityMissing: Bool = false
 
+  /// What covers the host's own screen right now (SetPrivacyScreen); OFF when nothing does.
+  public var privacyScreen: FHPrivacyScreen = .off
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -792,6 +848,9 @@ public nonisolated struct FHHostFeatures: Sendable {
   /// accepts Unlock (types it only into the lock screen)
   public var unlock: Bool = false
 
+  /// accepts SetPrivacyScreen (the owner allows hiding the screen)
+  public var privacyScreen: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -880,6 +939,24 @@ public nonisolated struct FHSetResolution: Sendable {
   public init() {}
 
   fileprivate var _mode: FHDisplayMode? = nil
+}
+
+/// Client -> host ("fh-r"): cover (or uncover) the host's own screen for the rest of the
+/// session, so people near the host can't watch. Only for a host that says
+/// HostFeatures.privacy_screen, and only in a full-control screen session. The cover
+/// always names the device in control and how to stop it. The host answers with
+/// HostStatus.privacy_screen: the mode it shows, OFF if it couldn't cover the screen.
+/// It uncovers when the session ends, and when its owner turns the setting off.
+public nonisolated struct FHSetPrivacyScreen: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var mode: FHPrivacyScreen = .off
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 /// Starts sending one file. `id` is chosen by the sender and unique for the
@@ -990,13 +1067,17 @@ nonisolated extension FHScrollPhase: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SCROLL_PHASE_NONE\0\u{1}SCROLL_PHASE_BEGAN\0\u{1}SCROLL_PHASE_CHANGED\0\u{1}SCROLL_PHASE_ENDED\0\u{1}SCROLL_PHASE_MOMENTUM\0")
 }
 
+nonisolated extension FHPrivacyScreen: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0PRIVACY_SCREEN_OFF\0\u{1}PRIVACY_SCREEN_FROSTED\0\u{1}PRIVACY_SCREEN_OPAQUE\0")
+}
+
 nonisolated extension FHFilePurpose: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0FILE_PURPOSE_SAVE\0\u{1}FILE_PURPOSE_CLIPBOARD\0")
 }
 
 nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ChannelMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pointer_move\0\u{3}pointer_button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{1}unlock\0\u{2}\u{3}clipboard\0\u{1}ping\0\u{1}pong\0\u{1}end\0\u{4}\u{7}keyframe_request\0\u{1}quality\0\u{3}select_display\0\u{3}set_resolution\0\u{2}\u{7}display\0\u{1}cursor\0\u{3}host_status\0\u{3}display_list\0\u{3}host_features\0\u{4}\u{6}terminal_open\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_output\0\u{3}terminal_exit\0\u{4}\u{6}file_offer\0\u{3}file_chunk\0\u{3}file_end\0\u{3}file_cancel\0\u{3}file_request\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pointer_move\0\u{3}pointer_button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{1}unlock\0\u{2}\u{3}clipboard\0\u{1}ping\0\u{1}pong\0\u{1}end\0\u{4}\u{7}keyframe_request\0\u{1}quality\0\u{3}select_display\0\u{3}set_resolution\0\u{3}set_privacy_screen\0\u{2}\u{6}display\0\u{1}cursor\0\u{3}host_status\0\u{3}display_list\0\u{3}host_features\0\u{4}\u{6}terminal_open\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_output\0\u{3}terminal_exit\0\u{4}\u{6}file_offer\0\u{3}file_chunk\0\u{3}file_end\0\u{3}file_cancel\0\u{3}file_request\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1197,6 +1278,19 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
         if let v = v {
           if hadOneofValue {try decoder.handleConflictingOneOf()}
           self.kind = .setResolution(v)
+        }
+      }()
+      case 24: try {
+        var v: FHSetPrivacyScreen?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .setPrivacyScreen(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .setPrivacyScreen(v)
         }
       }()
       case 30: try {
@@ -1464,6 +1558,10 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
     case .setResolution?: try {
       guard case .setResolution(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 23)
+    }()
+    case .setPrivacyScreen?: try {
+      guard case .setPrivacyScreen(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 24)
     }()
     case .display?: try {
       guard case .display(let v)? = self.kind else { preconditionFailure() }
@@ -1957,7 +2055,7 @@ nonisolated extension FHCursorPosition: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension FHHostStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HostStatus"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}paused\0\u{3}screen_locked\0\u{3}accessibility_missing\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}paused\0\u{3}screen_locked\0\u{3}accessibility_missing\0\u{3}privacy_screen\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1968,6 +2066,7 @@ nonisolated extension FHHostStatus: SwiftProtobuf.Message, SwiftProtobuf._Messag
       case 1: try { try decoder.decodeSingularBoolField(value: &self.paused) }()
       case 2: try { try decoder.decodeSingularBoolField(value: &self.screenLocked) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.accessibilityMissing) }()
+      case 4: try { try decoder.decodeSingularEnumField(value: &self.privacyScreen) }()
       default: break
       }
     }
@@ -1983,6 +2082,9 @@ nonisolated extension FHHostStatus: SwiftProtobuf.Message, SwiftProtobuf._Messag
     if self.accessibilityMissing != false {
       try visitor.visitSingularBoolField(value: self.accessibilityMissing, fieldNumber: 3)
     }
+    if self.privacyScreen != .off {
+      try visitor.visitSingularEnumField(value: self.privacyScreen, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1990,6 +2092,7 @@ nonisolated extension FHHostStatus: SwiftProtobuf.Message, SwiftProtobuf._Messag
     if lhs.paused != rhs.paused {return false}
     if lhs.screenLocked != rhs.screenLocked {return false}
     if lhs.accessibilityMissing != rhs.accessibilityMissing {return false}
+    if lhs.privacyScreen != rhs.privacyScreen {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2167,7 +2270,7 @@ nonisolated extension FHTerminalExit: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HostFeatures"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0\u{1}resolution\0\u{3}clipboard_sync\0\u{1}unlock\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0\u{1}resolution\0\u{3}clipboard_sync\0\u{1}unlock\0\u{3}privacy_screen\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2180,6 +2283,7 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
       case 3: try { try decoder.decodeSingularBoolField(value: &self.resolution) }()
       case 4: try { try decoder.decodeSingularBoolField(value: &self.clipboardSync) }()
       case 5: try { try decoder.decodeSingularBoolField(value: &self.unlock) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.privacyScreen) }()
       default: break
       }
     }
@@ -2201,6 +2305,9 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if self.unlock != false {
       try visitor.visitSingularBoolField(value: self.unlock, fieldNumber: 5)
     }
+    if self.privacyScreen != false {
+      try visitor.visitSingularBoolField(value: self.privacyScreen, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2210,6 +2317,7 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if lhs.resolution != rhs.resolution {return false}
     if lhs.clipboardSync != rhs.clipboardSync {return false}
     if lhs.unlock != rhs.unlock {return false}
+    if lhs.privacyScreen != rhs.privacyScreen {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2359,6 +2467,36 @@ nonisolated extension FHSetResolution: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
   public static func ==(lhs: FHSetResolution, rhs: FHSetResolution) -> Bool {
     if lhs._mode != rhs._mode {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHSetPrivacyScreen: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SetPrivacyScreen"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}mode\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self.mode) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.mode != .off {
+      try visitor.visitSingularEnumField(value: self.mode, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHSetPrivacyScreen, rhs: FHSetPrivacyScreen) -> Bool {
+    if lhs.mode != rhs.mode {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

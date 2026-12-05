@@ -42,6 +42,26 @@ final class SessionHistoryTests: XCTestCase {
         XCTAssertEqual(perms.intValue & 0o077, 0, "readable by the owner only")
     }
 
+    /// A session that covered the screen says so, once, across a relaunch and a rewrite.
+    func testPrivacyScreenIsNotedOnce() throws {
+        let h = HostSessionHistory(url: url, limit: 2)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let id = h.begin(deviceID: "aabb", deviceName: "Alex's iPhone", kind: .screen, at: t0)
+        h.notePrivacyScreen(id, at: t0.addingTimeInterval(5))
+        h.notePrivacyScreen(id, at: t0.addingTimeInterval(9))
+        h.notePrivacyScreen("unknown")
+        h.end(id, route: .lan, at: t0.addingTimeInterval(300))
+        XCTAssertEqual(lines().filter { $0.contains("\"privacy\"") }.count, 1)
+        let back = try XCTUnwrap(HostSessionHistory(url: url).sessions.first)
+        XCTAssertTrue(back.privacyScreen)
+        XCTAssertEqual(back.detail(), "Screen · 5 min · Screen hidden · Local network")
+        // A rewrite (many sessions later) keeps the mark for the sessions it keeps.
+        for _ in 0..<12 { h.end(h.begin(deviceID: "cc", deviceName: "Mac", kind: .terminal, at: t0), at: t0) }
+        let last = h.begin(deviceID: "dd", deviceName: "iPad", kind: .screen, at: t0)
+        h.notePrivacyScreen(last)
+        XCTAssertTrue(try XCTUnwrap(HostSessionHistory(url: url).sessions.first).privacyScreen)
+    }
+
     func testNewestFirstAndBoundedInMemoryAndOnDisk() {
         let h = HostSessionHistory(url: url, limit: 5)
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)

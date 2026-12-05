@@ -169,6 +169,18 @@ struct RemoteWindow: View {
                 .help("Display")
             }
 
+            if model.canHideScreen {
+                Menu {
+                    Picker("Hide Its Screen", selection: Binding(get: { model.privacyChoice }, set: { model.setPrivacyScreen($0) })) {
+                        ForEach(PrivacyChoice.menuModes, id: \.self) { Text(PrivacyChoice.title($0)).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label("Privacy", systemImage: model.privacyScreen == .off ? "eye.slash" : "eye.slash.fill")
+                }
+                .help(model.privacyScreen == .off ? "Hide \(model.host.name)'s Screen from People Nearby" : "\(model.host.name)'s Screen Is Hidden")
+            }
+
             if model.hostFeatures.files {
                 Menu {
                     Button("Send Files…") { pickFiles() }

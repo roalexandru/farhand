@@ -18,8 +18,11 @@ public struct HostSessionRecord: Equatable, Identifiable, Sendable {
     public var end: Date?
     /// `SessionStats.Route` raw value of the path the session used last; nil if unknown.
     public var route: String?
+    /// The device in control covered this Mac's screen (the privacy screen) at some point.
+    public var privacyScreen: Bool
 
-    public init(id: String, deviceID: String, deviceName: String, kind: Kind, start: Date, end: Date? = nil, route: String? = nil) {
+    public init(id: String, deviceID: String, deviceName: String, kind: Kind, start: Date, end: Date? = nil, route: String? = nil,
+                privacyScreen: Bool = false) {
         self.id = id
         self.deviceID = deviceID
         self.deviceName = deviceName
@@ -27,6 +30,7 @@ public struct HostSessionRecord: Equatable, Identifiable, Sendable {
         self.start = start
         self.end = end
         self.route = route
+        self.privacyScreen = privacyScreen
     }
 
     /// "Screen" or "Terminal".
@@ -46,11 +50,12 @@ public struct HostSessionRecord: Equatable, Identifiable, Sendable {
         return m == 0 ? "\(h) h" : "\(h) h \(m) min"
     }
 
-    /// The line under the device name: "Screen · 12 min · Local network".
+    /// The line under the device name: "Screen · 12 min · Screen hidden · Local network".
     /// `live` marks the session running right now.
     public func detail(live: Bool = false) -> String {
         var parts = [kindLabel]
         if live { parts.append("now") } else if let d = durationLabel { parts.append(d) }
+        if privacyScreen { parts.append("Screen hidden") }
         if let route, let r = SessionStats.Route(rawValue: route), !r.label.isEmpty { parts.append(r.label) }
         return parts.joined(separator: " · ")
     }
@@ -128,10 +133,22 @@ public final class HostSessionHistory: @unchecked Sendable {
         if changed { NotificationCenter.default.post(name: Self.didChange, object: self) }
     }
 
+    /// Notes that the session `id` covered this Mac's screen (once; unknown ids are ignored).
+    public func notePrivacyScreen(_ id: String, at date: Date = Date()) {
+        let changed: Bool = lock.withLock {
+            guard let i = records.firstIndex(where: { $0.id == id }), !records[i].privacyScreen else { return false }
+            records[i].privacyScreen = true
+            append(Line(t: .privacy, id: id, at: Self.ms(max(Self.rounded(date), records[i].start))))
+            return true
+        }
+        if changed { NotificationCenter.default.post(name: Self.didChange, object: self) }
+    }
+
     // MARK: file
 
     struct Line: Codable {
-        enum T: String, Codable { case start, end }
+        /// `privacy`: the session covered the screen. Builds before it skip the line.
+        enum T: String, Codable { case start, end, privacy }
         var t: T
         var id: String
         /// Milliseconds since 1970.
@@ -178,6 +195,9 @@ public final class HostSessionHistory: @unchecked Sendable {
                 records.append(HostSessionRecord(id: line.id, deviceID: deviceID,
                                                  deviceName: String(PeerName.sanitize(line.deviceName ?? "").prefix(PeerName.maxLength)),
                                                  kind: kind, start: date(line.at)))
+            case .privacy:
+                guard let i = index[line.id] else { continue }
+                records[i].privacyScreen = true
             case .end:
                 guard let i = index[line.id], records[i].end == nil else { continue }
                 records[i].end = max(date(line.at), records[i].start)
@@ -209,6 +229,9 @@ public final class HostSessionHistory: @unchecked Sendable {
         var lines = 0
         for r in records {
             if let d = Self.encode(Line(t: .start, id: r.id, at: Self.ms(r.start), deviceID: r.deviceID, deviceName: r.deviceName, kind: r.kind)) {
+                data.append(d); lines += 1
+            }
+            if r.privacyScreen, let d = Self.encode(Line(t: .privacy, id: r.id, at: Self.ms(r.start))) {
                 data.append(d); lines += 1
             }
             if let end = r.end, let d = Self.encode(Line(t: .end, id: r.id, at: Self.ms(end), route: r.route)) {

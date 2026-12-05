@@ -1,6 +1,8 @@
 import E2EProtocol
 @testable import FarhandCore
+import CoreGraphics
 import Foundation
+import ImageIO
 import XCTest
 
 /// Shared setup and helpers for the VM end-to-end classes (FarhandVMTests,
@@ -51,6 +53,39 @@ class VMTestCase: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Mean brightness (0–255) of the VM's screen right now, from a VNC screenshot.
+    func vmScreenBrightness() throws -> Double {
+        let dir = ProcessInfo.processInfo.environment["FARHAND_VM_DIR"] ?? "/Volumes/BotDisk/FarhandVM"
+        let png = FileManager.default.temporaryDirectory.appendingPathComponent("farhand-vm-shot-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: png) }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "\(dir)/vm.sh")
+        p.arguments = ["shot", png.path]
+        p.standardOutput = FileHandle.nullDevice
+        try p.run()
+        p.waitUntilExit()
+        let src = try XCTUnwrap(CGImageSourceCreateWithURL(png as CFURL, nil), "vm.sh shot wrote no image")
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(src, 0, nil))
+        let w = 64, h = 36
+        var pixels = [UInt8](repeating: 0, count: w * h)
+        let ctx = try XCTUnwrap(CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return Double(pixels.reduce(0) { $0 + Int($1) }) / Double(pixels.count)
+    }
+
+    /// Sends input to the VM over VNC (`vm.sh vnc …`): it reaches the Mac as its own
+    /// keyboard and mouse, like someone sitting at it.
+    func vmVNC(_ args: [String]) throws {
+        let dir = ProcessInfo.processInfo.environment["FARHAND_VM_DIR"] ?? "/Volumes/BotDisk/FarhandVM"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "\(dir)/vm.sh")
+        p.arguments = ["vnc"] + args
+        p.standardOutput = FileHandle.nullDevice
+        try p.run()
+        p.waitUntilExit()
+    }
 
     func pump(_ t: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(t)) }
 
