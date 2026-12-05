@@ -35,8 +35,10 @@ public final class UnlockController: ObservableObject {
     }
 
     /// What the button does: types the saved password after Face ID / Touch ID, or asks.
+    /// `busy` from the tap until the Mac reports it unlocked (or the 6 s wait ends), so a
+    /// second tap can't type the password a second time, into the unlocked Mac.
     public func unlockTapped() {
-        guard !busy else { return }
+        guard !busy, model.hostStatus.screenLocked else { return }
         guard isSaved else { return ask(nil) }
         busy = true
         let id = model.host.deviceID, reason = "Unlock \(model.host.name)"
@@ -58,8 +60,9 @@ public final class UnlockController: ObservableObject {
         let typed = password
         password = ""
         prompting = false
-        guard !typed.isEmpty else { return }
-        model.unlock(password: typed)
+        guard !typed.isEmpty, !busy else { return }
+        // Not sent if the Mac unlocked while the prompt was up.
+        guard model.unlock(password: typed) else { return }
         watchUnlock(saving: save ? typed : nil, fromSaved: false)
     }
 
@@ -83,7 +86,8 @@ public final class UnlockController: ObservableObject {
         busy = false
         switch result {
         case .password(let p):
-            model.unlock(password: p)
+            // The Mac may have been unlocked while Face ID was up: then nothing is typed.
+            guard model.unlock(password: p) else { return }
             watchUnlock(saving: nil, fromSaved: true)
         case .notSaved:
             isSaved = false
@@ -97,7 +101,9 @@ public final class UnlockController: ObservableObject {
     /// stays locked, asks again (the password was wrong, or the saved one is out of date).
     private func watchUnlock(saving: String?, fromSaved: Bool) {
         watch?.cancel()
+        busy = true
         watch = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.busy = false } }
             for _ in 0..<12 {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self, !Task.isCancelled else { return }
@@ -169,7 +175,11 @@ public struct UnlockPrompt: View {
                     .focused($focused)
                     .onSubmit { unlock.submit() }
                     #if os(iOS)
-                    .textContentType(.password)
+                    // No .textContentType(.password): it makes iOS treat this as a sign-in
+                    // and offer to save the Mac's password in iCloud Keychain, which syncs.
+                    // The only copy Farhand keeps is the device-only one behind "Save".
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                     .submitLabel(.go)
                     #endif
                     .accessibilityIdentifier("unlock-password")

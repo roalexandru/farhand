@@ -159,6 +159,8 @@ struct SettingsView: View {
                 }
             }
             .foregroundStyle(Theme.textPrimary)
+            NavigationLink("Third-Party Notices") { ThirdPartyNotices() }
+                .foregroundStyle(Theme.textPrimary)
         } header: {
             Text("About")
         }
@@ -181,6 +183,25 @@ struct SettingsView: View {
         let v = info?["CFBundleShortVersionString"] as? String ?? "?"
         let b = info?["CFBundleVersion"] as? String ?? "?"
         return "\(v) (\(b))"
+    }
+}
+
+/// The licenses of the software Farhand includes (ThirdPartyNotices.txt in the app bundle).
+private struct ThirdPartyNotices: View {
+    private static let text = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "The notices file is missing from this build."
+
+    var body: some View {
+        ScrollView {
+            Text(Self.text)
+                .font(.caption.monospaced())
+                .foregroundStyle(Theme.textSecondary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+        }
+        .navigationTitle("Third-Party Notices")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

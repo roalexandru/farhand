@@ -34,8 +34,8 @@
   // destination address (a one-time dashboard step, docs/setup.md). Then uncomment and set the
   // ALERT_FROM / ALERT_TO vars below. Without the binding alerts are a no-op.
   // "send_email": [{ "name": "ALERT_EMAIL", "destination_address": "you@example.com" }],
-  // Hourly: purge auth/rate-limit state, the 30-day security log and 90-day crash reports,
-  // auto-block abusive IPs, send alerts (src/index.ts scheduled).
+  // Hourly: purge auth/rate-limit state, the 30-day security log, 90-day crash reports and
+  // 400-day daily totals, auto-block abusive networks, send alerts (src/index.ts scheduled).
   "triggers": { "crons": ["17 * * * *"] },
   // Sparkle updates: /appcast.xml and /downloads/* are served from an R2 bucket bound as
   // UPDATES. The routes need nothing extra (the custom domain sends every path here).
@@ -46,6 +46,10 @@
     "FORCE_RELAY": "false",
     "APPLE_AUDIENCES": "ai.pmnotes.farhand.ios,ai.pmnotes.farhand.mac",
     "APPLE_TEAM_ID": "WM5L4JJN9A",
+    // "true" once every app that offers Sign in with Apple sends a server challenge with
+    // the identity token (POST /auth/apple {identity_token, challenge}); until then the
+    // nonce is checked only when a challenge is sent.
+    "APPLE_REQUIRE_NONCE": "false",
     // /admin is protected by Cloudflare Access. Fill both from the Access application
     // (team domain, e.g. "<team>.cloudflareaccess.com", and its Application Audience tag).
     // While either is empty every /admin path is a 404.

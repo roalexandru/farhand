@@ -38,7 +38,7 @@ final class VectorTests: XCTestCase {
     func testPeerMessages() throws {
         let v = try load("peer-messages.json")
         let cases = v["cases"] as! [[String: Any]]
-        XCTAssertEqual(cases.count, 12)
+        XCTAssertEqual(cases.count, 13)
         for c in cases {
             let name = c["name"] as! String
             let trusted = (c["trusted_keys"] as! [String: String]).mapValues { Data(hex: $0)! }
@@ -130,6 +130,83 @@ final class VectorTests: XCTestCase {
                                          hostNonce: chBody.hostNonce, clientNonce: body.clientNonce)
         XCTAssertEqual(fromClient, sasV["code"] as? String)
         XCTAssertEqual(fromHost, fromClient)
+    }
+
+    /// S10 / F-17: challenge and result must belong to the ceremony the client started.
+    func testPairingCeremonyVectors() throws {
+        let ids = try identities()
+        let host = ids["host"]!, client = ids["client"]!
+        let v = try load("pairing.json")
+        let c = v["ceremony"] as! [String: Any]
+        let requestBody = hex((v["pair_request"] as! [String: Any])["body_hex"])
+        let expectedHash = PairingCrypto.requestHash(requestBody)
+        XCTAssertEqual(expectedHash.hex, c["request_hash_hex"] as? String)
+        let hostNonce = hex(c["host_nonce_hex"])
+        let cases = c["cases"] as! [[String: Any]]
+        XCTAssertEqual(cases.count, 10)
+        for k in cases {
+            let name = k["name"] as! String
+            let binds = k["host_binds"] as! Bool
+            let wire = hex(k["wire_hex"])
+            let ceremony: PairingCrypto.Ceremony
+            if k["kind"] as? String == "challenge" {
+                let b = try PairingCrypto.verifyChallenge(try FHPairChallenge(serializedBytes: wire), hostEd25519: host.ed25519Public)
+                XCTAssertEqual(b.clientDeviceID, client.deviceID, name)
+                ceremony = PairingCrypto.ceremony(requestHash: b.requestHash, expectedRequestHash: expectedHash, hostBinds: binds)
+            } else {
+                let b = try PairingCrypto.verifyResult(try FHPairResult(serializedBytes: wire), hostEd25519: host.ed25519Public)
+                ceremony = PairingCrypto.ceremony(requestHash: b.requestHash, hostNonce: b.hostNonce, expectedRequestHash: expectedHash,
+                                                  expectedHostNonce: hostNonce, hostBinds: binds)
+            }
+            let expected = k["expected"] as! [String: Any]
+            XCTAssertEqual(ceremony != .foreign, expected["valid"] as! Bool, name)
+            if ceremony == .foreign { XCTAssertEqual(expected["error"] as? String, "wrong_ceremony", name) }
+        }
+    }
+
+    /// S17: only the official link is an invite, for every implementation alike.
+    func testInviteLinkVectors() throws {
+        let inv = try load("pairing.json")["invite"] as! [String: Any]
+        let good = try PairingInvite(url: URL(string: inv["url"] as! String)!, allowDevScheme: false)
+        XCTAssertEqual(good.bindsCeremony, inv["binds_ceremony"] as? Bool)
+        let legacy = try PairingInvite(url: URL(string: inv["legacy_url"] as! String)!, allowDevScheme: false)
+        XCTAssertFalse(legacy.bindsCeremony)
+        XCTAssertEqual(legacy.hostDeviceID, good.hostDeviceID)
+        XCTAssertEqual(legacy.url.absoluteString, inv["legacy_url"] as? String, "an invite without b=1 is written as before")
+        XCTAssertEqual(try PairingInvite(url: URL(string: inv["case_insensitive_url"] as! String)!, allowDevScheme: false).hostDeviceID, good.hostDeviceID)
+        let bad = inv["invalid"] as! [[String: String]]
+        XCTAssertEqual(bad.count, 15)
+        for b in bad {
+            let name = b["name"]!
+            guard let url = URL(string: b["url"]!) else { continue }   // not even a URL: not an invite
+            XCTAssertThrowsError(try PairingInvite(url: url, allowDevScheme: false), name) { error in
+                let code: String = switch error as? PairingError {
+                case .unsupportedVersion: "unsupported_version"
+                case .deviceIDMismatch: "device_id_mismatch"
+                default: "malformed"
+                }
+                XCTAssertEqual(code, b["error"], name)
+            }
+        }
+    }
+
+    /// S11 / F-19: session id form, and a host refusing what was signed before it started.
+    func testSessionIDAndRestartVectors() throws {
+        let v = try load("peer-messages.json")
+        let s = v["session_ids"] as! [String: Any]
+        for id in s["valid"] as! [String] { XCTAssertTrue(SessionID.isValid(id), id) }
+        for id in s["invalid"] as! [String] { XCTAssertFalse(SessionID.isValid(id), id) }
+        let r = v["restart_case"] as! [String: Any]
+        let c = (v["cases"] as! [[String: Any]]).first { $0["name"] as? String == r["case"] as? String }!
+        let trusted = (c["trusted_keys"] as! [String: String]).mapValues { Data(hex: $0)! }
+        let now = (c["verify_at_ms"] as! NSNumber).uint64Value
+        for k in r["cases"] as! [[String: Any]] {
+            let verifier = PeerMessageVerifier(receiverID: c["receiver_device_id"] as! String,
+                                               notBeforeMs: (k["host_started_ms"] as! NSNumber).uint64Value)
+            let result = verifier.verify(hex(c["signed_peer_message_hex"]), nowMs: now) { trusted[$0] }
+            let got: String = switch result { case .success: "valid"; case .failure(let e): e.code }
+            XCTAssertEqual(got, k["expected"] as? String)
+        }
     }
 
     func testAuthSignature() throws {

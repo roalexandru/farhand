@@ -38,7 +38,7 @@ fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobu
 }
 
 /// Decoded QR payload. Encoded in the QR as a URL:
-///   https://farhand.pmnotes.ai/pair#v=1&h=<host_id>&k=<b64url ed25519>&x=<b64url x25519>&s=<b64url secret>&n=<urlenc name>[&u=<urlenc api base>]
+///   https://farhand.pmnotes.ai/pair#v=1&h=<host_id>&k=<b64url ed25519>&x=<b64url x25519>&s=<b64url secret>&n=<urlenc name>[&u=<urlenc api base>][&b=1]
 /// The URL fragment is never sent to any server by browsers or the OS.
 public nonisolated struct FHPairingInvite: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -65,6 +65,10 @@ public nonisolated struct FHPairingInvite: Sendable {
 
   /// empty = https://farhand.pmnotes.ai
   public var apiBase: String = String()
+
+  /// "b=1" in the URL: this host binds its PairChallenge and PairResult to the request
+  /// (request_hash, host_nonce below), and the client must then require them.
+  public var bindsCeremony: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -132,6 +136,10 @@ public nonisolated struct FHPairChallengeBody: Sendable {
   /// 16 bytes
   public var hostNonce: Data = Data()
 
+  /// SHA-256 of the PairRequest.body this challenge answers (32 bytes). Empty from hosts
+  /// that predate it (their invite has no "b=1").
+  public var requestHash: Data = Data()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -164,6 +172,12 @@ public nonisolated struct FHPairResultBody: Sendable {
   public var approved: Bool = false
 
   public var hostName: String = String()
+
+  /// The ceremony this result ends: SHA-256 of the PairRequest.body, and the host_nonce
+  /// of the PairChallenge that answered it. Empty from hosts that predate them.
+  public var requestHash: Data = Data()
+
+  public var hostNonce: Data = Data()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -235,7 +249,7 @@ fileprivate nonisolated let _protobuf_package = "farhand.v1"
 
 nonisolated extension FHPairingInvite: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PairingInvite"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{3}host_device_id\0\u{3}host_keys\0\u{3}invite_secret\0\u{3}host_name\0\u{3}api_base\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{3}host_device_id\0\u{3}host_keys\0\u{3}invite_secret\0\u{3}host_name\0\u{3}api_base\0\u{3}binds_ceremony\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -249,6 +263,7 @@ nonisolated extension FHPairingInvite: SwiftProtobuf.Message, SwiftProtobuf._Mes
       case 4: try { try decoder.decodeSingularBytesField(value: &self.inviteSecret) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self.hostName) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self.apiBase) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.bindsCeremony) }()
       default: break
       }
     }
@@ -277,6 +292,9 @@ nonisolated extension FHPairingInvite: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if !self.apiBase.isEmpty {
       try visitor.visitSingularStringField(value: self.apiBase, fieldNumber: 6)
     }
+    if self.bindsCeremony != false {
+      try visitor.visitSingularBoolField(value: self.bindsCeremony, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -287,6 +305,7 @@ nonisolated extension FHPairingInvite: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.inviteSecret != rhs.inviteSecret {return false}
     if lhs.hostName != rhs.hostName {return false}
     if lhs.apiBase != rhs.apiBase {return false}
+    if lhs.bindsCeremony != rhs.bindsCeremony {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -383,7 +402,7 @@ nonisolated extension FHPairRequest: SwiftProtobuf.Message, SwiftProtobuf._Messa
 
 nonisolated extension FHPairChallengeBody: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PairChallengeBody"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}host_device_id\0\u{3}client_device_id\0\u{3}host_nonce\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}host_device_id\0\u{3}client_device_id\0\u{3}host_nonce\0\u{3}request_hash\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -394,6 +413,7 @@ nonisolated extension FHPairChallengeBody: SwiftProtobuf.Message, SwiftProtobuf.
       case 1: try { try decoder.decodeSingularStringField(value: &self.hostDeviceID) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.clientDeviceID) }()
       case 3: try { try decoder.decodeSingularBytesField(value: &self.hostNonce) }()
+      case 4: try { try decoder.decodeSingularBytesField(value: &self.requestHash) }()
       default: break
       }
     }
@@ -409,6 +429,9 @@ nonisolated extension FHPairChallengeBody: SwiftProtobuf.Message, SwiftProtobuf.
     if !self.hostNonce.isEmpty {
       try visitor.visitSingularBytesField(value: self.hostNonce, fieldNumber: 3)
     }
+    if !self.requestHash.isEmpty {
+      try visitor.visitSingularBytesField(value: self.requestHash, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -416,6 +439,7 @@ nonisolated extension FHPairChallengeBody: SwiftProtobuf.Message, SwiftProtobuf.
     if lhs.hostDeviceID != rhs.hostDeviceID {return false}
     if lhs.clientDeviceID != rhs.clientDeviceID {return false}
     if lhs.hostNonce != rhs.hostNonce {return false}
+    if lhs.requestHash != rhs.requestHash {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -458,7 +482,7 @@ nonisolated extension FHPairChallenge: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension FHPairResultBody: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PairResultBody"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}host_device_id\0\u{3}client_device_id\0\u{1}approved\0\u{3}host_name\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}host_device_id\0\u{3}client_device_id\0\u{1}approved\0\u{3}host_name\0\u{3}request_hash\0\u{3}host_nonce\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -470,6 +494,8 @@ nonisolated extension FHPairResultBody: SwiftProtobuf.Message, SwiftProtobuf._Me
       case 2: try { try decoder.decodeSingularStringField(value: &self.clientDeviceID) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.approved) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.hostName) }()
+      case 5: try { try decoder.decodeSingularBytesField(value: &self.requestHash) }()
+      case 6: try { try decoder.decodeSingularBytesField(value: &self.hostNonce) }()
       default: break
       }
     }
@@ -488,6 +514,12 @@ nonisolated extension FHPairResultBody: SwiftProtobuf.Message, SwiftProtobuf._Me
     if !self.hostName.isEmpty {
       try visitor.visitSingularStringField(value: self.hostName, fieldNumber: 4)
     }
+    if !self.requestHash.isEmpty {
+      try visitor.visitSingularBytesField(value: self.requestHash, fieldNumber: 5)
+    }
+    if !self.hostNonce.isEmpty {
+      try visitor.visitSingularBytesField(value: self.hostNonce, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -496,6 +528,8 @@ nonisolated extension FHPairResultBody: SwiftProtobuf.Message, SwiftProtobuf._Me
     if lhs.clientDeviceID != rhs.clientDeviceID {return false}
     if lhs.approved != rhs.approved {return false}
     if lhs.hostName != rhs.hostName {return false}
+    if lhs.requestHash != rhs.requestHash {return false}
+    if lhs.hostNonce != rhs.hostNonce {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

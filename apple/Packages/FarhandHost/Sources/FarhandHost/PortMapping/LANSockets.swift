@@ -38,6 +38,14 @@ enum LANSocket {
         return n == data.count
     }
 
+    /// Ties `fd` to one peer: the kernel then delivers only datagrams from that address
+    /// and port, and reports its ICMP errors. Another device on the LAN would have to
+    /// forge the router's address *and* guess this socket's port to answer in its place.
+    static func connectUDP(_ fd: Int32, to ip: String, _ port: UInt16) -> Bool {
+        guard var dest = address(ip, port) else { return false }
+        return withSockaddr(&dest) { Darwin.connect(fd, $0, $1) } == 0
+    }
+
     /// The next datagram before `deadline`, with the sender's address.
     static func receive(_ fd: Int32, until deadline: Date) -> (data: Data, from: String)? {
         while true {
@@ -60,8 +68,12 @@ enum LANSocket {
                          waits: [TimeInterval], accept: (Data) -> Bool) -> Data? {
         guard let fd = udp(bindTo: local) else { return nil }
         defer { close(fd) }
+        // Connected to the router's port: answers from anywhere else never arrive (S6).
+        guard connectUDP(fd, to: ip, port) else { return nil }
         for wait in waits {
-            guard send(fd, request, to: ip, port) else { return nil }
+            let sent = request.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) }
+            // A refused port (ICMP) shows up as an error on the next call: nothing listens there.
+            guard sent == request.count else { return nil }
             let deadline = Date().addingTimeInterval(wait)
             while let r = receive(fd, until: deadline) {
                 if r.from == ip, accept(r.data) { return r.data }
@@ -141,10 +153,13 @@ enum HTTPResponse {
         if headers["transfer-encoding"]?.lowercased().contains("chunked") == true {
             guard let decoded = dechunk(body) else { return nil }
             body = decoded
-        } else if let len = headers["content-length"].flatMap(Int.init) {
-            guard body.count >= len else { return nil }
+        } else if let value = headers["content-length"] {
+            // The router's number, so checked before use: a negative one would trap in
+            // prefix(_:), and one past what arrived isn't a whole response (S5).
+            guard let len = Int(value), len >= 0, len <= body.count else { return nil }
             body = body.prefix(len)
         }
+        guard body.count <= maxBodyBytes else { return nil }
         return (status, body)
     }
 
@@ -156,17 +171,26 @@ enum HTTPResponse {
         return parse(raw) != nil && head.contains("content-length:")
     }
 
+    /// The most a response body may hold (what `LANSocket.http` reads at most): a UPnP
+    /// description or SOAP answer is a few kilobytes.
+    static let maxBodyBytes = 1 << 20
+
+    /// Decodes a chunked body. Sizes come from the router: a negative or huge one (which
+    /// `Int(_:radix:)` accepts, e.g. "-1" or "7fffffffffffffff") must not reach index
+    /// arithmetic, where `size + 2` overflows or the range runs backwards and traps (S5).
     static func dechunk(_ d: Data) -> Data? {
         var out = Data()
         var i = d.startIndex
         while true {
-            guard let eol = d.range(of: Data("\r\n".utf8), in: i..<d.endIndex),
+            guard i <= d.endIndex, let eol = d.range(of: Data("\r\n".utf8), in: i..<d.endIndex),
                   let line = String(data: d[i..<eol.lowerBound], encoding: .ascii),
-                  let size = Int(line.split(separator: ";").first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? "", radix: 16)
+                  let size = Int(line.split(separator: ";").first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? "", radix: 16),
+                  size >= 0, size <= maxBodyBytes
             else { return nil }
             let start = eol.upperBound
             if size == 0 { return out }
-            guard d.distance(from: start, to: d.endIndex) >= size + 2 else { return nil }
+            // size is at most 1 MiB here, so size + 2 can't overflow.
+            guard d.distance(from: start, to: d.endIndex) >= size + 2, out.count + size <= maxBodyBytes else { return nil }
             let end = d.index(start, offsetBy: size)
             out.append(d[start..<end])
             i = d.index(end, offsetBy: 2)

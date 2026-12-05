@@ -50,11 +50,18 @@ final class HostFilesTests: XCTestCase {
     }
 
     func testSettingBlocksTransfers() {
-        let files = HostFiles()
-        UserDefaults.standard.set(false, forKey: FileTransferDefaults.allowKey)
-        defer { UserDefaults.standard.removeObject(forKey: FileTransferDefaults.allowKey) }
+        var allowed = false
+        let files = HostFiles(isAllowed: { allowed })
         XCTAssertEqual(files.filesBlockedReason(), FileTransferDefaults.disabledReason)
-        UserDefaults.standard.set(true, forKey: FileTransferDefaults.allowKey)
+        allowed = true
         XCTAssertNil(files.filesBlockedReason())
+    }
+
+    /// S7: a default written by another process doesn't move the gate.
+    func testADefaultsWriteNoLongerOpensTheGate() {
+        let files = HostFiles(isAllowed: { false })
+        UserDefaults.standard.set(true, forKey: HostSetting.fileTransfer.legacyDefaultsKey)
+        defer { UserDefaults.standard.removeObject(forKey: HostSetting.fileTransfer.legacyDefaultsKey) }
+        XCTAssertEqual(files.filesBlockedReason(), FileTransferDefaults.disabledReason)
     }
 }

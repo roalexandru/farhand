@@ -2,12 +2,6 @@ import CoreGraphics
 import FarhandCore
 import Foundation
 
-/// "Allow devices to change the resolution" (Mac Settings, default on).
-public enum ResolutionDefaults {
-    public static let allowKey = "host.allowResolutionChange"
-    public static var allowed: Bool { UserDefaults.standard.object(forKey: allowKey) as? Bool ?? true }
-}
-
 /// The resolutions a client may run the captured display at (README §6, SetResolution),
 /// and the switch itself.
 ///

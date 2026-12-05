@@ -1,10 +1,92 @@
 {
   "description": "QR pairing vectors. Host = keys.json 'host', client = keys.json 'client'.",
   "invite": {
-    "url": "https://farhand.pmnotes.ai/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac",
+    "url": "https://farhand.pmnotes.ai/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
     "invite_secret_hex": "398cafc40428324345b2538102deba13",
     "host_device_id": "ce44a4bf3521c57c0fb26cb73a70275e",
-    "host_name": "Studio Mac"
+    "host_name": "Studio Mac",
+    "binds_ceremony": true,
+    "legacy_url": "https://farhand.pmnotes.ai/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac",
+    "legacy_note": "As a host up to 0.1.10 writes it (no b=1): parses to the same invite with binds_ceremony false.",
+    "case_insensitive_url": "HTTPS://Farhand.PMNotes.AI/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+    "invalid": [
+      {
+        "name": "http_scheme",
+        "url": "http://farhand.pmnotes.ai/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+        "error": "malformed"
+      },
+      {
+        "name": "custom_scheme",
+        "url": "farhand://pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+        "error": "malformed"
+      },
+      {
+        "name": "other_host",
+        "url": "https://farhand.pmnotes.ai.example.com/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+        "error": "malformed"
+      },
+      {
+        "name": "credentials",
+        "url": "https://farhand.pmnotes.ai@example.com/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+        "error": "malformed"
+      },
+      {
+        "name": "userinfo_before_host",
+        "url": "https://user@farhand.pmnotes.ai/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+        "error": "malformed"
+      },
+      {
+        "name": "port",
+        "url": "https://farhand.pmnotes.ai:8443/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+        "error": "malformed"
+      },
+      {
+        "name": "query",
+        "url": "https://farhand.pmnotes.ai/pair?next=1#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+        "error": "malformed"
+      },
+      {
+        "name": "other_path",
+        "url": "https://farhand.pmnotes.ai/pairing#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+        "error": "malformed"
+      },
+      {
+        "name": "no_fragment",
+        "url": "https://farhand.pmnotes.ai/pair",
+        "error": "malformed"
+      },
+      {
+        "name": "duplicate_key",
+        "url": "https://farhand.pmnotes.ai/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1&h=cf750f81cc4d68114f38ab45be2a11d2",
+        "error": "malformed"
+      },
+      {
+        "name": "oversized_fragment",
+        "url": "https://farhand.pmnotes.ai/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1&z=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "error": "malformed"
+      },
+      {
+        "name": "version_2",
+        "url": "https://farhand.pmnotes.ai/pair#v=2&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+        "error": "unsupported_version"
+      },
+      {
+        "name": "short_key",
+        "url": "https://farhand.pmnotes.ai/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbQ&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+        "error": "malformed"
+      },
+      {
+        "name": "short_secret",
+        "url": "https://farhand.pmnotes.ai/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=c3zr1WJvUymBmMiBC-KLtB46rADyvz-Wwe4QUsKCbUE&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66&n=Studio+Mac&b=1",
+        "error": "malformed"
+      },
+      {
+        "name": "key_of_another_device",
+        "url": "https://farhand.pmnotes.ai/pair#v=1&h=ce44a4bf3521c57c0fb26cb73a70275e&k=eQwqe_e3K4rMo6_Zf8-99LhDxJsOf7ItVcVDU29ui0s&x=SkMXE_tjDbJhVEcIKgxfuUZUxERVZoOoxfW6S2OJpVk&s=OYyvxAQoMkNFslOBAt66Ew&n=Studio+Mac&b=1",
+        "error": "device_id_mismatch"
+      }
+    ],
+    "invalid_note": "Only https://farhand.pmnotes.ai/pair#... is an invite: no other scheme, host, port, path, credentials or query, a fragment of at most 2048 bytes, no repeated key."
   },
   "pair_request": {
     "domain": "farhand/v1/pair-request",
@@ -33,15 +115,142 @@
   },
   "pair_challenge": {
     "domain": "farhand/v1/pair-challenge",
-    "body_hex": "0a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331a10cb3768746fc20bf008eef3e38157be86",
-    "signature_hex": "55c2fcae9b591d4227f32b7aacab568100a3e3a04a51e1218d6038abe98fbc5b02db1f6a2c009db0e9324a441edd7e8fdf8882716f11a0ee11c2ed74e65d5007",
-    "wire_hex": "0a560a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331a10cb3768746fc20bf008eef3e38157be86124055c2fcae9b591d4227f32b7aacab568100a3e3a04a51e1218d6038abe98fbc5b02db1f6a2c009db0e9324a441edd7e8fdf8882716f11a0ee11c2ed74e65d5007"
+    "body_hex": "0a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331a10cb3768746fc20bf008eef3e38157be862220564f1651611b7b91a5017c6ffbc40cf3a31d0eba0c7e3d1269a2b9015b6c6901",
+    "signature_hex": "57fa6883afad1adf538404d8e89cda13a51ab0e6d0b8b5aaa8aa1ee21a2b08393561564fcfccf05f28b13858cf9d89abf42aa2481e692bc4fd20b1c48214fd04",
+    "wire_hex": "0a780a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331a10cb3768746fc20bf008eef3e38157be862220564f1651611b7b91a5017c6ffbc40cf3a31d0eba0c7e3d1269a2b9015b6c6901124057fa6883afad1adf538404d8e89cda13a51ab0e6d0b8b5aaa8aa1ee21a2b08393561564fcfccf05f28b13858cf9d89abf42aa2481e692bc4fd20b1c48214fd04",
+    "decoded_body": {
+      "hostDeviceId": "ce44a4bf3521c57c0fb26cb73a70275e",
+      "clientDeviceId": "2cd456567289bf7a715e649874959f13",
+      "hostNonce": "yzdodG/CC/AI7vPjgVe+hg==",
+      "requestHash": "Vk8WUWEbe5GlAXxv+8QM86MdDroMfj0SaaK5AVtsaQE="
+    }
   },
   "pair_result": {
     "domain": "farhand/v1/pair-result",
-    "body_hex": "0a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331801220a53747564696f204d6163",
-    "signature_hex": "bb59c926ec17a3079a8951c352fd730468e9f9496d2209a37c6c7ba6d7e578691791bdd40c0a0ed527ce3a665e6d51791efce1bba956ab85163a07136600a407",
-    "wire_hex": "0a520a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331801220a53747564696f204d61631240bb59c926ec17a3079a8951c352fd730468e9f9496d2209a37c6c7ba6d7e578691791bdd40c0a0ed527ce3a665e6d51791efce1bba956ab85163a07136600a407"
+    "body_hex": "0a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331801220a53747564696f204d61632a20564f1651611b7b91a5017c6ffbc40cf3a31d0eba0c7e3d1269a2b9015b6c69013210cb3768746fc20bf008eef3e38157be86",
+    "signature_hex": "60034ca9713ff9dd62679bbfc5d21a4280a5ba1a226f6476d8becd2b2082b8dff1e6b96485021ba09bf2dc7ee32b220b0cdba9e34bfb264ebde2bc4a73106c0a",
+    "wire_hex": "0a86010a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331801220a53747564696f204d61632a20564f1651611b7b91a5017c6ffbc40cf3a31d0eba0c7e3d1269a2b9015b6c69013210cb3768746fc20bf008eef3e38157be86124060034ca9713ff9dd62679bbfc5d21a4280a5ba1a226f6476d8becd2b2082b8dff1e6b96485021ba09bf2dc7ee32b220b0cdba9e34bfb264ebde2bc4a73106c0a",
+    "decoded_body": {
+      "hostDeviceId": "ce44a4bf3521c57c0fb26cb73a70275e",
+      "clientDeviceId": "2cd456567289bf7a715e649874959f13",
+      "approved": true,
+      "hostName": "Studio Mac",
+      "requestHash": "Vk8WUWEbe5GlAXxv+8QM86MdDroMfj0SaaK5AVtsaQE=",
+      "hostNonce": "yzdodG/CC/AI7vPjgVe+hg=="
+    }
+  },
+  "ceremony": {
+    "rule": "request_hash = SHA-256(PairRequest.body). A challenge must carry it; a result must carry it and the host_nonce of the challenge. With b=1 in the invite (host_binds) both are required; without it, a challenge or result with neither field is accepted (hosts up to 0.1.10). Anything else is from another ceremony: ignore it (error wrong_ceremony), don't end the pairing.",
+    "request_hash_hex": "564f1651611b7b91a5017c6ffbc40cf3a31d0eba0c7e3d1269a2b9015b6c6901",
+    "host_nonce_hex": "cb3768746fc20bf008eef3e38157be86",
+    "cases": [
+      {
+        "name": "challenge_bound",
+        "description": "The challenge for this request.",
+        "kind": "challenge",
+        "wire_hex": "0a780a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331a10cb3768746fc20bf008eef3e38157be862220564f1651611b7b91a5017c6ffbc40cf3a31d0eba0c7e3d1269a2b9015b6c6901124057fa6883afad1adf538404d8e89cda13a51ab0e6d0b8b5aaa8aa1ee21a2b08393561564fcfccf05f28b13858cf9d89abf42aa2481e692bc4fd20b1c48214fd04",
+        "host_binds": true,
+        "expected": {
+          "valid": true
+        }
+      },
+      {
+        "name": "challenge_from_older_ceremony",
+        "description": "Validly signed by the host, for an earlier request of the same client. MUST be ignored.",
+        "kind": "challenge",
+        "wire_hex": "0a780a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331a1054b85acee29c14eb0088318c9197a602222071b48be974006b600eb0e94a3e417e0f6972c8fd17599f2a5dc125f8bd84ea41124032444a736ccc92c0b9abab2bc17261c673a85980617c731b952aa70c149d8339bc3d363180075b5bc4fd4c28a6d76b624a9f5136c0e7ebda023341a449202f0f",
+        "host_binds": true,
+        "expected": {
+          "valid": false,
+          "error": "wrong_ceremony"
+        }
+      },
+      {
+        "name": "challenge_unbound_old_host",
+        "description": "No request_hash, and the invite had no b=1: a host up to 0.1.10.",
+        "kind": "challenge",
+        "wire_hex": "0a560a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331a10cb3768746fc20bf008eef3e38157be86124055c2fcae9b591d4227f32b7aacab568100a3e3a04a51e1218d6038abe98fbc5b02db1f6a2c009db0e9324a441edd7e8fdf8882716f11a0ee11c2ed74e65d5007",
+        "host_binds": false,
+        "expected": {
+          "valid": true
+        }
+      },
+      {
+        "name": "challenge_binding_stripped",
+        "description": "No request_hash although the invite said b=1. MUST be ignored.",
+        "kind": "challenge",
+        "wire_hex": "0a560a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331a10cb3768746fc20bf008eef3e38157be86124055c2fcae9b591d4227f32b7aacab568100a3e3a04a51e1218d6038abe98fbc5b02db1f6a2c009db0e9324a441edd7e8fdf8882716f11a0ee11c2ed74e65d5007",
+        "host_binds": true,
+        "expected": {
+          "valid": false,
+          "error": "wrong_ceremony"
+        }
+      },
+      {
+        "name": "result_bound",
+        "description": "The approval of this ceremony.",
+        "kind": "result",
+        "wire_hex": "0a86010a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331801220a53747564696f204d61632a20564f1651611b7b91a5017c6ffbc40cf3a31d0eba0c7e3d1269a2b9015b6c69013210cb3768746fc20bf008eef3e38157be86124060034ca9713ff9dd62679bbfc5d21a4280a5ba1a226f6476d8becd2b2082b8dff1e6b96485021ba09bf2dc7ee32b220b0cdba9e34bfb264ebde2bc4a73106c0a",
+        "host_binds": true,
+        "expected": {
+          "valid": true
+        }
+      },
+      {
+        "name": "result_from_older_ceremony",
+        "description": "An approval the host signed in an earlier ceremony, replayed. MUST be ignored.",
+        "kind": "result",
+        "wire_hex": "0a86010a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331801220a53747564696f204d61632a2071b48be974006b600eb0e94a3e417e0f6972c8fd17599f2a5dc125f8bd84ea41321054b85acee29c14eb0088318c9197a6021240b154c31ecea9ccbb559387b830f9e123799ecceecdf7a4d8cfb02dc3702c4d68c731ef8a9cf8a531f28169ee4271aece159aa150463345f8740d43d6f247f60e",
+        "host_binds": true,
+        "expected": {
+          "valid": false,
+          "error": "wrong_ceremony"
+        }
+      },
+      {
+        "name": "result_from_older_ceremony_old_invite",
+        "description": "The same replay when the invite had no b=1: a result that names a ceremony must name this one.",
+        "kind": "result",
+        "wire_hex": "0a86010a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331801220a53747564696f204d61632a2071b48be974006b600eb0e94a3e417e0f6972c8fd17599f2a5dc125f8bd84ea41321054b85acee29c14eb0088318c9197a6021240b154c31ecea9ccbb559387b830f9e123799ecceecdf7a4d8cfb02dc3702c4d68c731ef8a9cf8a531f28169ee4271aece159aa150463345f8740d43d6f247f60e",
+        "host_binds": false,
+        "expected": {
+          "valid": false,
+          "error": "wrong_ceremony"
+        }
+      },
+      {
+        "name": "result_other_host_nonce",
+        "description": "This request, but the host nonce of another challenge. MUST be ignored.",
+        "kind": "result",
+        "wire_hex": "0a86010a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331801220a53747564696f204d61632a20564f1651611b7b91a5017c6ffbc40cf3a31d0eba0c7e3d1269a2b9015b6c6901321054b85acee29c14eb0088318c9197a60212401a3f5e7714fafc20f21d3fa620aa550c8ba2a8c0e606489ce60b65a774d4fe8dd951d5a2fc29c8778ff50b492bdaac99d9f53aad71e2ab26f7152dc3f4b7c50a",
+        "host_binds": true,
+        "expected": {
+          "valid": false,
+          "error": "wrong_ceremony"
+        }
+      },
+      {
+        "name": "result_unbound_old_host",
+        "description": "No binding fields, and the invite had no b=1: a host up to 0.1.10.",
+        "kind": "result",
+        "wire_hex": "0a520a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331801220a53747564696f204d61631240bb59c926ec17a3079a8951c352fd730468e9f9496d2209a37c6c7ba6d7e578691791bdd40c0a0ed527ce3a665e6d51791efce1bba956ab85163a07136600a407",
+        "host_binds": false,
+        "expected": {
+          "valid": true
+        }
+      },
+      {
+        "name": "result_binding_stripped",
+        "description": "No binding fields although the invite said b=1. MUST be ignored.",
+        "kind": "result",
+        "wire_hex": "0a520a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331801220a53747564696f204d61631240bb59c926ec17a3079a8951c352fd730468e9f9496d2209a37c6c7ba6d7e578691791bdd40c0a0ed527ce3a665e6d51791efce1bba956ab85163a07136600a407",
+        "host_binds": true,
+        "expected": {
+          "valid": false,
+          "error": "wrong_ceremony"
+        }
+      }
+    ]
   },
   "sas": {
     "domain": "farhand/v1/pairing-sas",

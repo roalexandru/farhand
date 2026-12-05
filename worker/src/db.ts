@@ -106,15 +106,44 @@ export async function clientsForHost(db: D1Database, hostId: string) {
   return r.results;
 }
 
-export async function linkAppleUser(db: D1Database, deviceId: string, appleSub: string, email: string | null, newUserId: string, now: number) {
+/** Links the device to the user for this Apple subject, creating the user on first sight. Nothing else from the token is kept. */
+export async function linkAppleUser(db: D1Database, deviceId: string, appleSub: string, newUserId: string, now: number) {
   await db
-    .prepare(`INSERT INTO users (id, apple_sub, email, created_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(apple_sub) DO NOTHING`)
-    .bind(newUserId, appleSub, email, now)
+    .prepare(`INSERT INTO users (id, apple_sub, created_at) VALUES (?1, ?2, ?3) ON CONFLICT(apple_sub) DO NOTHING`)
+    .bind(newUserId, appleSub, now)
     .run();
   const user = await db.prepare(`SELECT id FROM users WHERE apple_sub = ?1`).bind(appleSub).first<{ id: string }>();
   if (!user) throw new Error("user upsert failed");
   await db.prepare(`UPDATE devices SET user_id = ?2 WHERE id = ?1`).bind(deviceId, user.id).run();
   return user.id;
+}
+
+/**
+ * Unlinks this device from its user; a user left with no devices is deleted. Returns
+ * whether the device was linked. Keyed by the caller's own device id only.
+ */
+export async function unlinkAppleUser(db: D1Database, deviceId: string): Promise<boolean> {
+  const d = await db.prepare(`SELECT user_id FROM devices WHERE id = ?1`).bind(deviceId).first<{ user_id: string | null }>();
+  if (!d?.user_id) return false;
+  await db.batch([
+    db.prepare(`UPDATE devices SET user_id = NULL WHERE id = ?1`).bind(deviceId),
+    db.prepare(`DELETE FROM users WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM devices WHERE user_id = ?1)`).bind(d.user_id),
+  ]);
+  return true;
+}
+
+/**
+ * Deletes the user this device is linked to and unlinks every device of that user.
+ * Returns how many devices were unlinked (0 = the device had no user).
+ */
+export async function deleteUserOf(db: D1Database, deviceId: string): Promise<number> {
+  const d = await db.prepare(`SELECT user_id FROM devices WHERE id = ?1`).bind(deviceId).first<{ user_id: string | null }>();
+  if (!d?.user_id) return 0;
+  const [unlinked] = await db.batch([
+    db.prepare(`UPDATE devices SET user_id = NULL WHERE user_id = ?1`).bind(d.user_id),
+    db.prepare(`DELETE FROM users WHERE id = ?1`).bind(d.user_id),
+  ]);
+  return unlinked?.meta.changes ?? 0;
 }
 
 export async function devicesForUser(db: D1Database, userId: string) {
@@ -162,10 +191,15 @@ export async function consumeChallenge(db: D1Database, id: string, expiresAt: nu
   return (r.meta.changes ?? 0) > 0;
 }
 
-/** Drops expired challenge ids and rate-limit rows whose window ended before `cutoff`. */
-export async function purgeAbuseState(db: D1Database, now: number, cutoff: number) {
+/**
+ * Drops expired challenge ids and rate-limit rows whose window ended before `cutoff`.
+ * Buckets named in `dayBuckets` have day-long windows and go by `dayCutoff` instead.
+ */
+export async function purgeAbuseState(db: D1Database, now: number, cutoff: number, dayBuckets: readonly string[] = [], dayCutoff = cutoff) {
+  const keep = dayBuckets.map((_, i) => ` AND key NOT LIKE ?${i + 2}`).join("");
   await db.batch([
     db.prepare(`DELETE FROM used_challenges WHERE expires_at <= ?1`).bind(now),
-    db.prepare(`DELETE FROM rate_limits WHERE window_start < ?1`).bind(cutoff),
+    db.prepare(`DELETE FROM rate_limits WHERE window_start < ?1${keep}`).bind(cutoff, ...dayBuckets.map((b) => `${b}:%`)),
+    db.prepare(`DELETE FROM rate_limits WHERE window_start < ?1`).bind(dayCutoff),
   ]);
 }

@@ -12,6 +12,7 @@
 # version list the website shows; previous entries + this release).
 #   ./scripts/release-mac.sh --preflight   # only the checks that need no signing
 #   ./scripts/release-mac.sh --self-test   # unit tests for the check helpers (no network)
+#   ./scripts/release-mac.sh --check-packages <SourcePackages dir>   # pins + checksums only
 #
 # Optional env:
 #   BUILD              CFBundleVersion. Default: git commit count of HEAD (monotonic on main).
@@ -56,6 +57,28 @@ is_build_number() { [[ "$1" =~ ^[1-9][0-9]{0,9}$ ]]; }
 max_appcast_build() { # appcast-file
   { grep -oE 'sparkle:version="[0-9]+"|<sparkle:version>[0-9]+</sparkle:version>' "$1" || true; } \
     | grep -oE '[0-9]+' | sort -n | tail -1
+}
+
+# Fails if any sparkle:version in an appcast is not a plain build number. max_appcast_build
+# only reads integers, so an item with "99999.1" would slip past the monotonic check while
+# Sparkle still ranks it newest; such a feed was tampered with and must not be re-signed.
+check_appcast_versions() { # appcast-file
+  local v
+  while IFS= read -r v; do
+    is_build_number "$v" || { echo "appcast has a non-integer sparkle:version: '$v'" >&2; return 1; }
+  done < <({ grep -oE 'sparkle:version="[^"]*"|<sparkle:version>[^<]*</sparkle:version>' "$1" || true; } \
+            | sed -E 's/^sparkle:version="(.*)"$/\1/; s/^<sparkle:version>(.*)<\/sparkle:version>$/\1/')
+}
+
+# Releases are cut from main as it is on the remote: branch "main", and HEAD equal to
+# origin/main (fetch first). A clean checkout of someone's pull request must not pass.
+check_main_head() { # repo-dir
+  local branch head remote
+  branch=$(git -C "$1" symbolic-ref --quiet --short HEAD) || { echo "HEAD is detached; check out main" >&2; return 1; }
+  [ "$branch" = main ] || { echo "on branch '$branch'; releases are cut from main" >&2; return 1; }
+  head=$(git -C "$1" rev-parse HEAD) || return 1
+  remote=$(git -C "$1" rev-parse --verify --quiet refs/remotes/origin/main) || { echo "no origin/main to compare with" >&2; return 1; }
+  [ "$head" = "$remote" ] || { echo "HEAD ($head) is not origin/main ($remote); push or pull first" >&2; return 1; }
 }
 
 # Fails unless build > every build already published in the appcast (Sparkle orders by
@@ -258,6 +281,24 @@ XML
   eq "$(max_appcast_build "$t/attr.xml")" 41
   eq "$(max_appcast_build "$t/elem.xml")" 120
   eq "$(max_appcast_build "$t/empty.xml")" ""
+  ok check_appcast_versions "$t/attr.xml"; ok check_appcast_versions "$t/elem.xml"; ok check_appcast_versions "$t/empty.xml"
+  printf '<rss><channel><item><enclosure url="x.zip" sparkle:version="99999.1"/></item></channel></rss>\n' > "$t/dotted.xml"
+  printf '<rss><channel><item><sparkle:version>12abc</sparkle:version></item></channel></rss>\n' > "$t/alpha.xml"
+  no check_appcast_versions "$t/dotted.xml"; no check_appcast_versions "$t/alpha.xml"
+
+  echo "release only from main at origin/main"
+  local g="$t/repo"; mkdir -p "$g"
+  git -C "$g" init -q -b main && git -C "$g" -c user.email=t@t -c user.name=t commit -q --allow-empty -m one
+  no check_main_head "$g"                                   # no origin/main yet
+  git -C "$g" update-ref refs/remotes/origin/main HEAD
+  ok check_main_head "$g"
+  git -C "$g" -c user.email=t@t -c user.name=t commit -q --allow-empty -m unpushed
+  no check_main_head "$g"                                   # ahead of origin/main
+  git -C "$g" update-ref refs/remotes/origin/main HEAD
+  git -C "$g" checkout -q -b pr-branch
+  no check_main_head "$g"                                   # same commit, wrong branch
+  git -C "$g" checkout -q --detach
+  no check_main_head "$g"
   ok check_build_increases 42 "$t/attr.xml"
   no check_build_increases 41 "$t/attr.xml"
   no check_build_increases 1 "$t/attr.xml"
@@ -350,6 +391,10 @@ XML
 }
 
 if [ "${1:-}" = "--self-test" ]; then self_test; exit $?; fi
+# Used by release-ios.sh: the pin and checksum check on a SourcePackages directory.
+if [ "${1:-}" = "--check-packages" ]; then
+  check_source_packages "$ROOT/apple/Package.resolved" "${2:?SourcePackages directory}"; exit $?
+fi
 
 # ---------------------------------------------------------------------------
 # Preflight: inputs, clean tree, monotonic build number.
@@ -372,6 +417,15 @@ if [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
   echo "warning: releasing from a dirty working tree"
   COMMIT="$COMMIT-dirty"
 fi
+# Only main, exactly as pushed: a clean checkout of a contributor's branch must never be
+# signed and published. ALLOW_NOT_MAIN=1 is for rehearsals with PUBLISH unset.
+if [ "${ALLOW_NOT_MAIN:-}" = 1 ]; then
+  [ "${PUBLISH:-}" != 1 ] || die "ALLOW_NOT_MAIN=1 cannot be combined with PUBLISH=1"
+  echo "warning: not checking that HEAD is origin/main (ALLOW_NOT_MAIN=1)"
+else
+  git -C "$ROOT" fetch --quiet origin main || die "could not fetch origin/main"
+  check_main_head "$ROOT" || die "release from a clean, pushed main (ALLOW_NOT_MAIN=1 to rehearse without publishing)"
+fi
 # Monotonic build number: commits reachable from HEAD. Release from main only, never
 # rewrite its history, and keep BUILD greater than the published appcast (checked below).
 BUILD="${BUILD:-$(git -C "$ROOT" rev-list --count HEAD)}"
@@ -381,6 +435,7 @@ OUT="$ROOT/apple/.build/release/$VERSION-$BUILD"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 if fetch_previous_appcast "${PREVIOUS_APPCAST:-$FEED_URL}" "$OUT/previous-appcast.xml"; then
+  check_appcast_versions "$OUT/previous-appcast.xml" || die "the published appcast has an item this script never wrote; do not re-sign it"
   check_build_increases "$BUILD" "$OUT/previous-appcast.xml" || die "CFBundleVersion must increase (F-13)"
   echo "build $BUILD > published $(max_appcast_build "$OUT/previous-appcast.xml" || true)"
 else
@@ -541,6 +596,12 @@ cat > "$OUT/item.xml" <<ITEM
 </item>
 ITEM
 PREV_FEED=""; [ -s "$OUT/previous-appcast.xml" ] && PREV_FEED="$OUT/previous-appcast.xml"
+# Its items are carried into the feed signed below, so it must be the feed this key signed:
+# otherwise whoever can write the bucket gets their items signed at the next release.
+if [ -n "$PREV_FEED" ]; then
+  "$SPARKLE_BIN/sign_update" --verify "$PREV_FEED" \
+    || die "the published appcast.xml does not verify against the Sparkle key; it was changed after signing. Investigate before releasing."
+fi
 compose_appcast "$PREV_FEED" "$OUT/item.xml" "$OUT/appcast.xml" || die "could not build appcast.xml"
 "$SPARKLE_BIN/sign_update" "$OUT/appcast.xml" >/dev/null || die "sign_update could not sign appcast.xml"
 grep -q 'sparkle-signatures' "$OUT/appcast.xml" || die "appcast.xml has no embedded signature (F-39)"
@@ -565,9 +626,11 @@ UPLOADS=(
 )
 if [ "${PUBLISH:-}" = 1 ]; then
   step "Publish"
+  # wrangler exactly as locked: never whatever `npx` would fetch on a checkout without node_modules.
+  (cd "$ROOT/worker" && npm ci --silent) || die "npm ci failed in worker/"
   for u in "${UPLOADS[@]}"; do
     IFS='|' read -r key file type <<<"$u"
-    (cd "$ROOT/worker" && npx wrangler r2 object put "farhand-updates/$key" --file "$file" --content-type "$type" --remote) \
+    (cd "$ROOT/worker" && npx --no-install wrangler r2 object put "farhand-updates/$key" --file "$file" --content-type "$type" --remote) \
       || die "upload of $key failed"
   done
   for u in "${UPLOADS[@]}"; do
@@ -584,7 +647,7 @@ else
   echo "Publish with PUBLISH=1, or upload in this order (docs/setup.md 2b):"
   for u in "${UPLOADS[@]}"; do
     IFS='|' read -r key file type <<<"$u"
-    echo "  npx wrangler r2 object put farhand-updates/$key --file $file --content-type $type --remote"
+    echo "  npx --no-install wrangler r2 object put farhand-updates/$key --file $file --content-type $type --remote"
   done
 fi
 echo "Release ready: $ZIP, $DMG"

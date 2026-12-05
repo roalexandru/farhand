@@ -238,12 +238,18 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             let verb = p.direction == .sending ? "Sending" : "Receiving"
             transferStatus = TransferStatus(text: "\(verb) \(p.name)\(of(p.index, p.count))", fraction: p.fraction)
         case .receivedFile(let url, let name, let index, let count):
+            awaitingHostClipboard = false
             receivedFiles.append(url)
             if index == count - 1 {
                 Telemetry.feature(.filesReceived)
                 show(TransferStatus(text: count > 1 ? "Saved \(count) files from the Mac" : "Saved \(name)"))
             }
         case .receivedClipboard(let data, _):
+            // Like text from the Mac: only the answer to "Get from Mac", or with Share
+            // Clipboard on. Never because the Mac decided to replace this clipboard (S3).
+            let requested = awaitingHostClipboard
+            awaitingHostClipboard = false
+            guard Self.acceptsHostClipboard(requested: requested, sharing: ClipboardSharing.enabled) else { return }
             show(LocalPasteboard.write(image: data)
                  ? TransferStatus(text: "Image from the Mac copied to this device")
                  : TransferStatus(text: "The Mac sent an image this device can't read.", isError: true))
@@ -256,9 +262,14 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         case .failed(let name, let reason, _, _):
             show(TransferStatus(text: "\(name): \(reason)", isError: true))
         case .notice(let text):
+            awaitingHostClipboard = false
             show(TransferStatus(text: text, isError: true))
         }
     }
+
+    /// Whether something the Mac sent for this device's clipboard (text or an image) is
+    /// put there: it was asked for just now, or the user shares clipboards.
+    nonisolated static func acceptsHostClipboard(requested: Bool, sharing: Bool) -> Bool { requested || sharing }
 
     // MARK: viewport
 
@@ -337,11 +348,26 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     }
 
     /// Types the Mac's password into its lock screen, then Return (the Unlock button,
-    /// shown while `hostStatus.screenLocked`). Sticky modifiers don't apply: text goes
-    /// without modifier flags. The password isn't kept or logged here.
-    public func unlock(password: String) {
-        guard !password.isEmpty else { return }
-        send(Channel.unlock(password: password))
+    /// shown while `hostStatus.screenLocked`). Only while the Mac says it is locked, checked
+    /// here, at the moment of sending (after Face ID, after the prompt): otherwise the
+    /// password would be typed into whatever has the focus there. A Mac with
+    /// `HostFeatures.unlock` gets one Unlock message and checks its lock screen itself;
+    /// an older one gets the keystrokes, on this check alone. The password isn't kept or
+    /// logged here. Returns false if nothing was sent.
+    @discardableResult
+    public func unlock(password: String) -> Bool {
+        guard let messages = Self.unlockMessages(password: password, locked: hostStatus.screenLocked,
+                                                 hostTypesUnlock: hostFeatures.unlock) else { return false }
+        send(messages)
+        return true
+    }
+
+    /// What to send for Unlock, or nil for nothing (not locked, empty, or too long for an
+    /// Unlock message).
+    nonisolated static func unlockMessages(password: String, locked: Bool, hostTypesUnlock: Bool) -> [FHChannelMessage]? {
+        guard locked, !password.isEmpty else { return nil }
+        if hostTypesUnlock { return Channel.unlockMessage(password: password).map { [$0] } }
+        return Channel.unlock(password: password)
     }
 
     /// Key with sticky modifiers applied (iPhone toolbar).
@@ -463,7 +489,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             // which this device asked for when the session started and may have turned off since).
             let requested = awaitingHostClipboard
             awaitingHostClipboard = false
-            guard requested || ClipboardSharing.enabled else { return }
+            guard Self.acceptsHostClipboard(requested: requested, sharing: ClipboardSharing.enabled) else { return }
             LocalPasteboard.write(text: c.text)
             show(TransferStatus(text: requested ? "Text from the Mac copied to this device" : "Copied on the Mac: paste it here too"))
         default:

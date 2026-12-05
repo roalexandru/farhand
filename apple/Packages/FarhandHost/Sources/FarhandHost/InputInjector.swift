@@ -3,6 +3,29 @@ import CoreGraphics
 import FarhandCore
 import Foundation
 
+/// The mark on every event Farhand synthesizes for a remote device (security review S2).
+/// Farhand's own security UI (the pairing window, the "being controlled" pill, pair and
+/// revoke in Settings) ignores marked events, so the device in control can't operate
+/// them: only someone at this Mac can. It rides in the event's source user data, which
+/// AppKit hands on with the event (`NSEvent.cgEvent`).
+public enum InjectedInput {
+    /// "Farhand" in ASCII.
+    public static let tag: Int64 = 0x46_61_72_68_61_6E_64
+
+    public static func mark(_ event: CGEvent) {
+        event.setIntegerValueField(.eventSourceUserData, value: tag)
+    }
+
+    public static func isInjected(_ event: CGEvent) -> Bool {
+        event.getIntegerValueField(.eventSourceUserData) == tag
+    }
+
+    /// False for nil and for events that aren't backed by a CGEvent (made by AppKit itself).
+    public static func isInjected(_ event: NSEvent?) -> Bool {
+        event?.cgEvent.map(isInjected) ?? false
+    }
+}
+
 /// Where synthesized events go. The real one posts to the HID event tap;
 /// tests record them.
 public protocol EventSink: AnyObject {
@@ -40,6 +63,35 @@ public final class InputInjector: @unchecked Sendable {
         self.lastPoint = CGPoint(x: displayBounds.midX, y: displayBounds.midY)
         source = CGEventSource(stateID: .hidSystemState)
         source?.localEventsSuppressionInterval = 0
+        source?.userData = InjectedInput.tag
+    }
+
+    /// Every event leaves through here, marked as injected (the source carries the mark
+    /// too; this covers an event made without a source).
+    private func post(_ event: CGEvent) {
+        InjectedInput.mark(event)
+        sink.post(event)
+    }
+
+    /// An Unlock message: types `password` and Return, only while `locked()` says the lock
+    /// screen is showing. It is asked under the injector's lock right before the first
+    /// character and again before Return, so the password is never typed into an app and
+    /// never submitted anywhere but the lock screen (S4). Returns whether it was typed.
+    @discardableResult
+    public func typeUnlock(password: String, locked: () -> Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard locked() else { return false }
+        // One character per event pair: a secure field takes them one by one.
+        for ch in password.prefix(ChannelLimits.maxUnlockUTF16) { text(String(ch)) }
+        guard locked() else { return false }
+        for down in [true, false] {
+            var k = FHKeyEvent()
+            k.usage = 0x28
+            k.down = down
+            key(k, swap: false)
+        }
+        return true
     }
 
     // MARK: - entry point
@@ -85,7 +137,7 @@ public final class InputInjector: @unchecked Sendable {
         else { type = .mouseMoved; button = .left }
         guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button) else { return }
         e.flags = currentFlags
-        sink.post(e)
+        post(e)
     }
 
     private func button(_ b: FHPointerButton) {
@@ -113,7 +165,7 @@ public final class InputInjector: @unchecked Sendable {
         e.setIntegerValueField(.mouseEventClickState, value: count)
         e.flags = currentFlags
         lastClick[raw] = UInt32(count)
-        sink.post(e)
+        post(e)
     }
 
     private func scroll(_ s: FHScroll) {
@@ -134,7 +186,7 @@ public final class InputInjector: @unchecked Sendable {
             let phase: Int64 = switch s.phase { case .began: 1; case .changed: 2; case .ended: 4; default: 0 }
             e.setIntegerValueField(CGEventField(rawValue: 99)!, value: phase) // kCGScrollWheelEventScrollPhase
         }
-        sink.post(e)
+        post(e)
     }
 
     /// Non-trapping Float -> wheel delta: clamped to ChannelLimits.maxScrollDelta (F-15).
@@ -163,7 +215,7 @@ public final class InputInjector: @unchecked Sendable {
         }
         if k.repeat { e.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         e.flags = currentFlags.union(Self.keyFlags(usage))
-        sink.post(e)
+        post(e)
     }
 
     /// Arrow/function keys carry these flags on real keyboards; some apps check them.
@@ -213,7 +265,7 @@ public final class InputInjector: @unchecked Sendable {
                 guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
                 e.flags = []
                 chunk.withUnsafeBufferPointer { e.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
-                sink.post(e)
+                post(e)
             }
             i += 20
         }

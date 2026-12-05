@@ -24,11 +24,11 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file farhand/v1/pairing.proto.
  */
 export const file_farhand_v1_pairing: GenFile = /*@__PURE__*/
-  fileDesc("ChhmYXJoYW5kL3YxL3BhaXJpbmcucHJvdG8SCmZhcmhhbmQudjEinwEKDVBhaXJpbmdJbnZpdGUSDwoHdmVyc2lvbhgBIAEoDRIWCg5ob3N0X2RldmljZV9pZBgCIAEoCRIpCglob3N0X2tleXMYAyABKAsyFi5mYXJoYW5kLnYxLkRldmljZUtleXMSFQoNaW52aXRlX3NlY3JldBgEIAEoDBIRCglob3N0X25hbWUYBSABKAkSEAoIYXBpX2Jhc2UYBiABKAkifQoPUGFpclJlcXVlc3RCb2R5EiYKBmNsaWVudBgBIAEoCzIWLmZhcmhhbmQudjEuRGV2aWNlSW5mbxIWCg5ob3N0X2RldmljZV9pZBgCIAEoCRIUCgxjbGllbnRfbm9uY2UYAyABKAwSFAoMdGltZXN0YW1wX21zGAQgASgEIjsKC1BhaXJSZXF1ZXN0EgwKBGJvZHkYASABKAwSCwoDbWFjGAIgASgMEhEKCXNpZ25hdHVyZRgDIAEoDCJZChFQYWlyQ2hhbGxlbmdlQm9keRIWCg5ob3N0X2RldmljZV9pZBgBIAEoCRIYChBjbGllbnRfZGV2aWNlX2lkGAIgASgJEhIKCmhvc3Rfbm9uY2UYAyABKAwiMAoNUGFpckNoYWxsZW5nZRIMCgRib2R5GAEgASgMEhEKCXNpZ25hdHVyZRgCIAEoDCJnCg5QYWlyUmVzdWx0Qm9keRIWCg5ob3N0X2RldmljZV9pZBgBIAEoCRIYChBjbGllbnRfZGV2aWNlX2lkGAIgASgJEhAKCGFwcHJvdmVkGAMgASgIEhEKCWhvc3RfbmFtZRgEIAEoCSItCgpQYWlyUmVzdWx0EgwKBGJvZHkYASABKAwSEQoJc2lnbmF0dXJlGAIgASgMIp4BCg5QYWlyaW5nTWVzc2FnZRIqCgdyZXF1ZXN0GAEgASgLMhcuZmFyaGFuZC52MS5QYWlyUmVxdWVzdEgAEi4KCWNoYWxsZW5nZRgCIAEoCzIZLmZhcmhhbmQudjEuUGFpckNoYWxsZW5nZUgAEigKBnJlc3VsdBgDIAEoCzIWLmZhcmhhbmQudjEuUGFpclJlc3VsdEgAQgYKBGtpbmRCBboCAkZIYgZwcm90bzM", [file_farhand_v1_common]);
+  fileDesc("ChhmYXJoYW5kL3YxL3BhaXJpbmcucHJvdG8SCmZhcmhhbmQudjEitwEKDVBhaXJpbmdJbnZpdGUSDwoHdmVyc2lvbhgBIAEoDRIWCg5ob3N0X2RldmljZV9pZBgCIAEoCRIpCglob3N0X2tleXMYAyABKAsyFi5mYXJoYW5kLnYxLkRldmljZUtleXMSFQoNaW52aXRlX3NlY3JldBgEIAEoDBIRCglob3N0X25hbWUYBSABKAkSEAoIYXBpX2Jhc2UYBiABKAkSFgoOYmluZHNfY2VyZW1vbnkYByABKAgifQoPUGFpclJlcXVlc3RCb2R5EiYKBmNsaWVudBgBIAEoCzIWLmZhcmhhbmQudjEuRGV2aWNlSW5mbxIWCg5ob3N0X2RldmljZV9pZBgCIAEoCRIUCgxjbGllbnRfbm9uY2UYAyABKAwSFAoMdGltZXN0YW1wX21zGAQgASgEIjsKC1BhaXJSZXF1ZXN0EgwKBGJvZHkYASABKAwSCwoDbWFjGAIgASgMEhEKCXNpZ25hdHVyZRgDIAEoDCJvChFQYWlyQ2hhbGxlbmdlQm9keRIWCg5ob3N0X2RldmljZV9pZBgBIAEoCRIYChBjbGllbnRfZGV2aWNlX2lkGAIgASgJEhIKCmhvc3Rfbm9uY2UYAyABKAwSFAoMcmVxdWVzdF9oYXNoGAQgASgMIjAKDVBhaXJDaGFsbGVuZ2USDAoEYm9keRgBIAEoDBIRCglzaWduYXR1cmUYAiABKAwikQEKDlBhaXJSZXN1bHRCb2R5EhYKDmhvc3RfZGV2aWNlX2lkGAEgASgJEhgKEGNsaWVudF9kZXZpY2VfaWQYAiABKAkSEAoIYXBwcm92ZWQYAyABKAgSEQoJaG9zdF9uYW1lGAQgASgJEhQKDHJlcXVlc3RfaGFzaBgFIAEoDBISCgpob3N0X25vbmNlGAYgASgMIi0KClBhaXJSZXN1bHQSDAoEYm9keRgBIAEoDBIRCglzaWduYXR1cmUYAiABKAwingEKDlBhaXJpbmdNZXNzYWdlEioKB3JlcXVlc3QYASABKAsyFy5mYXJoYW5kLnYxLlBhaXJSZXF1ZXN0SAASLgoJY2hhbGxlbmdlGAIgASgLMhkuZmFyaGFuZC52MS5QYWlyQ2hhbGxlbmdlSAASKAoGcmVzdWx0GAMgASgLMhYuZmFyaGFuZC52MS5QYWlyUmVzdWx0SABCBgoEa2luZEIFugICRkhiBnByb3RvMw", [file_farhand_v1_common]);
 
 /**
  * Decoded QR payload. Encoded in the QR as a URL:
- *   https://farhand.pmnotes.ai/pair#v=1&h=<host_id>&k=<b64url ed25519>&x=<b64url x25519>&s=<b64url secret>&n=<urlenc name>[&u=<urlenc api base>]
+ *   https://farhand.pmnotes.ai/pair#v=1&h=<host_id>&k=<b64url ed25519>&x=<b64url x25519>&s=<b64url secret>&n=<urlenc name>[&u=<urlenc api base>][&b=1]
  * The URL fragment is never sent to any server by browsers or the OS.
  *
  * @generated from message farhand.v1.PairingInvite
@@ -67,6 +67,14 @@ export type PairingInvite = Message<"farhand.v1.PairingInvite"> & {
    * @generated from field: string api_base = 6;
    */
   apiBase: string;
+
+  /**
+   * "b=1" in the URL: this host binds its PairChallenge and PairResult to the request
+   * (request_hash, host_nonce below), and the client must then require them.
+   *
+   * @generated from field: bool binds_ceremony = 7;
+   */
+  bindsCeremony: boolean;
 };
 
 /**
@@ -162,6 +170,14 @@ export type PairChallengeBody = Message<"farhand.v1.PairChallengeBody"> & {
    * @generated from field: bytes host_nonce = 3;
    */
   hostNonce: Uint8Array;
+
+  /**
+   * SHA-256 of the PairRequest.body this challenge answers (32 bytes). Empty from hosts
+   * that predate it (their invite has no "b=1").
+   *
+   * @generated from field: bytes request_hash = 4;
+   */
+  requestHash: Uint8Array;
 };
 
 /**
@@ -218,6 +234,19 @@ export type PairResultBody = Message<"farhand.v1.PairResultBody"> & {
    * @generated from field: string host_name = 4;
    */
   hostName: string;
+
+  /**
+   * The ceremony this result ends: SHA-256 of the PairRequest.body, and the host_nonce
+   * of the PairChallenge that answered it. Empty from hosts that predate them.
+   *
+   * @generated from field: bytes request_hash = 5;
+   */
+  requestHash: Uint8Array;
+
+  /**
+   * @generated from field: bytes host_nonce = 6;
+   */
+  hostNonce: Uint8Array;
 };
 
 /**

@@ -3,6 +3,33 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Second security review and fixes (2026-12-03 to 2026-12-05)
+
+Branch `security-fixes`. Not released yet: release the apps and deploy the Worker before this is pushed, because the repo is public and the diff shows how to attack 0.1.10.
+
+- **Review:** four read-only reviews of the whole repo (Worker, protocol and core, host and apps, release and supply chain), the serious findings re-read in the code. No critical finding; one high (a pull request's code runs next to the signing keys), nine medium, the rest low.
+- **Host and apps:**
+  - "Share clipboard with devices" now gates every clipboard path, both ways; `FileRequest` no longer returns copied text or images with it off, never concealed items, and at most once a second.
+  - The four host switches (file transfer, clipboard, resolution, router mapping) moved from UserDefaults to the HMAC-protected trust store.
+  - Every injected event is marked and Farhand's own security UI ignores marked events; no pairing can open while a device is connecting or in control; Approve during a session needs the owner (Release builds).
+  - New `Unlock` message: the host types the password only while its screen is locked.
+  - Clients accept files from the host only as the answer to their own request; incoming space is budgeted across files; one clipboard transfer at a time.
+  - Hostile router replies can't crash the port mapper; NAT-PMP/PCP answers are checked against the request.
+  - Terminal OSC 52 copies follow Share Clipboard. `ThirdPartyNotices.txt` ships in both apps.
+- **Protocol (additive, 0.1.10 keeps working both ways):** pairing challenge and result are bound to the request (`b=1` invites); the "not paired" reject echoes the session ID and the empty-session wildcard is gone; `end` only from the session's peer; bounded replay cache; the host refuses messages older than its start; strict invite parsing in the Node reference. Vectors: 244 → 290.
+- **Trust store:** a signed list whose rollback counter is missing is rejected (fail closed, the file is kept aside), and a new counter starts at the current time. No format change. This Mac's installed 0.1.10 has both counter items in the keychain (checked by attributes only).
+- **Worker:** auto-block counts only forged signatures, forged challenges and guessed invites, per IPv4 or IPv6 /64, and skips networks that signed a device in; caps on session marks, counted offers and TURN credentials per device per day (300); failed-auth counter throttled; update-check versions bucketed to released ones; daily totals purged after 400 days; closed sockets dropped; bounded body reader; Apple sign-in freshness, optional challenge-bound nonce, unlink and account-deletion routes, email no longer stored; HSTS; role tags refused as relay targets (F-43). Migration `0005_security_fixes.sql`.
+- **Release and repo:** `release-mac.sh` and `release-ios.sh` only from `main` at `origin/main`; the published feed is verified before its items are re-signed; `npm ci` and `npx --no-install` everywhere; exact npm versions; `deploy-worker.sh` tests first and never regenerates secrets after a failed listing; the E2E agent refuses browser requests; CODEOWNERS, Dependabot config, PR template; key paths and key IDs removed from the docs.
+- **Old review:** `docs/security-review.md` §4a says where each of the 47 findings stands today (25 fixed or accepted, 22 open or partly open).
+- **Evidence:**
+  - `scripts/test-all.sh`: secret scan, 290 vectors, Worker typecheck and 161 tests, FarhandCore 229 / FarhandClient 90 / FarhandHost 100 tests, Swift ↔ Worker end to end, release self-test, both apps 0 warnings.
+  - `scripts/e2e-vm.sh` (logs under `docs/evidence/e2e/20261205-*`): mac 14/14, probe 11/11, ios passed, loss 2/2 (H.265, 2% loss, 0 dropped), sleep 4/4.
+  - The iOS E2E test had three timing weaknesses, fixed in the test: it looked for the shared-clipboard message before it could be up, gave the Simulator's "Allow Paste" prompt 2 s, and didn't retry a menu tap that landed while the menu was opening. Unchanged `main` passed the same suite once, at 5.01 s of a 5 s limit.
+- **Not proven:**
+  - That a controlling device's click on the amber pill is ignored on a real session. The unit tests show every injected event is marked and that `NSEvent` keeps the mark, but an end-to-end test in the VM could not tell: there the pill's window stayed listed whether the fix was on or off, and after a click made at the VM itself. Check by hand on a real Mac.
+  - `sharingType = .none` on the pairing window under macOS 27 (second layer only; no pairing can open during a session).
+- **Still open (owner):** move the exported Sparkle key and the `.p8` files out of `~/Documents/Farhand Keys/`; a Cloudflare billing alert for TURN; check Worker logs don't keep bearer tokens; branch protection on `main`; a provisioning profile so the Mac's saved-password check is keychain-enforced; the notices of the libraries inside the WebRTC binary.
+
 ## Open-source preparation (2026-12-03)
 
 - **License:** Apache-2.0 (`LICENSE`, `NOTICE`, `license` in both `package.json`). New `README.md`, `CONTRIBUTING.md`, `SECURITY.md` (private reporting through GitHub).
@@ -494,7 +521,7 @@ Not released yet. The user asked for items 6 (several monitors), 7 (sharper text
 
 **Waiting on you** (see `docs/setup.md`, `docs/verification.md`):
 - Cloudflare login, TURN key and deploy.
-- ~~Apple Team ID and signing, Developer ID, notarization profile, Sparkle key.~~ Done on 2026-11-27. Team WM5L4JJN9A. A Developer ID Application certificate is in the login keychain. The `farhand-notary` profile uses App Store Connect API key LMN5JAM6YT; a test submission was accepted. The Sparkle key is in the keychain, and its public key is committed. F-39 is fixed: the app requires a signed feed, and `release-mac.sh` builds `appcast.xml`, signs it with `sign_update` and verifies it.
+- ~~Apple Team ID and signing, Developer ID, notarization profile, Sparkle key.~~ Done on 2026-11-27. Team WM5L4JJN9A. A Developer ID Application certificate is in the login keychain. The `farhand-notary` profile uses an App Store Connect API key; a test submission was accepted. The Sparkle key is in the keychain, and its public key is committed. F-39 is fixed: the app requires a signed feed, and `release-mac.sh` builds `appcast.xml`, signs it with `sign_update` and verifies it.
 - Screen Recording for the real-capture test.
 - Measurements on real devices over Wi-Fi, 5G and NAT.
 

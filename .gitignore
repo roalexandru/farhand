@@ -23,6 +23,9 @@ secrets/
 *.cer
 *.mobileprovision
 *.provisionprofile
+*.key
+sparkle-private-key*
+AuthKey_*
 # Per-developer signing settings (DEVELOPMENT_TEAM etc.).
 Local.xcconfig
 
@@ -41,5 +44,6 @@ build/
 DerivedData/
 .swiftpm/
 
-# Claude Code agent worktrees (local only)
+# Claude Code agent worktrees and per-user settings (local only)
 .claude/worktrees/
+.claude/settings.local.json

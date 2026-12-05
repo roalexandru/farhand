@@ -28,15 +28,23 @@ cd "$ROOT/apple"
 ARCHIVE=.build/Farhand-iOS.xcarchive
 if [[ ${1:-} != --no-archive ]]; then
   [[ -z $(git status --porcelain) ]] || { echo "the tree isn't clean"; exit 1; }
+  # Only main, exactly as pushed: a clean checkout of a pull request must never be uploaded.
+  git fetch --quiet origin main || { echo "could not fetch origin/main"; exit 1; }
+  [[ $(git symbolic-ref --quiet --short HEAD) == main && $(git rev-parse HEAD) == $(git rev-parse refs/remotes/origin/main) ]] \
+    || { echo "release from a clean, pushed main (HEAD must be origin/main)"; exit 1; }
   BUILD=$(git rev-list --count HEAD)
   echo "==> Archive $VERSION ($BUILD)"
+  SPM=$PWD/.build/ios-release-packages   # this release's own package checkouts, not shared DerivedData
   xcodegen generate --quiet
   mkdir -p Farhand.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
   cp Package.resolved Farhand.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
   rm -rf "$ARCHIVE"
   xcodebuild -project Farhand.xcodeproj -scheme FarhandiOS -configuration Release -archivePath "$ARCHIVE" \
     -destination 'generic/platform=iOS' -onlyUsePackageVersionsFromResolvedFile archive \
+    -clonedSourcePackagesDirPath "$SPM" \
     DEVELOPMENT_TEAM=$TEAM MARKETING_VERSION=$VERSION CURRENT_PROJECT_VERSION=$BUILD "${AUTH[@]}" -quiet
+  # Same pin and binary-checksum check as the Mac release, on the packages this archive used.
+  "$ROOT/scripts/release-mac.sh" --check-packages "$SPM" || { echo "package pins or checksums differ"; exit 1; }
 fi
 
 echo "==> Upload to App Store Connect"

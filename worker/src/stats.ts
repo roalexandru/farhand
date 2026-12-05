@@ -211,9 +211,24 @@ export async function turnPace(db: D1Database, now: number) {
   return { month_start: monthStart, mtd_gb: mtdGb, projected_gb: projectedGb, free_gb: TURN_FREE_GB_PER_MONTH, pace_share: projectedGb / TURN_FREE_GB_PER_MONTH };
 }
 
+/**
+ * TURN credentials the Worker minted (the `ice turn` counter, bumped by GET /ice): today
+ * and the busiest of the 7 days before. Counted by the server, unlike the relayed bytes,
+ * which only the apps report and an abuser wouldn't.
+ */
+export async function turnMinted(db: D1Database, now: number) {
+  const days = perDay((await counters(db, "ice", dayOffset(now, 7))).filter((r) => r.key === "turn"));
+  const today = utcDay(now);
+  return {
+    today: days.find((d) => d.day === today)?.n ?? 0,
+    previous_max: days.filter((d) => d.day !== today).reduce((m, d) => Math.max(m, d.n), 0),
+  };
+}
+
 export async function cost(db: D1Database, now: number) {
   const perDayGb = perDay(await counters(db, "sq_relayed_bytes", dayOffset(now, 29))).map((d) => ({ day: d.day, gb: d.n / 1e9 }));
-  return { turn_gb_per_day: perDayGb, ...(await turnPace(db, now)) };
+  const minted = perDay((await counters(db, "ice", dayOffset(now, 29))).filter((r) => r.key === "turn"));
+  return { turn_gb_per_day: perDayGb, turn_credentials_per_day: minted, ...(await turnPace(db, now)) };
 }
 
 // ---------------------------------------------------------------------------

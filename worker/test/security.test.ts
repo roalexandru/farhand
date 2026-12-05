@@ -4,12 +4,12 @@ import { env } from "cloudflare:workers";
 import worker from "../src/index";
 import type { Env } from "../src/env";
 import {
-  AUTO_BLOCK_THRESHOLD, CRASH_RETENTION_MS, SECURITY_RETENTION_MS, matchBlock, normalizeBlockValue, parseCidr, parseIp,
-  resetBlockCache, type BlockRow,
+  AUTH_OK_MS, AUTO_BLOCK_THRESHOLD, COUNTER_RETENTION_MS, CRASH_RETENTION_MS, SECURITY_RETENTION_MS, matchBlock, networkKey,
+  normalizeBlockValue, parseCidr, parseIp, resetBlockCache, resetSecurityThrottle, type BlockRow,
 } from "../src/security";
 import { RULES } from "../src/ratelimit";
-import { b64url } from "../src/crypto";
-import { api, pairDevices, connect, loggedIn, mustConnect, randomIp, type TestDevice } from "./helpers";
+import { b64url, domainSeparated, utf8 } from "../src/crypto";
+import { api, pairDevices, connect, loggedIn, mustConnect, newDevice, randomIp, sign, type TestDevice } from "./helpers";
 
 const E = env as unknown as Env;
 const DB = E.DB;
@@ -91,6 +91,7 @@ describe("security log", () => {
     const badIp = randomIp();
     const bad = await fromIp(badIp, `/rooms/${host.id}/ws`, { headers: { Upgrade: "websocket", "X-Farhand-Window": "00".repeat(16) } }, guest.token, { asn: 64999, country: "FR" });
     expect(bad.status).toBe(403);
+    await new Promise((r) => setTimeout(r, 50)); // logged after the answer (W10)
     expect((await eventsFor(badIp)).map((r) => [r.event, r.outcome, r.asn, r.country])).toEqual([["pair_failed", "bad_window", 64999, "FR"]]);
 
     const goodIp = randomIp();
@@ -190,30 +191,124 @@ describe("network blocks", () => {
     expect((await fromIp(ip, "/health")).status).toBe(200);
   });
 
-  it("the cron auto-blocks an IP with too many failures in an hour, for 24 h, once", async () => {
+  const insEvents = (now: number, ip: string, event: string, outcome: string, n: number) => DB.batch(Array.from({ length: n }, (_, i) =>
+    DB.prepare(`INSERT INTO security_events (ts, ip, asn, event, outcome) VALUES (?1, ?2, 64500, ?3, ?4)`).bind(now - 60_000 - i * 1000, ip, event, outcome)));
+  const blocksFor = async (...values: string[]) =>
+    (await DB.prepare(`SELECT kind, value, until, auto FROM blocked_networks WHERE value IN (${values.map((_, i) => `?${i + 1}`).join(",")})`).bind(...values)
+      .all<{ kind: string; value: string; until: number; auto: number }>()).results;
+
+  it("the cron auto-blocks an IP with too many hostile failures in an hour, for 24 h, once", async () => {
     const now = Date.now();
     const noisy = randomIp();
     const borderline = randomIp();
     const expiredOnly = randomIp();
-    const ins = (ip: string, event: string, outcome: string, n: number) => DB.batch(Array.from({ length: n }, (_, i) =>
-      DB.prepare(`INSERT INTO security_events (ts, ip, asn, event, outcome) VALUES (?1, ?2, 64500, ?3, ?4)`).bind(now - 60_000 - i * 1000, ip, event, outcome)));
-    await ins(noisy, "pair_failed", "rejected", 20);
-    await ins(noisy, "auth_failed", "bad_signature", AUTO_BLOCK_THRESHOLD - 19);
-    await ins(borderline, "pair_failed", "rejected", AUTO_BLOCK_THRESHOLD);
-    await ins(expiredOnly, "auth_failed", "token_expired", AUTO_BLOCK_THRESHOLD + 10);
+    await insEvents(now, noisy, "pair_failed", "bad_window", 20);
+    await insEvents(now, noisy, "auth_failed", "bad_signature", AUTO_BLOCK_THRESHOLD - 19);
+    await insEvents(now, borderline, "pair_failed", "bad_window", AUTO_BLOCK_THRESHOLD);
+    await insEvents(now, expiredOnly, "auth_failed", "token_expired", AUTO_BLOCK_THRESHOLD + 10);
     // Old failures don't count.
-    await DB.prepare(`INSERT INTO security_events (ts, ip, event, outcome) VALUES (?1, ?2, 'pair_failed', 'rejected')`).bind(now - 2 * 3600_000, borderline).run();
+    await DB.prepare(`INSERT INTO security_events (ts, ip, event, outcome) VALUES (?1, ?2, 'pair_failed', 'bad_window')`).bind(now - 2 * 3600_000, borderline).run();
     await cron(now);
-    const blocks = await DB.prepare(`SELECT value, until, auto FROM blocked_networks WHERE value IN (?1, ?2, ?3)`).bind(noisy, borderline, expiredOnly).all<{ value: string; until: number; auto: number }>();
-    expect(blocks.results).toHaveLength(1);
-    expect(blocks.results[0]).toMatchObject({ value: noisy, auto: 1 });
-    expect(blocks.results[0]!.until).toBe(now + DAY);
+    const blocks = await blocksFor(noisy, borderline, expiredOnly);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ kind: "ip", value: noisy, auto: 1 });
+    expect(blocks[0]!.until).toBe(now + DAY);
     expect((await eventsFor(noisy)).some((r) => r.event === "auto_block")).toBe(true);
     resetBlockCache();
     expect((await fromIp(noisy, "/health")).status).toBe(403);
     expect((await fromIp(borderline, "/health")).status).toBe(200);
     await cron(now + 60_000);
     expect((await DB.prepare(`SELECT COUNT(*) AS n FROM blocked_networks WHERE value = ?1`).bind(noisy).first<{ n: number }>())?.n).toBe(1);
+  });
+
+  it("never auto-blocks for what others decide or what honest apps do: rejected pairings, missing or stale bearers (W1)", async () => {
+    const now = Date.now();
+    const rejected = randomIp();
+    const bearers = randomIp();
+    await insEvents(now, rejected, "pair_failed", "rejected", AUTO_BLOCK_THRESHOLD + 20);
+    await insEvents(now, rejected, "pair_failed", "expired", AUTO_BLOCK_THRESHOLD + 20);
+    await insEvents(now, bearers, "auth_failed", "no_token", AUTO_BLOCK_THRESHOLD + 20);
+    await insEvents(now, bearers, "auth_failed", "unauthorized", AUTO_BLOCK_THRESHOLD + 20);
+    // End to end: requests without a bearer are logged as no_token, forged ones as unauthorized.
+    const live = randomIp();
+    for (let i = 0; i < AUTO_BLOCK_THRESHOLD + 5; i++) expect((await fromIp(live, "/hosts")).status).toBe(401);
+    expect((await fromIp(live, "/hosts", {}, "v1.bogus.token")).status).toBe(401);
+    expect([...new Set((await eventsFor(live)).map((r) => `${r.event}:${r.outcome}`))].sort()).toEqual(["auth_failed:no_token", "auth_failed:unauthorized"]);
+    await cron(now + 1000);
+    expect(await blocksFor(rejected, bearers, live)).toEqual([]);
+    resetBlockCache();
+    for (const ip of [rejected, bearers, live]) expect((await fromIp(ip, "/health")).status).toBe(200);
+  });
+
+  it("counts and blocks IPv6 by /64, so rotating addresses inside one doesn't evade it (W1)", async () => {
+    const now = Date.now();
+    const g = () => Math.floor(Math.random() * 0xffff).toString(16);
+    const prefix = `2001:db8:${g()}:${g()}`;
+    // Fewer than the threshold per address, more in total.
+    for (let i = 0; i < 4; i++) await insEvents(now, `${prefix}:0:0:0:${i + 1}`, "auth_failed", "bad_signature", 10);
+    await cron(now);
+    const blocks = await blocksFor(`${prefix}::/64`);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ kind: "cidr", auto: 1, until: now + DAY });
+    resetBlockCache();
+    expect((await fromIp(`${prefix}:aaaa:bbbb:cccc:dddd`, "/health")).status).toBe(403);
+    expect((await fromIp(`${prefix}::1`, "/health")).status).toBe(403);
+    expect((await fromIp(`2001:db8:${g()}:1::1`, "/health")).status).toBe(200);
+    expect(networkKey("2001:DB8:1:2:3:4:5:6")).toBe("2001:db8:1:2::/64");
+    expect(networkKey("::ffff:10.1.2.3")).toBe("10.1.2.3");
+    expect(networkKey("nonsense")).toBeNull();
+  });
+
+  it("doesn't auto-block a network that also authenticated a device: it is logged as skipped (W1)", async () => {
+    const now = Date.now();
+    const shared = randomIp();
+    // A real device signs in from the address (a shared NAT), and someone else misbehaves behind it.
+    const d = await newDevice("Phone behind NAT");
+    const { challenge } = (await (await fromIp(shared, "/auth/challenge", { method: "POST", body: "{}" })).json()) as { challenge: string };
+    const signature = await sign(d, domainSeparated("farhand/v1/auth", utf8(challenge)));
+    const tok = await fromIp(shared, "/auth/token", { method: "POST", body: JSON.stringify({
+      challenge, ed25519_public: b64url(d.pub), x25519_public: b64url(d.x), signature: b64url(signature), name: d.name, platform: d.platform, app_version: "0.9.0",
+    }) });
+    expect(tok.status).toBe(200);
+    expect(await DB.prepare(`SELECT network FROM auth_ok_networks WHERE network = ?1`).bind(shared).first()).toEqual({ network: shared });
+    await insEvents(now, shared, "pair_failed", "bad_window", AUTO_BLOCK_THRESHOLD + 10);
+    await cron(now);
+    expect(await blocksFor(shared)).toEqual([]);
+    expect((await eventsFor(shared)).filter((r) => r.event === "auto_block").map((r) => r.outcome)).toEqual(["skipped_authenticated"]);
+    // Once the sign-in is older than the shield (and purged), the same failures do block.
+    await DB.prepare(`UPDATE auth_ok_networks SET at = ?2 WHERE network = ?1`).bind(shared, now - AUTH_OK_MS - 1).run();
+    await cron(now + 1000);
+    expect(await DB.prepare(`SELECT network FROM auth_ok_networks WHERE network = ?1`).bind(shared).first()).toBeNull();
+    expect(await blocksFor(shared)).toHaveLength(1);
+  });
+
+  it("a flood of missing or forged bearers is capped in D1: log rows and the failure counter (W3)", async () => {
+    resetSecurityThrottle();
+    const ip = randomIp();
+    const fails = async () => (await DB.prepare(`SELECT COALESCE(SUM(value), 0) AS n FROM daily_counters WHERE metric = 'auth' AND key = 'fail:unauthorized'`).first<{ n: number }>())!.n;
+    const before = await fails();
+    for (let i = 0; i < 150; i++) expect((await fromIp(ip, "/hosts", {}, i % 2 ? "v1.bogus.token" : undefined)).status).toBe(401);
+    // 40 a minute per network and isolate (twice that if the minute turned over mid-test).
+    expect((await eventsFor(ip)).length).toBeLessThanOrEqual(80);
+    expect((await fails()) - before).toBeLessThanOrEqual(80);
+    expect((await fails()) - before).toBeGreaterThan(0);
+    // Rotating addresses inside one IPv6 /64 shares the same allowance.
+    resetSecurityThrottle();
+    const prefix = `2001:db8:${Math.floor(Math.random() * 0xffff).toString(16)}:77`;
+    for (let i = 0; i < 150; i++) await fromIp(`${prefix}::${(i + 1).toString(16)}`, "/hosts");
+    const rows = await DB.prepare(`SELECT COUNT(*) AS n FROM security_events WHERE ip LIKE ?1`).bind(`${prefix}::%`).first<{ n: number }>();
+    expect(rows!.n).toBeLessThanOrEqual(80);
+  });
+
+  it("the cron purges daily totals older than 400 days (W3)", async () => {
+    const now = Date.now();
+    const tag = `purge-${crypto.randomUUID().slice(0, 8)}`;
+    const day = (ago: number) => new Date(now - ago * DAY).toISOString().slice(0, 10);
+    for (const ago of [500, 401, 399, 0]) await DB.prepare(`INSERT INTO daily_counters (day, metric, key, value) VALUES (?1, 'test', ?2, 1)`).bind(day(ago), tag).run();
+    expect(COUNTER_RETENTION_MS).toBe(400 * DAY);
+    await cron(now);
+    const left = await DB.prepare(`SELECT day FROM daily_counters WHERE metric = 'test' AND key = ?1 ORDER BY day`).bind(tag).all<{ day: string }>();
+    expect(left.results.map((r) => r.day)).toEqual([day(399), day(0)]);
   });
 
   it("security log keeps working for devices that opted out of analytics", async () => {

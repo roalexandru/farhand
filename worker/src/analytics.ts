@@ -236,6 +236,36 @@ export function counter(metric: string, key: string, value = 1, now = Date.now()
   return { day: utcDay(now), metric, key, value };
 }
 
+// ---- versions in counter keys ----
+/** A plausible app version: "0.1" or "0.1.10", at most three digits a part. */
+export const APP_VERSION_RE = /^\d{1,3}\.\d{1,3}(\.\d{1,3})?$/;
+const RELEASES_TTL_MS = 10 * 60_000;
+let releases: { at: number; versions: Set<string> | null } | null = null;
+
+/**
+ * The version to put in a daily_counters key. Callers choose the version they report
+ * (an app's telemetry, anyone's User-Agent on /appcast.xml), and every new value is a
+ * new row, so only versions in the published release list (downloads/releases.json,
+ * written by release-mac.sh) are kept; the rest count as "other". Without a readable
+ * list (no bucket, nothing published yet) any plausible version is kept. A build that
+ * was never published as a Mac release therefore shows as "other" in these totals.
+ */
+export async function releasedVersion(env: Env, version: string, now = Date.now()): Promise<string> {
+  if (!APP_VERSION_RE.test(version)) return "other";
+  if (!releases || now - releases.at > RELEASES_TTL_MS) {
+    let versions: Set<string> | null = null;
+    try {
+      const list = (await (await env.UPDATES?.get("downloads/releases.json"))?.json()) as { releases?: Array<{ version?: unknown }> } | undefined;
+      const found = (list?.releases ?? []).map((r) => r.version).filter((v): v is string => typeof v === "string" && APP_VERSION_RE.test(v));
+      if (found.length) versions = new Set(found.slice(0, 1000));
+    } catch (e) {
+      console.error("release list unreadable", e);
+    }
+    releases = { at: now, versions };
+  }
+  return !releases.versions || releases.versions.has(version) ? version : "other";
+}
+
 // ---- device_days ----
 const activeSeen = new Set<string>();
 
@@ -268,4 +298,5 @@ export function resetAnalyticsCaches() {
   activeSeen.clear();
   ctxCache.clear();
   aidCache.clear();
+  releases = null;
 }

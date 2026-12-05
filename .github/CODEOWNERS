@@ -1,0 +1,15 @@
+# Everything needs the maintainer's review. The paths below are called out because a change
+# to them runs on the maintainer's machine or decides what gets signed and shipped.
+*                       @roalexandru
+/scripts/               @roalexandru
+/apple/project.yml      @roalexandru
+/apple/Package.resolved @roalexandru
+/apple/Packages/*/Package.swift    @roalexandru
+/apple/Packages/*/Package.resolved @roalexandru
+/worker/package.json    @roalexandru
+/worker/package-lock.json @roalexandru
+/worker/wrangler.jsonc  @roalexandru
+/protocol/tools/package.json      @roalexandru
+/protocol/tools/package-lock.json @roalexandru
+/.gitleaks.toml         @roalexandru
+/.github/               @roalexandru

@@ -361,8 +361,9 @@ extension TerminalPane.Coordinator: @preconcurrency TerminalViewDelegate {
     }
 
     func clipboardCopy(source: TerminalView, content: Data) {
-        // OSC 52 from a program on the Mac (e.g. tmux, vim "+y).
-        if let s = String(data: content, encoding: .utf8) { UIPasteboard.general.string = s }
+        // OSC 52 from a program on the Mac (e.g. tmux, vim "+y): only with Share Clipboard
+        // on, capped, and local to this device like any text from the Mac.
+        if let s = LocalPasteboard.terminalCopy(content) { LocalPasteboard.write(text: s) }
     }
 
     func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}

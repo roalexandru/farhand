@@ -4,7 +4,7 @@
 // and ACCESS_AUD every /admin path is a 404 (fail closed). Mutations also need a
 // same-origin request. Responses never carry CORS headers.
 import type { Env } from "./env";
-import { HttpError } from "./http";
+import { HttpError, readJson } from "./http";
 import { unb64url } from "./crypto";
 import type { ReqMeta } from "./analytics";
 import { normalizeBlockValue, resetBlockCache, securityLog, type SecurityEvent } from "./security";
@@ -142,8 +142,7 @@ export async function handleAdmin(req: Request, env: Env, meta: ReqMeta): Promis
       securityLog(env, meta, { event, outcome, detail: `${detail} by ${who}` }, now);
     if (m === "POST" && path === "/admin/api/blocks") {
       if (!(req.headers.get("Content-Type") ?? "").startsWith("application/json")) throw new HttpError(415, "unsupported_media_type");
-      let body: Record<string, unknown>;
-      try { body = (await req.json()) as Record<string, unknown>; } catch { throw new HttpError(400, "bad_json"); }
+      const body = await readJson<Record<string, unknown>>(req, 4 * 1024);
       const kind = typeof body.kind === "string" ? body.kind : "";
       const value = normalizeBlockValue(kind, typeof body.value === "string" ? body.value : "");
       if (!value) throw new HttpError(400, "bad_request", "kind/value");

@@ -5,6 +5,7 @@ import FarhandCore
 import FarhandHost
 import Foundation
 import IOKit.pwr_mgt
+import LocalAuthentication
 import os
 
 /// The Mac host: owns HostService + capture/injection, the hotkey, sleep
@@ -37,45 +38,69 @@ final class HostController: NSObject, ObservableObject {
             updateKeepAwake()
         }
     }
-    /// "Allow direct connections through the router" (Settings). During a session the Mac
-    /// asks the home router (PCP, NAT-PMP or UPnP) to forward the session's UDP port, so a
-    /// device on another network can connect directly instead of through the relay. The
-    /// mapping is removed when the session ends.
-    @Published var allowRouterMapping = UserDefaults.standard.object(forKey: HostController.routerMappingKey) as? Bool ?? true {
+    // The four switches below are kept, like Pause and terminal access, in the
+    // HMAC-authenticated trust store (`HostSetting`), not UserDefaults: another process
+    // could write a default and open the gate while Settings still showed it off (F-01,
+    // S7). `init` loads them; the gates read the store, never these published copies.
+
+    /// "Use router port mapping" (Settings). During a session the Mac asks the home router
+    /// (PCP, NAT-PMP or UPnP) to forward the session's UDP port, so a device on another
+    /// network can connect directly instead of through the relay. The mapping is removed
+    /// when the session ends.
+    @Published var allowRouterMapping = true {
         didSet {
-            UserDefaults.standard.set(allowRouterMapping, forKey: Self.routerMappingKey)
+            guard allowRouterMapping != oldValue else { return }
+            if !loadingSettings { save(.routerMapping, allowRouterMapping) }
             service.portMapper = allowRouterMapping ? portMapper : nil
         }
     }
     private let portMapper = RouterPortMapper()
     /// "Allow file transfer" (Settings): paired devices can send files to Downloads and
-    /// fetch what is copied on this Mac. Turning it off stops transfers in flight.
-    @Published var allowFileTransfer = FileTransferDefaults.allowed {
+    /// fetch the files copied on this Mac. Turning it off stops transfers in flight.
+    @Published var allowFileTransfer = true {
         didSet {
             guard allowFileTransfer != oldValue else { return }
-            UserDefaults.standard.set(allowFileTransfer, forKey: FileTransferDefaults.allowKey)
+            if !loadingSettings { save(.fileTransfer, allowFileTransfer) }
             service.filesSettingChanged()
         }
     }
     let hostFiles = HostFiles()
     /// "Share clipboard with devices" (Settings): text copied on this Mac goes to the
-    /// device controlling it (when that device asks). Turning it off stops at once.
-    @Published var shareClipboard = ClipboardDefaults.sharing {
+    /// device controlling it (when that device asks), and that device may set or fetch
+    /// this Mac's clipboard. Turning it off stops all of it at once.
+    @Published var shareClipboard = true {
         didSet {
             guard shareClipboard != oldValue else { return }
-            UserDefaults.standard.set(shareClipboard, forKey: ClipboardDefaults.shareKey)
+            if !loadingSettings { save(.clipboard, shareClipboard) }
             service.clipboardSettingChanged()
         }
     }
     let hostClipboard = HostClipboard()
     /// "Allow devices to change the resolution" (Settings): a client may run the shown
     /// display at another resolution during its session. Turning it off puts it back.
-    @Published var allowResolutionChange = ResolutionDefaults.allowed {
+    @Published var allowResolutionChange = true {
         didSet {
             guard allowResolutionChange != oldValue else { return }
-            UserDefaults.standard.set(allowResolutionChange, forKey: ResolutionDefaults.allowKey)
+            if !loadingSettings { save(.resolutionChange, allowResolutionChange) }
             service.resolutionSettingChanged()
         }
+    }
+
+    private func save(_ setting: HostSetting, _ on: Bool) {
+        if !setting.set(on, in: trust) { lastError = "Couldn't save the setting. It holds until Farhand quits and is saved once your keychain is unlocked." }
+    }
+
+    /// Set while `loadHostSettings` copies stored values in: they aren't saved back.
+    private var loadingSettings = false
+
+    /// Reads the four switches from the trust store (at launch, and when it unlocks).
+    private func loadHostSettings() {
+        loadingSettings = true
+        defer { loadingSettings = false }
+        allowRouterMapping = HostSetting.routerMapping.isOn(trust)
+        allowFileTransfer = HostSetting.fileTransfer.isOn(trust)
+        shareClipboard = HostSetting.clipboard.isOn(trust)
+        allowResolutionChange = HostSetting.resolutionChange.isOn(trust)
     }
     /// "Allow terminal access" (Settings). Stored, like Pause, in the HMAC-authenticated
     /// trust store rather than UserDefaults, so another process can't quietly turn shell
@@ -118,7 +143,6 @@ final class HostController: NSObject, ObservableObject {
     private static let pausedFlag = "host.paused"
     private static let pausedByHotkeyFlag = "host.pausedByHotkey"
     static let keepAwakeKey = "host.keepAwake"
-    static let routerMappingKey = "host.allowRouterMapping"
     static let terminalDisabledFlag = "host.terminalDisabled"
 
     var isLive: Bool { if case .live = session { true } else { false } }
@@ -192,8 +216,30 @@ final class HostController: NSObject, ObservableObject {
         terminalHost.isAllowed = { [trust] in !trust.flag(Self.terminalDisabledFlag) }
         allowTerminal = !trust.flag(Self.terminalDisabledFlag)
         service.terminals = terminalHost
+        #if !DEBUG
+        // Installs up to 0.1.10 kept these in UserDefaults: take the owner's choices over,
+        // once. (Not in Debug builds, whose defaults the end-to-end suite switches at run
+        // time: see HostSetting.isOn.)
+        HostSetting.migrate(into: trust)
+        #endif
+        loadHostSettings()
+        // The gates read the protected store each time, on the session queue.
+        hostFiles.isAllowed = { [trust] in HostSetting.fileTransfer.isOn(trust) }
+        hostClipboard.isAllowed = { [trust] in HostSetting.clipboard.isOn(trust) }
         service.files = hostFiles
         service.clipboard = hostClipboard
+        #if !DEBUG
+        // Approving a pairing while a device is in control needs the person at this Mac:
+        // Touch ID or the account password, which injected clicks can't give (S2). Debug
+        // builds skip it: the end-to-end suite approves pairings with nobody there.
+        service.confirmOwner = { done in
+            let context = LAContext()
+            context.evaluatePolicy(.deviceOwnerAuthentication,
+                                   localizedReason: "pair a new device while this Mac is being controlled") { ok, _ in
+                withExtendedLifetime(context) { done(ok) }
+            }
+        }
+        #endif
         hostFiles.onEvent = { event in
             switch event {
             case .receivedFile(_, _, let index, let count) where index == count - 1: Telemetry.feature(.filesReceived)
@@ -205,7 +251,7 @@ final class HostController: NSObject, ObservableObject {
         service.delegate = self
         service.paused = paused
         media.isPaused = { [weak self] in self?.service.paused ?? false }
-        media.allowResolution = { ResolutionDefaults.allowed }
+        media.allowResolution = { [trust] in HostSetting.resolutionChange.isOn(trust) }
         media.sendToClient = { [weak service] m in service?.sendToClient(m) }
         media.onError = { [weak self] msg in
             Telemetry.error(.captureFailed)
@@ -279,6 +325,11 @@ final class HostController: NSObject, ObservableObject {
         let storedPause = trust.flag(Self.pausedFlag)
         pausedByHotkey = trust.flag(Self.pausedByHotkeyFlag)
         if paused != storedPause { paused = storedPause }
+        #if !DEBUG
+        HostSetting.migrate(into: trust)
+        #endif
+        loadHostSettings()
+        allowTerminal = !trust.flag(Self.terminalDisabledFlag)
         clients = trust.all
     }
 
@@ -290,8 +341,26 @@ final class HostController: NSObject, ObservableObject {
         media.releaseAllInput()
     }
 
-    func openPairing() { service.openPairing() }
-    func closePairing() { service.closePairing() }
+    /// The pairing window is on screen (between its `openPairing` and `closePairing`).
+    private var pairingWindowOpen = false
+
+    /// Shows a new code in the pairing window. The service refuses while a device is in
+    /// control (S2). Should a stream be running all the same, the window is taken out of
+    /// it before the code appears, not at the capture's next one-second check.
+    func openPairing() {
+        pairingWindowOpen = true
+        guard media.hasStream else { return service.openPairing() }
+        Task { @MainActor in
+            if await !media.excludePrivateWindows(expecting: "Pair a Device") { log.error("pairing window not excluded from the stream") }
+            // The window may have closed meanwhile: its closePairing must stay the last word.
+            if pairingWindowOpen { service.openPairing() }
+        }
+    }
+
+    func closePairing() {
+        pairingWindowOpen = false
+        service.closePairing()
+    }
     func approvePairing(code: String) { service.approvePairing(code: code) }
     func rejectPairing() { service.rejectPairing() }
 

@@ -9,13 +9,16 @@ import XCTest
 final class TrustStoreIntegrityTests: XCTestCase {
     private var dir: URL!
     private var secrets: InMemoryKeyStore!
+    /// The rollback counters live next to the key and survive a relaunch with it.
+    private var counters: InMemoryStateCounters!
     private var auth: StateAuthenticator!
 
     override func setUp() {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("trust-int-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         secrets = InMemoryKeyStore()
-        auth = StateAuthenticator(secrets: secrets)
+        counters = InMemoryStateCounters()
+        auth = StateAuthenticator(secrets: secrets, counters: counters)
     }
 
     override func tearDown() {
@@ -30,9 +33,10 @@ final class TrustStoreIntegrityTests: XCTestCase {
         return TrustedPeer(deviceID: id.deviceID, ed25519: id.ed25519Public, x25519: id.x25519Public, name: name, platform: 2)
     }
 
-    /// A store reopened with a *fresh* authenticator over the same secrets, as after a relaunch.
+    /// A store reopened with a *fresh* authenticator over the same keychain (key and
+    /// counters), as after a relaunch.
     private func reopen(_ url: URL? = nil) -> TrustStore {
-        TrustStore(url: url ?? self.url, authenticator: StateAuthenticator(secrets: secrets))
+        TrustStore(url: url ?? self.url, authenticator: StateAuthenticator(secrets: secrets, counters: counters))
     }
 
     private func editPayload(_ change: (inout [String: Any]) -> Void) throws {

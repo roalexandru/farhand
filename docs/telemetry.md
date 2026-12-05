@@ -22,6 +22,7 @@ Status: **built (2026-11-27)**: Worker endpoints, D1 tables, security log, block
 2. **Two kinds of data, kept apart:**
    - **Product analytics:** pseudonymous, aggregated, and the user can switch it off.
    - **Security log:** IP addresses and auth events, used only for abuse and security, kept 30 days, always on, and never mixed into product dashboards.
+   - **Anonymous totals** (`daily_counters`) are a third thing: no device ID, no IP, kept 400 days, and **not covered by the switch**. Turning usage data off stops everything per device (Analytics Engine points, `device_days`, the device's own client events and crash reports), but the server still counts, without any ID: downloads (file, `src`, country), update checks (version, country), sign-ins, registrations, pairing windows and results, session starts and ends (kind, platform), ICE requests, revokes, and the opt-out itself. The privacy page says so in its "Anonymous totals (always on)" section; keep the two in step.
 3. **Never collect content:** no screen pixels, keystrokes, clipboard, terminal input or output, window titles or file names. Every event uses an allowlist schema, so a new field needs a code change and review.
 
 ## Identity
@@ -42,6 +43,7 @@ Status: **built (2026-11-27)**: Worker endpoints, D1 tables, security log, block
   - Sign in with Apple link and unlink events
 
   It feeds automatic blocks (the existing `rate_limits`, plus a `blocked_networks` table for an IP range or ASN) and manual investigation.
+- **Automatic blocks count only what the caller alone can cause and an honest app doesn't:** a forged signature or challenge at sign-in, a wrong pairing invite (`HOSTILE_OUTCOMES` in `worker/src/security.ts`). More than 30 of those in an hour block the network for 24 hours. A missing or expired token never counts, and neither does a pairing the *host* rejected, so nobody can get someone else's address blocked. IPv6 is counted and blocked by /64, like the rate limits. A network that also signed a device in during the last two hours (`auth_ok_networks`: the address or /64 and a timestamp, nothing else, purged hourly) is shared with real users, so it is logged as skipped instead of blocked.
 - In product analytics the IP appears only truncated (IPv4 /24, IPv6 /48), and only if you want a "networks" view. By default it's left out.
 
 ## What gets collected
@@ -58,7 +60,7 @@ Status: **built (2026-11-27)**: Worker endpoints, D1 tables, security log, block
 | `ice_request` | whether TURN credentials were issued |
 | `revoke` | revoked device kicked or retried |
 | `download` | DMG or ZIP, version, `src`, country (from `/downloads/*`) |
-| `update_check` | appcast fetched: current version, from the User-Agent Sparkle sends. Shows version adoption |
+| `update_check` | appcast fetched: current version, from the User-Agent Sparkle sends. Shows version adoption. Anyone can send this request, so only versions in the published `releases.json` are counted by name; the rest are `other` (`unknown` without a Farhand User-Agent) |
 
 ### Client-side (new batched endpoint)
 
@@ -73,7 +75,7 @@ Status: **built (2026-11-27)**: Worker endpoints, D1 tables, security log, block
 | `error` | a fixed error code enum, never free text |
 | `metrickit` | crash, hang, CPU and disk-write diagnostics: exception type, signal, top frames. Both apps (iOS crashes also reach Xcode Organizer) |
 
-The apps queue events on disk, send at most once a minute plus on going to the background, and drop them after 7 days offline. The endpoint is `POST /api/v1/telemetry` (JSON, signed in with the device token, at most 50 events per batch and 64 KB per request, rate-limited per device). Events with an unknown name or field are rejected.
+The apps queue events on disk, send at most once a minute plus on going to the background, and drop them after 7 days offline. The server books an event's daily totals on today or yesterday whatever its timestamp says, adds at most 100 per `feature` event, and files versions that were never released under `other`, so a device can't rewrite past days or grow the table. The endpoint is `POST /api/v1/telemetry` (JSON, signed in with the device token, at most 50 events per batch and 64 KB per request, rate-limited per device). Events with an unknown name or field are rejected.
 
 ## Storage
 
@@ -82,9 +84,11 @@ The apps queue events on disk, send at most once a minute plus on going to the b
 | **Analytics Engine** dataset `farhand_events` | every event above, as `blobs` (event, platform, version, OS, country, region, ASN, path, reason…), `doubles` (ms, bytes, counts) and an `index` (`aid`). Queried with SQL | about 3 months (the platform's limit) |
 | **D1** `devices` (new columns) | `first_seen`, `last_seen`, `first_version`, `last_version`, `platform`, `os`, `country`, `src`. This keeps cohorts beyond 3 months | while the device exists; deleted when the device is deleted |
 | **D1** `device_days` | one row per active device per day (pseudonymous aid, platform, country, version): DAU/WAU/MAU, new devices, cohort retention | until the device is deleted |
-| **D1** `daily_counters` | anonymous daily totals: sessions by kind/path/network, onboarding steps, features, errors, downloads, update checks, and log-bucket histograms for first frame, RTT, fps and recovery (approximate p50/p95 without Analytics Engine queries) | permanent (no IDs) |
+| **D1** `daily_counters` | anonymous daily totals: sessions by kind/path/network, onboarding steps, features, errors, downloads, update checks, and log-bucket histograms for first frame, RTT, fps and recovery (approximate p50/p95 without Analytics Engine queries) | **400 days**, deleted by the cron (no IDs; always on, see Principles) |
 | **D1** `security_events` (new table) | `ts`, IP, `asn`, country, event, device ID (if known), outcome | **30 days**, deleted by the cron |
 | **D1** `blocked_networks` (new table) | IP or range or ASN, reason, until | manual |
+| **D1** `auth_ok_networks` | IPv4 address or IPv6 /64 that signed a device in, and when. Only shields that network from automatic blocks | 2 hours, deleted by the cron |
+| **D1** `users` | Apple's subject identifier per Sign in with Apple user. The email in the token is not stored | until the last device is unlinked (`DELETE /api/v1/auth/apple`) or the user is deleted (`DELETE /api/v1/account`) |
 
 ## Dashboard and alerts
 
@@ -99,7 +103,8 @@ The apps queue events on disk, send at most once a minute plus on going to the b
   - crash rate of a new version above its predecessor
   - relayed share or first-frame p95 jumping
   - a spike in pairing failures from one network
-  - TURN usage above 80 % of the free allowance
+  - TURN usage above 80 % of the free allowance (from bytes the apps report)
+  - TURN credentials issued today far above the previous week (the server's own count; neither sees real relayed bytes, so set a billing alert on the Cloudflare account as well)
   - 5xx errors above 1 %
 
 ## Privacy and legal

@@ -32,6 +32,12 @@ public enum DeviceID {
     }
 }
 
+/// A session id: 16 random bytes chosen by the client for each connection attempt, as 32
+/// lowercase hex digits (protocol README §5). Never empty: no message is "for any session".
+public enum SessionID {
+    public static func isValid(_ s: String) -> Bool { DeviceID.isValid(s) }
+}
+
 public enum Ed25519 {
     public static func verify(publicKey: Data, message: Data, signature: Data) -> Bool {
         guard publicKey.count == 32, signature.count == 64,
@@ -49,6 +55,9 @@ public enum PeerMessageError: Error, Equatable, CustomStringConvertible {
     case wrongRecipient
     case stale
     case replay
+    /// The sender has more unexpired messages on record than the replay cache keeps for
+    /// one device; a new one can't be told from a replay, so it is refused.
+    case rateLimited
 
     /// Matches the `error` strings used in protocol/test-vectors/peer-messages.json.
     public var code: String {
@@ -59,6 +68,7 @@ public enum PeerMessageError: Error, Equatable, CustomStringConvertible {
         case .wrongRecipient: "wrong_recipient"
         case .stale: "stale"
         case .replay: "replay"
+        case .rateLimited: "rate_limited"
         }
     }
 
@@ -93,13 +103,54 @@ public enum PeerMessages {
 
 /// Verifies incoming SignedPeerMessages exactly as protocol README §5 requires.
 /// Keeps a replay cache of (sender, nonce) for twice the clock-skew window.
+///
+/// The cache is bounded per sender (security review F-19): an entry leaves when it is
+/// older than the window, and a sender whose share is full is refused (`rateLimited`)
+/// rather than letting older nonces be forgotten, which would let them be replayed.
 public final class PeerMessageVerifier: @unchecked Sendable {
-    private let receiverID: String
-    private let lock = NSLock()
-    private var seen: [String: UInt64] = [:]
+    /// Nonces remembered per sender (the Worker lets a socket send 20 frames a second,
+    /// so an honest peer stays far below this in the 240 s an entry lives).
+    public static let maxNoncesPerSender = 1024
+    /// Senders remembered at once. Only verified, paired senders get an entry.
+    static let maxSenders = 256
+    static let retentionMs = 2 * PeerMessages.maxClockSkewMs
 
-    public init(receiverID: String) {
+    private struct Seen {
+        var nonces: Set<Data> = []
+        /// Oldest first, from `head`.
+        var order: [(nonce: Data, at: UInt64)] = []
+        var head = 0
+
+        var isEmpty: Bool { nonces.isEmpty }
+
+        mutating func prune(before cutoff: UInt64) {
+            while head < order.count, order[head].at < cutoff {
+                nonces.remove(order[head].nonce)
+                head += 1
+            }
+            if head > 256 { order.removeFirst(head); head = 0 }
+        }
+
+        mutating func insert(_ nonce: Data, at: UInt64) {
+            nonces.insert(nonce)
+            order.append((nonce, at))
+        }
+    }
+
+    private let receiverID: String
+    private let notBeforeMs: UInt64?
+    private let lock = NSLock()
+    private var seen: [String: Seen] = [:]
+
+    /// - Parameter notBeforeMs: when this verifier's replay cache began (a host passes its
+    ///   start time). The cache is only in memory, so a message signed before that could
+    ///   have been accepted by the previous process and is refused as `stale`: an offer
+    ///   captured before a restart can't be replayed after it. A message a peer creates
+    ///   after the restart passes (by its own clock: a client whose clock runs behind the
+    ///   host's is refused for that long after the host starts, then retries).
+    public init(receiverID: String, notBeforeMs: UInt64? = nil) {
         self.receiverID = receiverID
+        self.notBeforeMs = notBeforeMs
     }
 
     /// - Parameter trustedKey: returns the stored Ed25519 key for a paired device id, or nil.
@@ -114,18 +165,30 @@ public final class PeerMessageVerifier: @unchecked Sendable {
         guard body.toDeviceID == receiverID else { return .failure(.wrongRecipient) }
         let skew = body.timestampMs > nowMs ? body.timestampMs - nowMs : nowMs - body.timestampMs
         guard skew <= PeerMessages.maxClockSkewMs else { return .failure(.stale) }
+        if let notBeforeMs, body.timestampMs < notBeforeMs { return .failure(.stale) }
         guard body.nonce.count == 16 else { return .failure(.malformed) }
-        let cacheKey = "\(body.fromDeviceID):\(body.nonce.hex)"
         lock.lock()
         defer { lock.unlock() }
-        if seen[cacheKey] != nil { return .failure(.replay) }
-        seen[cacheKey] = nowMs
-        if seen.count > 4096 {
-            let cutoff = nowMs &- 2 * PeerMessages.maxClockSkewMs
-            seen = seen.filter { $0.value >= cutoff }
+        let cutoff = nowMs > Self.retentionMs ? nowMs - Self.retentionMs : 0
+        var mine = seen[body.fromDeviceID] ?? Seen()
+        mine.prune(before: cutoff)
+        defer { seen[body.fromDeviceID] = mine.isEmpty ? nil : mine }
+        if mine.nonces.contains(body.nonce) { return .failure(.replay) }
+        guard mine.nonces.count < Self.maxNoncesPerSender else { return .failure(.rateLimited) }
+        if mine.isEmpty, seen[body.fromDeviceID] == nil, seen.count >= Self.maxSenders {
+            // Room for a new sender only once others' entries have expired.
+            for id in Array(seen.keys) {
+                seen[id]?.prune(before: cutoff)
+                if seen[id]?.isEmpty == true { seen[id] = nil }
+            }
+            guard seen.count < Self.maxSenders else { return .failure(.rateLimited) }
         }
+        mine.insert(body.nonce, at: nowMs)
         return .success(body)
     }
+
+    /// Entries held right now (tests).
+    var cachedNonceCount: Int { lock.withLock { seen.values.reduce(0) { $0 + $1.nonces.count } } }
 }
 
 public enum Clock {
@@ -171,6 +234,38 @@ public enum PairingCrypto {
         }
         guard body.hostDeviceID == hostDeviceID else { throw PairingError.wrongHost }
         return body
+    }
+
+    /// What binds a PairChallenge and a PairResult to one request (F-17): SHA-256 of the
+    /// signed PairRequest body, which holds the client's keys, nonce and timestamp.
+    public static func requestHash(_ requestBody: Data) -> Data {
+        Data(SHA256.hash(data: requestBody))
+    }
+
+    /// How a host-signed challenge or result relates to the ceremony this client started.
+    public enum Ceremony: Equatable, Sendable {
+        /// It names this ceremony.
+        case bound
+        /// It names none, and the host's invite didn't promise to (a host before 0.1.11).
+        case unbound
+        /// It names another ceremony (a replay), or names none although the invite said
+        /// this host binds (the binding was stripped): ignore it.
+        case foreign
+    }
+
+    /// - Parameters:
+    ///   - requestHash, hostNonce: from the signed body (`hostNonce` nil for a challenge,
+    ///     whose own nonce is what it introduces).
+    ///   - expectedHostNonce: the nonce of the challenge this client accepted.
+    ///   - hostBinds: the invite said so (`b=1`): read from the QR, so no server can strip it.
+    public static func ceremony(requestHash: Data, hostNonce: Data? = nil, expectedRequestHash: Data,
+                                expectedHostNonce: Data? = nil, hostBinds: Bool) -> Ceremony {
+        if requestHash.isEmpty && (hostNonce ?? Data()).isEmpty { return hostBinds ? .foreign : .unbound }
+        guard constantTimeEqual(requestHash, expectedRequestHash) else { return .foreign }
+        if let hostNonce {
+            guard let expectedHostNonce, constantTimeEqual(hostNonce, expectedHostNonce) else { return .foreign }
+        }
+        return .bound
     }
 
     public static func signChallenge(_ body: FHPairChallengeBody, identity: DeviceIdentity) throws -> FHPairChallenge {

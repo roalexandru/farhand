@@ -40,6 +40,18 @@ for (const c of pm.cases) {
   }
 }
 {
+  const valid = (s) => /^[0-9a-f]{32}$/.test(s);
+  for (const s of pm.session_ids.valid) check(`peer/session_id/valid/${s}`, valid(s));
+  for (const s of pm.session_ids.invalid) check(`peer/session_id/invalid/${s || "empty"}`, !valid(s));
+  // A host's replay cache starts when the host does: nothing signed before that is accepted.
+  const c = pm.cases.find((x) => x.name === pm.restart_case.case);
+  const trusted = new Map(Object.entries(c.trusted_keys).map(([id, h]) => [id, fh.unhex(h)]));
+  for (const r of pm.restart_case.cases) {
+    const v = fh.verifyPeerMessage(fh.unhex(c.signed_peer_message_hex), { receiverId: c.receiver_device_id, trusted, nowMs: c.verify_at_ms, notBeforeMs: r.host_started_ms });
+    check(`peer/restart/${r.host_started_ms}`, (v.ok ? "valid" : v.error) === r.expected, JSON.stringify(v.error ?? ""));
+  }
+}
+{
   const c = pm.cases.find((x) => x.name === pm.replay_case.case);
   const trusted = new Map(Object.entries(c.trusted_keys).map(([id, h]) => [id, fh.unhex(h)]));
   const seen = new Set();
@@ -55,6 +67,15 @@ const pr = load("pairing.json");
   check("pairing/invite/host_id", inv.hostDeviceId === byName.host.device_id);
   check("pairing/invite/secret", fh.hex(inv.inviteSecret) === pr.invite.invite_secret_hex);
   check("pairing/invite/keys", fh.hex(inv.hostEdPub) === byName.host.ed25519_public_hex && fh.hex(inv.hostXPub) === byName.host.x25519_public_hex);
+  check("pairing/invite/binds", inv.bindsCeremony === pr.invite.binds_ceremony);
+  const legacy = fh.inviteFromUrl(pr.invite.legacy_url);
+  check("pairing/invite/legacy", legacy.bindsCeremony === false && legacy.hostDeviceId === inv.hostDeviceId && fh.hex(legacy.inviteSecret) === pr.invite.invite_secret_hex);
+  check("pairing/invite/case_insensitive", fh.inviteFromUrl(pr.invite.case_insensitive_url).hostDeviceId === inv.hostDeviceId);
+  for (const bad of pr.invite.invalid) {
+    let error = "accepted";
+    try { fh.inviteFromUrl(bad.url); } catch (e) { error = e.message; }
+    check(`pairing/invite/invalid/${bad.name}`, error === bad.error, `${error} != ${bad.error}`);
+  }
   const body = fh.verifyPairRequest(fh.unhex(pr.pair_request.wire_hex), inv.inviteSecret, inv.hostDeviceId);
   check("pairing/request/decoded", JSON.stringify(toJson(PairRequestBodySchema, body)) === JSON.stringify(pr.pair_request.decoded_body));
   let threw = "";
@@ -73,6 +94,16 @@ const pr = load("pairing.json");
   const res = fromBinary(PairResultSchema, fh.unhex(pr.pair_result.wire_hex));
   check("pairing/result/sig", fh.ed25519Verify(inv.hostEdPub, fh.domainSeparated(fh.DOMAIN.pairResult, res.body), res.signature));
   check("pairing/result/approved", fromBinary(PairResultBodySchema, res.body).approved === true);
+
+  // Challenge and result must belong to the ceremony the client started.
+  const requestBody = fh.unhex(pr.pair_request.body_hex);
+  check("pairing/ceremony/request_hash", fh.hex(fh.pairRequestHash(requestBody)) === pr.ceremony.request_hash_hex);
+  for (const c of pr.ceremony.cases) {
+    const opts = { hostEdPub: inv.hostEdPub, hostDeviceId: inv.hostDeviceId, clientDeviceId: byName.client.device_id, requestBody,
+      hostNonce: fh.unhex(pr.ceremony.host_nonce_hex), hostBinds: c.host_binds };
+    const r = c.kind === "challenge" ? fh.verifyPairChallenge(fh.unhex(c.wire_hex), opts) : fh.verifyPairResult(fh.unhex(c.wire_hex), opts);
+    check(`pairing/ceremony/${c.name}`, r.ok === c.expected.valid && (r.ok || r.error === c.expected.error), JSON.stringify(r.error ?? ""));
+  }
 
   const client = fh.deviceKeysFromSeeds(fh.unhex(byName.client.ed25519_seed_hex), fh.unhex(byName.client.x25519_private_hex));
   const shared = fh.x25519Shared(client.xPrivate, inv.hostXPub);

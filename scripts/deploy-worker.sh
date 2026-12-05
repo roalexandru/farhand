@@ -3,31 +3,80 @@
 # - Creates the D1 database once and writes its id into wrangler.jsonc.
 # - farhand.pmnotes.ai is a Workers custom domain: deploy creates its DNS record + cert.
 # - Generates TOKEN_SECRET and TELEMETRY_SALT if they aren't set. TURN secrets are optional (STUN-only without them).
-# Safe to re-run.
+# Order: tests, then secrets (an existing Worker), schema, deploy. Nothing remote changes
+# before the tests pass. Safe to re-run.
+#
+#   scripts/deploy-worker.sh                 # update
+#   FIRST_DEPLOY=1 scripts/deploy-worker.sh  # the Worker doesn't exist yet
+#   SET_TURN=1 scripts/deploy-worker.sh      # asks for the TURN key id and API token (not echoed)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/worker"
-WR="npx wrangler"
-$WR whoami >/dev/null 2>&1 || { echo "Run: cd worker && npx wrangler login"; exit 1; }
+# Dependencies exactly as locked, and wrangler only from them: `npx wrangler` on a checkout
+# without node_modules would fetch whatever is newest and run it with the Cloudflare login.
+npm ci --silent
+WR="npx --no-install wrangler"
+$WR whoami >/dev/null 2>&1 || { echo "Run: cd worker && npx --no-install wrangler login"; exit 1; }
 
 d1_id() {
   $WR d1 list --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const db=JSON.parse(s).find(d=>d.name==="farhand");process.stdout.write(db?db.uuid:"")}catch{}})'
 }
 
-echo "1/5 D1 database"
+echo "1/5 Tests"
+# Without the TURN variables: a test run has no business seeing a production token.
+env -u TURN_KEY_ID -u TURN_KEY_API_TOKEN npx --no-install vitest run --reporter=dot
+
+echo "2/5 Secrets"
+# A failed listing must never read as "no secrets": generating a new TOKEN_SECRET signs every
+# device out, and a new TELEMETRY_SALT unlinks all past product data for good.
+WORKER_EXISTS=1
+if ! have=$($WR secret list --format json 2>/dev/null) \
+   || ! printf '%s' "$have" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.exit(Array.isArray(JSON.parse(s))?0:1))' 2>/dev/null; then
+  if [ "${FIRST_DEPLOY:-}" = 1 ]; then
+    WORKER_EXISTS=0; have="[]"
+    echo "    no Worker yet: secrets are set after the first deploy"
+  else
+    echo "    Couldn't list the Worker's secrets (network, login, or the Worker doesn't exist)."
+    echo "    Nothing was changed. For the very first deploy run: FIRST_DEPLOY=1 $0"
+    exit 1
+  fi
+fi
+has_secret() { printf '%s' "$have" | grep -q "\"$1\""; }
+put_secrets() {
+  if ! has_secret TOKEN_SECRET; then
+    openssl rand -base64 48 | tr -d '\n' | $WR secret put TOKEN_SECRET
+    echo "    TOKEN_SECRET generated"
+  fi
+  # Pseudonymous analytics ids (docs/telemetry.md). Rotating it unlinks all past product data.
+  if ! has_secret TELEMETRY_SALT; then
+    openssl rand -base64 48 | tr -d '\n' | $WR secret put TELEMETRY_SALT
+    echo "    TELEMETRY_SALT generated"
+  fi
+  local s v
+  for s in TURN_KEY_ID TURN_KEY_API_TOKEN; do
+    v="${!s:-}"
+    if [ "${SET_TURN:-}" = 1 ] && [ -z "$v" ]; then
+      # Typed here rather than passed as VAR=… on the command line, which shell history keeps.
+      read -r -s -p "    $s: " v </dev/tty; echo
+    fi
+    if [ -n "$v" ] && { [ "${SET_TURN:-}" = 1 ] || ! has_secret "$s"; }; then
+      printf '%s' "$v" | $WR secret put "$s"; echo "    $s set"
+    elif ! has_secret "$s"; then
+      echo "    $s not set: sessions use STUN only (no TURN relay). See docs/setup.md §1 step 3."
+    fi
+  done
+}
+[ "$WORKER_EXISTS" = 1 ] && put_secrets
+
+echo "3/5 D1 database"
 if grep -q '00000000-0000-0000-0000-000000000000' wrangler.jsonc; then
   id=$(d1_id)
   if [ -z "$id" ]; then $WR d1 create farhand >/dev/null; id=$(d1_id); fi
-  [ -n "$id" ] || { echo "Couldn't create or find the farhand D1 database"; exit 1; }
+  [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || { echo "Couldn't create or find the farhand D1 database"; exit 1; }
   sed -i '' "s/00000000-0000-0000-0000-000000000000/$id/" wrangler.jsonc
 fi
 echo "    farhand = $(grep -o '"database_id": "[^"]*"' wrangler.jsonc | cut -d'"' -f4)"
-
-echo "2/5 Schema"
 $WR d1 migrations apply farhand --remote
-
-echo "3/5 Tests"
-npx vitest run --reporter=dot
 
 echo "4/5 Deploy"
 # Once a Sparkle feed is live, deploying a config without the UPDATES bucket would 404
@@ -42,23 +91,8 @@ if ! grep -Eq '^[[:space:]]*"r2_buckets"' wrangler.jsonc; then
 fi
 $WR deploy
 
-echo "5/5 Secrets"
-have=$($WR secret list --format json 2>/dev/null || echo "[]")
-if ! echo "$have" | grep -q '"TOKEN_SECRET"'; then
-  openssl rand -base64 48 | tr -d '\n' | $WR secret put TOKEN_SECRET
-  echo "    TOKEN_SECRET generated"
-fi
-# Pseudonymous analytics ids (docs/telemetry.md). Rotating it unlinks all past product data.
-if ! echo "$have" | grep -q '"TELEMETRY_SALT"'; then
-  openssl rand -base64 48 | tr -d '\n' | $WR secret put TELEMETRY_SALT
-  echo "    TELEMETRY_SALT generated"
-fi
-for s in TURN_KEY_ID TURN_KEY_API_TOKEN; do
-  if ! echo "$have" | grep -q "\"$s\""; then
-    if [ -n "${!s:-}" ]; then printf '%s' "${!s}" | $WR secret put "$s"; echo "    $s set from environment"
-    else echo "    $s not set: sessions use STUN only (no TURN relay). See docs/setup.md §1 step 3."; fi
-  fi
-done
+echo "5/5 Secrets (first deploy)"
+if [ "$WORKER_EXISTS" = 0 ]; then put_secrets; else echo "    already set"; fi
 
 echo "Smoke test"
 for i in $(seq 1 30); do

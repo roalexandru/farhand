@@ -53,13 +53,26 @@ public enum Channel {
         return c
     }
 
-    /// Types `password` into the host's lock screen and presses Return: one TextInput per
+    /// Unlock for a host without `HostFeatures.unlock` (0.1.10 and older): one TextInput per
     /// character (layout-independent, and a secure field takes them one by one), then the
-    /// Return key. The messages travel only over the session's encrypted data channel;
-    /// nothing keeps or logs them.
+    /// Return key. Such a host types it wherever the focus is, so the client sends it only
+    /// while the host reports its lock screen. A host with `HostFeatures.unlock` gets
+    /// `unlockMessage` instead and makes that check itself. Nothing keeps or logs either.
     public static func unlock(password: String) -> [FHChannelMessage] {
         password.prefix(ChannelLimits.maxTextUTF16).map { text(String($0)) }
             + [key(usage: 0x28, down: true, modifiers: 0), key(usage: 0x28, down: false, modifiers: 0)]
+    }
+
+    /// The Unlock message: the host types `password` and Return only while it shows its
+    /// lock screen, and drops it otherwise. Nil when the password is empty or over
+    /// `maxUnlockUTF16` (a cut password would be a wrong one).
+    public static func unlockMessage(password: String) -> FHChannelMessage? {
+        guard !password.isEmpty, password.utf16.count <= ChannelLimits.maxUnlockUTF16 else { return nil }
+        var u = FHUnlock()
+        u.password = password
+        var c = FHChannelMessage()
+        c.unlock = u
+        return c
     }
 
     /// Types pasted text into the host's focused app: each line as TextInput (split under
@@ -264,6 +277,8 @@ public enum ChannelLimits {
     /// Pasted text the client types out as key events (`Channel.paste`); longer text goes
     /// on the clipboard instead.
     public static let maxPasteUTF16 = 64 * 1024
+    /// Longest password in an Unlock message.
+    public static let maxUnlockUTF16 = 1024
     /// Clipboard text, in UTF-8 bytes (what goes on the wire), with room for the message
     /// framing under maxMessageBytes.
     public static let maxClipboardUTF8 = 240 * 1024
@@ -312,6 +327,9 @@ public enum ChannelValidator {
             guard !t.text.isEmpty else { return nil }
             t.text = truncateUTF16(t.text, max: ChannelLimits.maxTextUTF16)
             out.text = t
+        case .unlock(let u)?:
+            // A cut password is a wrong password: drop it whole.
+            guard !u.password.isEmpty, u.password.utf16.count <= ChannelLimits.maxUnlockUTF16 else { return nil }
         case .clipboard(let c)?:
             // A truncated clipboard would paste something the user never copied: drop it.
             guard ChannelLimits.clipboardFits(c.text) else { return nil }

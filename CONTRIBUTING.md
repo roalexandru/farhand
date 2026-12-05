@@ -40,3 +40,11 @@ The end-to-end suite (`scripts/e2e-vm.sh`) drives the real Mac app inside a loca
 - Keep each pull request to one change, with a description of what changed and how you tested it.
 - Include screenshots for UI changes, in light and dark mode.
 - Write commit messages that say what the change does for the user, in the imperative.
+
+## For maintainers: reviewing a pull request
+
+`scripts/test-all.sh` runs the code it tests: npm scripts, test files, Swift packages, build settings and the scripts themselves. On a contributor's branch that is the contributor's code, running as you.
+
+- **Read the diff before running anything**, above all changes under `scripts/`, `apple/project.yml`, `package.json`, the lockfiles, `Package.swift`, `Package.resolved`, test configuration and `.gitleaks.toml`.
+- **Never run a pull request's code under the account that can release.** That account reaches the signing certificate, the update-signing key and the Cloudflare login. Use the test VM, a separate macOS user or a machine with none of them.
+- Releases are cut only from `main` as pushed. `release-mac.sh` and `release-ios.sh` refuse anything else.

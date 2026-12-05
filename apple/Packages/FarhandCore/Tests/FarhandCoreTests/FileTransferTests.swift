@@ -66,9 +66,23 @@ final class FileTransferLoopbackTests: LoopbackHarness {
         return url
     }
 
+    /// The owner's "Share clipboard with devices" for these sessions (on, as by default).
+    let clipboard = FakeClipboard()
+
+    override func setUp() {
+        super.setUp()
+        HostService.fileRequestInterval = 0   // the tests ask several times in a row
+    }
+
+    override func tearDown() {
+        HostService.fileRequestInterval = 1
+        super.tearDown()
+    }
+
     func liveRig(files: FakeFiles) -> Rig {
         let rig = makeRig()
         rig.host.files = files
+        rig.host.clipboard = clipboard
         let clientDir = FileManager.default.temporaryDirectory.appendingPathComponent("farhand-client-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: clientDir, withIntermediateDirectories: true)
         rig.client.incomingDirectory = clientDir
@@ -120,6 +134,15 @@ final class FileTransferLoopbackTests: LoopbackHarness {
         XCTAssertEqual(got.lastPathComponent, "from mac.pdf")
         XCTAssertEqual(try Data(contentsOf: got), try Data(contentsOf: fromMac))
 
+        // Host -> client: several copied files, one answer. Each offer after the first is
+        // accepted as the next file of that answer.
+        let one = try tempFile("one.bin", bytes: 150_000), two = try tempFile("two.bin", bytes: 90_000)
+        files.lock.withLock { files.copied = .files([one, two]) }
+        rig.client.requestHostClipboard()
+        waitUntil(10, "client received both") {
+            rig.clientRec.events.filter { if case .receivedFile = $0 { true } else { false } }.count == 3
+        }
+
         // Host -> client: a copied image goes to the clipboard, text as Clipboard.
         let png = Data([0x89, 0x50, 0x4E, 0x47] + [UInt8](repeating: 7, count: 100_000))
         files.lock.withLock { files.copied = .image(png, mimeType: "image/png") }
@@ -148,7 +171,8 @@ final class FileTransferLoopbackTests: LoopbackHarness {
     }
 
     func testResolutionRequestsReachTheHostOnlyWhenAllowed() throws {
-        let rig = liveRig(files: FakeFiles())
+        let files = FakeFiles()   // held here: the host keeps its providers weakly
+        let rig = liveRig(files: files)
         waitUntil(3, "features") { self.features(rig) != nil }
         XCTAssertEqual(features(rig)?.resolution, true)
         var mode = FHDisplayMode()

@@ -19,8 +19,9 @@ message SignedPeerMessage {
 message PeerMessageBody {
   string from_device_id = 1;
   string to_device_id = 2;
-  // Random 16-byte session id chosen by the client for each connection attempt,
-  // hex-encoded. All messages of one session carry the same value.
+  // Random 16-byte session id chosen by the client for each connection attempt, as 32
+  // lowercase hex digits. All messages of one session carry the same value; receivers
+  // drop any other form, and a client drops messages for a session it didn't start.
   string session_id = 3;
   // Sender wall clock, Unix milliseconds. Receivers reject |now - ts| > 120 s.
   uint64 timestamp_ms = 4;

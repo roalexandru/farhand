@@ -14,6 +14,7 @@ import { PairResultBodySchema } from "./gen/farhand/v1/pairing_pb";
 import { setOnline, touchDevice } from "./db";
 import { bumpCounters, counter, platformName, serverEvent, type GeoMeta, type ProductCtx } from "./analytics";
 import { securityLog } from "./security";
+import { DEVICE_ID_RE } from "./crypto";
 
 export const HEARTBEAT_TIMEOUT_MS = 60_000;
 export const SWEEP_INTERVAL_MS = 30_000;
@@ -47,6 +48,30 @@ export const CLOSE_RATE_LIMITED = 4008;
 export const CLOSE_UNSUPPORTED_DATA = 1003;
 /** Join header carrying the pairing-window token (hex), protocol README §3/§4. */
 export const WINDOW_HEADER = "X-Farhand-Window";
+/**
+ * Shortest pairing-window token a host may open a window with. Every released host sends
+ * 16 bytes (PairingInvite.windowToken: SHA-256 of the invite secret, truncated); a
+ * shorter one would be guessable.
+ */
+export const MIN_WINDOW_TOKEN_BYTES = 16;
+/**
+ * Session telemetry caps (security review W2). A paired client chooses the session ids
+ * it sends, and each new one used to cost a stored mark and two D1 writes. Marks per
+ * room: a host runs one screen session and a few terminals at a time. Counted offers
+ * per device: a token bucket, a short burst (ending a session and starting the next)
+ * then one every few seconds, kept across reconnects like the frame bucket. Past
+ * either, the frame is still relayed, only not counted.
+ */
+export const MAX_SESSION_MARKS = 8;
+export const OFFER_COUNT_BURST = 3;
+export const OFFER_COUNT_INTERVAL_MS = 5_000;
+/** At the cap, the oldest mark makes room once it is this old (its end message never came). */
+export const SESSION_MARK_EVICT_MS = 2 * 3600 * 1000;
+
+/** The answer to a guest that may not join: no pairing, and no open window it holds the invite to. */
+export function notPaired(): Response {
+  return new Response(JSON.stringify({ error: "not_paired" }), { status: 403 });
+}
 
 interface Attachment {
   deviceId: string;
@@ -68,6 +93,9 @@ interface Attachment {
   geo?: GeoMeta;
   /** Client IP, kept only for the security log (pairing failures). */
   ip?: string;
+  /** Bucket for counted session offers: tokens left and when they were last refilled (ms). */
+  offerTokens?: number;
+  offerAt?: number;
 }
 
 /** Who a telemetry record is about. */
@@ -87,6 +115,8 @@ interface RateState {
   refilledAt: number;
   violations: number;
   violationsAt: number;
+  offerTokens?: number;
+  offerAt?: number;
 }
 
 /** Storage-key prefix for per-device, per-window guest counters (cleared when a window opens or closes). */
@@ -111,7 +141,7 @@ export class HostRoom extends DurableObject<Env> {
         return this.accept(req);
       case "/kick": {
         const { deviceId, reason } = (await req.json()) as { deviceId: string; reason: KickReason };
-        const n = this.kick(deviceId, reason);
+        const n = await this.kick(deviceId, reason);
         return Response.json({ kicked: n });
       }
       case "/state":
@@ -157,15 +187,17 @@ export class HostRoom extends DurableObject<Env> {
     if (role === Role.PAIRING_GUEST) {
       // A closed window and a wrong or missing window token get the same answer, so a
       // device without the invite can neither join nor tell whether a window is open (F-24).
-      const denied = () => new Response(JSON.stringify({ error: "not_paired" }), { status: 403 });
-      const open = (await this.pairingUntil()) > now;
-      if (!open) return denied();
-      const expected = (await this.ctx.storage.get<string>("windowToken")) ?? "";
+      // The same work too: both keys are read and compared either way, and a wrong token
+      // is recorded after the answer has gone, so the timing doesn't tell them apart.
+      const w = await this.ctx.storage.get<number | string>(["pairingUntil", "windowToken"]);
+      const open = ((w.get("pairingUntil") as number | undefined) ?? 0) > now;
+      const expected = (w.get("windowToken") as string | undefined) ?? "";
       // A window always has a token (the host refuses to open one without); an empty one
       // admits nobody rather than everybody.
-      if (!expected || !timingSafeEqualHex(req.headers.get(WINDOW_HEADER) ?? "", expected)) {
-        await this.pairFailed(subject, "bad_window");
-        return denied();
+      const matches = timingSafeEqualHex(req.headers.get(WINDOW_HEADER) ?? "", expected) && !!expected;
+      if (!open || !matches) {
+        if (open) this.ctx.waitUntil(this.pairFailed(subject, "bad_window"));
+        return notPaired();
       }
       // Per device and window, so reconnecting doesn't reset the allowance (F-09).
       const joins = ((await this.ctx.storage.get<number>(`${WINDOW_PREFIX}j:${deviceId}`)) ?? 0) + 1;
@@ -189,9 +221,12 @@ export class HostRoom extends DurableObject<Env> {
     // A device reconnecting replaces its previous socket, and inherits its rate state.
     let rate = (await this.ctx.storage.get<RateState>(`rate:${deviceId}`)) ?? null;
     for (const old of this.ctx.getWebSockets(deviceId)) {
-      rate = worstRate(rate, rateOf(this.att(old)));
+      const oldAtt = this.att(old);
+      rate = worstRate(rate, rateOf(oldAtt));
       this.sendFrame(old, { case: "kick", value: { reason: KickReason.REPLACED } });
       try { old.close(4001, "replaced"); } catch { /* already closed */ }
+      // Its close can take a while to complete; nothing it still sends is handled.
+      this.markGone(old, oldAtt);
     }
 
     const pair = new WebSocketPair();
@@ -200,7 +235,7 @@ export class HostRoom extends DurableObject<Env> {
       deviceId, role, name, platform, connectedAt: now, lastActivity: now,
       tokens: rate?.tokens ?? FRAME_BURST, refilledAt: rate?.refilledAt ?? now,
       violations: rate?.violations ?? 0, violationsAt: rate?.violationsAt ?? now,
-      tele: subject.tele, geo: subject.geo, ip: subject.ip,
+      tele: subject.tele, geo: subject.geo, ip: subject.ip, offerTokens: rate?.offerTokens, offerAt: rate?.offerAt,
     };
     this.ctx.acceptWebSocket(serverEnd, [deviceId, `role:${role}`]);
     serverEnd.serializeAttachment(att);
@@ -236,6 +271,9 @@ export class HostRoom extends DurableObject<Env> {
   // ---------------- WebSocket events ----------------
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const att = this.att(ws);
+    // Kicked, revoked, replaced or closed for flooding: we closed it, but the peer can
+    // keep sending until its side of the close arrives. None of that is handled.
+    if (att.gone) return;
     const now = Date.now();
     att.lastActivity = now;
     if (typeof message === "string") {
@@ -275,7 +313,7 @@ export class HostRoom extends DurableObject<Env> {
           (att.role === Role.HOST && targetAtt.role === Role.CLIENT);
         if (!allowed) return this.error(ws, 403, "relay target not allowed");
         this.sendFrame(target, { case: "relay", value: { toDeviceId: to, fromDeviceId: att.deviceId, payload: frame.kind.value.payload } });
-        await this.observeRelay(att, targetAtt, frame.kind.value.payload);
+        await this.observeRelay(ws, att, targetAtt, frame.kind.value.payload);
         return;
       }
       case "pairing": {
@@ -308,6 +346,8 @@ export class HostRoom extends DurableObject<Env> {
           if (r !== Role.PAIRING_GUEST && r !== Role.CLIENT) return this.error(ws, 403, "not a guest");
           this.sendFrame(target, { case: "pairing", value: { toDeviceId: v.toDeviceId, fromDeviceId: att.deviceId, message: v.message } });
           // A rejected pairing (wrong 6-digit code, or the user declined) is a pairing failure.
+          // It is the host's verdict, so it is logged against the guest but never counts
+          // toward blocking the guest's address (security.ts HOSTILE_OUTCOMES).
           if (v.message?.kind.case === "result") {
             let approved = true;
             try { approved = fromBinary(PairResultBodySchema, v.message.kind.value.body).approved; } catch { /* unreadable: not ours to judge */ }
@@ -322,7 +362,7 @@ export class HostRoom extends DurableObject<Env> {
         if (att.role !== Role.HOST) return this.error(ws, 403, "host only");
         const ttl = Math.min(frame.kind.value.ttlSeconds, MAX_PAIRING_TTL_S);
         const token = hexOf(frame.kind.value.windowToken);
-        if (ttl > 0 && !token) return this.error(ws, 400, "pairing window needs a token");
+        if (ttl > 0 && token.length < MIN_WINDOW_TOKEN_BYTES * 2) return this.error(ws, 400, "pairing window needs a token");
         if (ttl > 0) {
           const previous = (await this.ctx.storage.get<string>("windowToken")) ?? "";
           const wasOpen = (await this.pairingUntil()) > now;
@@ -337,7 +377,7 @@ export class HostRoom extends DurableObject<Env> {
             serverEvent(this.env, "pair_window_opened", att.tele ?? null, att.geo ?? null, [], [ttl]);
           }
           // Guests admitted under another invite don't hold slots in this one.
-          if (previous !== token) for (const g of this.socketsFor(Role.PAIRING_GUEST)) this.closeWith(g, KickReason.PAIRING_CLOSED);
+          if (previous !== token) for (const g of this.socketsFor(Role.PAIRING_GUEST)) await this.closeWith(g, KickReason.PAIRING_CLOSED);
           await this.ensureAlarm();
         } else {
           await this.closeWindow();
@@ -363,11 +403,10 @@ export class HostRoom extends DurableObject<Env> {
     // A socket whose peer vanished can sit half-closed in getWebSockets() for a long
     // time. Handle it once; re-handling would keep stamping last_seen with "now".
     if (att.gone) return;
-    att.gone = true;
-    try { ws.serializeAttachment(att); } catch { /* closed sockets may refuse */ }
+    this.markGone(ws, att);
     await this.saveRate(att);
     // Another live socket for the same device (replacement) means it's still present.
-    const stillHere = this.ctx.getWebSockets(att.deviceId).some((s) => s !== ws && s.readyState === WebSocket.OPEN);
+    const stillHere = this.ctx.getWebSockets(att.deviceId).some((s) => s !== ws && s.readyState === WebSocket.OPEN && !this.att(s).gone);
     if (stillHere) return;
     this.broadcastPresence(att, false, ws);
     if (att.role === Role.HOST) await setOnline(this.env.DB, att.deviceId, false, lastSeen);
@@ -396,6 +435,11 @@ export class HostRoom extends DurableObject<Env> {
     if (this.ctx.getWebSockets().some((ws) => !this.att(ws).gone)) await this.ctx.storage.setAlarm(now + SWEEP_INTERVAL_MS);
   }
 
+  private markGone(ws: WebSocket, att: Attachment) {
+    att.gone = true;
+    try { ws.serializeAttachment(att); } catch { /* closed sockets may refuse */ }
+  }
+
   private async ensureAlarm() {
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + SWEEP_INTERVAL_MS);
   }
@@ -407,7 +451,7 @@ export class HostRoom extends DurableObject<Env> {
    * offer of a session id (not an ICE restart) is a session start; the first end message
    * for it is the end.
    */
-  private async observeRelay(from: Attachment, to: Attachment, payload: Uint8Array) {
+  private async observeRelay(ws: WebSocket, from: Attachment, to: Attachment, payload: Uint8Array) {
     let body;
     try {
       body = fromBinary(PeerMessageBodySchema, fromBinary(SignedPeerMessageSchema, payload).body);
@@ -422,7 +466,13 @@ export class HostRoom extends DurableObject<Env> {
       const k = body.kind;
       if (from.tele?.test) return; // test runs aren't sessions
       if (k.case === "offer" && !k.value.iceRestart && from.role === Role.CLIENT) {
+        const tokens = Math.min(OFFER_COUNT_BURST, (from.offerTokens ?? OFFER_COUNT_BURST) + (now - (from.offerAt ?? now)) / OFFER_COUNT_INTERVAL_MS);
+        if (tokens < 1) return;
         if (await this.ctx.storage.get(key)) return;
+        if (!(await this.roomForMark(now))) return;
+        from.offerTokens = tokens - 1;
+        from.offerAt = now;
+        ws.serializeAttachment(from);
         const kind = k.value.options?.terminalOnly ? "terminal" : "screen";
         await this.ctx.storage.put(key, { start: now, kind } satisfies SessionMark);
         const platform = from.tele?.platform ?? platformName(from.platform);
@@ -445,6 +495,16 @@ export class HostRoom extends DurableObject<Env> {
     } catch (e) {
       console.error("session telemetry failed", e);
     }
+  }
+
+  /** Whether a new session mark fits under MAX_SESSION_MARKS, evicting the oldest if it is old enough. */
+  private async roomForMark(now: number): Promise<boolean> {
+    const marks = [...(await this.ctx.storage.list<SessionMark>({ prefix: SESSION_PREFIX, limit: MAX_SESSION_MARKS + 1 }))];
+    if (marks.length < MAX_SESSION_MARKS) return true;
+    const [oldestKey, oldest] = marks.reduce((a, b) => ((b[1]?.start ?? 0) < (a[1]?.start ?? 0) ? b : a));
+    if (now - (oldest?.start ?? 0) < SESSION_MARK_EVICT_MS) return false;
+    await this.ctx.storage.delete(oldestKey);
+    return marks.length - 1 < MAX_SESSION_MARKS;
   }
 
   private async dropStaleSessions(now: number) {
@@ -482,16 +542,12 @@ export class HostRoom extends DurableObject<Env> {
   private async closeRateLimited(ws: WebSocket) {
     this.error(ws, 429, "rate limited");
     try { ws.close(CLOSE_RATE_LIMITED, "rate limited"); } catch { /* ignore */ }
-    const att = this.att(ws);
-    this.broadcastPresence(att, false, ws);
-    await this.saveRate(att);
+    await this.onGone(ws);
   }
 
   private async closeUnsupported(ws: WebSocket) {
     try { ws.close(CLOSE_UNSUPPORTED_DATA, "binary frames only"); } catch { /* ignore */ }
-    const att = this.att(ws);
-    this.broadcastPresence(att, false, ws);
-    await this.saveRate(att);
+    await this.onGone(ws);
   }
 
   /** Remembers a device's bucket and violations for its next socket. */
@@ -503,7 +559,7 @@ export class HostRoom extends DurableObject<Env> {
   private async closeWindow() {
     await this.ctx.storage.put({ pairingUntil: 0, windowToken: "" });
     await this.clearWindowCounters();
-    for (const g of this.socketsFor(Role.PAIRING_GUEST)) this.closeWith(g, KickReason.PAIRING_CLOSED);
+    for (const g of this.socketsFor(Role.PAIRING_GUEST)) await this.closeWith(g, KickReason.PAIRING_CLOSED);
   }
 
   private async clearWindowCounters() {
@@ -511,17 +567,20 @@ export class HostRoom extends DurableObject<Env> {
     if (keys.length) await this.ctx.storage.delete(keys);
   }
 
-  private kick(deviceId: string, reason: KickReason): number {
+  private async kick(deviceId: string, reason: KickReason): Promise<number> {
     const sockets = this.ctx.getWebSockets(deviceId);
-    for (const ws of sockets) this.closeWith(ws, reason);
+    for (const ws of sockets) await this.closeWith(ws, reason);
     return sockets.length;
   }
 
-  private closeWith(ws: WebSocket, reason: KickReason) {
+  /**
+   * Kicks and closes a socket, and handles it as gone at once (presence, rate state,
+   * host offline) instead of when its close completes: from here on its frames are dropped.
+   */
+  private async closeWith(ws: WebSocket, reason: KickReason) {
     this.sendFrame(ws, { case: "kick", value: { reason } });
     try { ws.close(4003, `kick:${reason}`); } catch { /* ignore */ }
-    const att = this.att(ws);
-    this.broadcastPresence(att, false, ws);
+    await this.onGone(ws);
   }
 
   private att(ws: WebSocket): Attachment {
@@ -530,11 +589,14 @@ export class HostRoom extends DurableObject<Env> {
 
   /** The device's current socket: see `pickLiveSocket`. */
   private liveSocket(deviceId: string): WebSocket | undefined {
+    // Sockets carry two tags, the device ID and "role:<n>". A frame's target is client
+    // input: only a device ID may select a socket, never a role tag (F-43).
+    if (!DEVICE_ID_RE.test(deviceId)) return undefined;
     return pickLiveSocket(this.ctx.getWebSockets(deviceId), (ws) => this.att(ws));
   }
 
   private socketsFor(role: Role): WebSocket[] {
-    return this.ctx.getWebSockets(`role:${role}`).filter((ws) => ws.readyState === WebSocket.OPEN);
+    return this.ctx.getWebSockets(`role:${role}`).filter((ws) => ws.readyState === WebSocket.OPEN && !this.att(ws).gone);
   }
 
   /** Guests and clients see the host; the host sees everyone; guests are invisible to clients. */
@@ -584,7 +646,7 @@ export function pickLiveSocket<S extends { readyState: number }>(
 
 function rateOf(a: Attachment): RateState | null {
   if (a.tokens === undefined || a.refilledAt === undefined) return null;
-  return { tokens: a.tokens, refilledAt: a.refilledAt, violations: a.violations ?? 0, violationsAt: a.violationsAt ?? a.refilledAt };
+  return { tokens: a.tokens, refilledAt: a.refilledAt, violations: a.violations ?? 0, violationsAt: a.violationsAt ?? a.refilledAt, offerTokens: a.offerTokens, offerAt: a.offerAt };
 }
 
 /** The stricter of two rate states: fewer tokens, more violations. */
@@ -594,6 +656,8 @@ function worstRate(a: RateState | null, b: RateState | null): RateState | null {
   return {
     tokens: Math.min(a.tokens, b.tokens), refilledAt: Math.max(a.refilledAt, b.refilledAt),
     violations: Math.max(a.violations, b.violations), violationsAt: Math.max(a.violationsAt, b.violationsAt),
+    offerTokens: Math.min(a.offerTokens ?? OFFER_COUNT_BURST, b.offerTokens ?? OFFER_COUNT_BURST),
+    offerAt: Math.max(a.offerAt ?? 0, b.offerAt ?? 0) || undefined,
   };
 }
 

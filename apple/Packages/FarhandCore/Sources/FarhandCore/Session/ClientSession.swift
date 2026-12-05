@@ -85,6 +85,8 @@ public final class ClientSession: NSObject, @unchecked Sendable {
     /// When the host answered the current ICE restart; nil until it does.
     private var restartAnsweredAt: Date?
     private var linkFailed = false
+    /// A host before 0.1.11 said "not paired" without naming a session (queue).
+    private var unpairedHint = false
     /// framesDecoded at the previous stats sample, to spot media flowing while reconnecting.
     private var lastFramesDecoded: Int64?
     private var heartbeatID: UInt64 = 0
@@ -129,6 +131,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
                                                    kind: self.options.terminalOnly ? .terminal : .screen,
                                                    network: NetworkTypeMonitor.shared.current.sessionNetwork)
             self.pendingSwitch = nil
+            self.unpairedHint = false
             self.phase = .connecting("Reaching \(self.host.name)…")
             self.transport.start()
             Task {
@@ -228,8 +231,16 @@ public final class ClientSession: NSObject, @unchecked Sendable {
                                  self.delegateQueue.async { self.delegate?.client(self, fileEvent: e) }
                              })
         t.incomingDirectory = { [weak self] in self?.incomingDirectory }
+        // Only what this client asked for (security review S3).
+        t.refusal = { [weak self] offer in
+            guard let self else { return "The session ended." }
+            return self.fileGate.refusal(for: offer, clipboardShared: self.options.clipboardSync)
+        }
         return t
     }
+
+    /// Which files the host may send right now (queue).
+    private var fileGate = HostFileGate()
 
     /// Sends files to the host's Downloads folder.
     public func sendFiles(_ urls: [URL]) {
@@ -246,7 +257,10 @@ public final class ClientSession: NSObject, @unchecked Sendable {
     public func requestHostClipboard() {
         var m = FHChannelMessage()
         m.fileRequest = FHFileRequest()
-        queue.async { self.peerSession?.sendFile(m) }
+        queue.async {
+            guard self.peerSession?.sendFile(m) == true else { return }
+            self.fileGate.requested()
+        }
     }
 
     /// Stops all transfers in both directions.
@@ -353,7 +367,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
     private func tryOffer() {
         guard started, peerSession == nil, hostOnline, let ice = iceConfig else { return }
         if case .connected(let role) = transport.state, role != .client {
-            return fail(role == .pairingGuest ? "This device isn't paired with \(host.name)." : "Unexpected role", code: .authFailed)
+            return fail(role == .pairingGuest ? Self.serviceSaysNotPaired(host.name) : "Unexpected role", code: .authFailed)
         }
         var ice2 = ice
         if options.forceRelay { ice2.forceRelay = true }
@@ -385,14 +399,19 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         }
     }
 
+    /// How long the host has to answer an offer.
+    static var answerTimeout: TimeInterval = 10
+
     private func armAnswerTimer() {
         answerTimer?.cancel()
         let t = DispatchWorkItem { [weak self] in
             guard let self, self.timings.answerReceived == nil else { return }
-            self.fail("\(self.host.name) didn't answer. Is Farhand running there?", code: .signalingTimeout, end: .timeout)
+            self.fail(self.unpairedHint
+                      ? "\(self.host.name) didn't answer. It may no longer have this device paired: if this keeps happening, pair again from the Mac."
+                      : "\(self.host.name) didn't answer. Is Farhand running there?", code: .signalingTimeout, end: .timeout)
         }
         answerTimer = t
-        queue.asyncAfter(deadline: .now() + 10, execute: t)
+        queue.asyncAfter(deadline: .now() + Self.answerTimeout, execute: t)
     }
 
     private func iceRestart(reason: String) {
@@ -505,7 +524,14 @@ public final class ClientSession: NSObject, @unchecked Sendable {
             if case .failure(let e) = result { log.error("dropped peer message: \(e.code, privacy: .public)") }
             return
         }
-        guard body.sessionID == sessionID || body.sessionID.isEmpty else { return }
+        // Only messages for the session this client started. An empty id is no wildcard
+        // (F-18): a host before 0.1.11 signed "not paired" that way, and a message that
+        // fits any session can be replayed into any. It now only changes what the user
+        // reads if the Mac then stays silent.
+        guard body.sessionID == sessionID else {
+            if body.sessionID.isEmpty, case .reject(let r)? = body.kind, r.reason == .notPaired { unpairedHint = true }
+            return
+        }
         switch body.kind {
         case .answer(let a)?:
             guard let ps = peerSession else { return }
@@ -539,6 +565,17 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         default:
             break
         }
+    }
+
+    /// What the signaling service says about this device (a kick, a 403, the role it
+    /// assigned). Unlike a reject, the Mac didn't sign it, so the words name the service
+    /// and don't tell the user to act on the Mac's authority.
+    static func serviceSaysRemoved(_ host: String) -> String {
+        "The Farhand service reports that this device was removed from \(host). If you didn't remove it, try again later."
+    }
+
+    static func serviceSaysNotPaired(_ host: String) -> String {
+        "The Farhand service reports that this device isn't paired with \(host). If it should be, try again later."
     }
 
     static func errorCode(_ r: FHSessionReject) -> TelemetryErrorCode {
@@ -616,7 +653,7 @@ extension ClientSession: SignalingTransportDelegate {
         queue.async {
             switch state {
             case .rejected(let why):
-                self.fail(why == "revoked" ? "This device was removed by \(self.host.name)." : "This device isn't paired with \(self.host.name).",
+                self.fail(why == "revoked" ? Self.serviceSaysRemoved(self.host.name) : Self.serviceSaysNotPaired(self.host.name),
                           code: .authFailed, end: .revoked)
             case .reconnecting:
                 if case .connecting = self.phase { self.phase = .connecting("Reaching \(self.host.name)…") }
@@ -691,6 +728,11 @@ extension ClientSession: PeerSessionDelegate {
         case .fileOffer?, .fileChunk?, .fileEnd?, .fileCancel?:
             // Validated like everything the host sends to the client's disk.
             guard let m = ChannelValidator.validate(message) else { return }
+            switch m.kind {
+            case .fileChunk?, .fileEnd?: fileGate.activity()
+            case .fileCancel(let c)? where c.id == 0: fileGate.answered()   // "nothing to send"
+            default: break
+            }
             transfer?.handle(m)
             return
         default:

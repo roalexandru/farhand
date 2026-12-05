@@ -26,13 +26,13 @@
   <main id="main" class="legal">
     <div class="wrap">
       <h1>Privacy</h1>
-      <p class="sub">Last updated 27 November 2026.</p>
+      <p class="sub">Last updated 3 December 2026.</p>
 
       <h2>The short version</h2>
       <ul>
         <li><strong>Your screen, keystrokes, clipboard and terminal never reach our servers.</strong> They travel directly between your devices, end-to-end encrypted. When a direct path isn't possible they pass through a Cloudflare TURN relay, still encrypted, so the relay can't read them.</li>
         <li>There are no accounts. Each device has its own key. Sign in with Apple is optional.</li>
-        <li>The apps send <strong>anonymous usage, quality and crash data</strong> to help us fix problems and make connections faster. It's on by default and you can turn it off in Settings.</li>
+        <li>The apps send <strong>anonymous usage, quality and crash data</strong> to help us fix problems and make connections faster. It's on by default and you can turn it off in Settings. A few <strong>anonymous totals</strong>, such as downloads and update checks by country, are counted either way.</li>
         <li>Our servers keep a <strong>security log</strong>, including IP addresses, for 30 days to stop abuse such as attempts to guess pairing codes. This is always on.</li>
         <li>We don't sell data, show ads, or share data with advertisers or data brokers.</li>
       </ul>
@@ -41,7 +41,7 @@
       <p>Farhand is a <a href="https://pmnotes.ai">pmnotes.ai</a> project. Our service runs on Cloudflare (Workers, D1, Analytics Engine, R2 and Realtime TURN), which processes data on our behalf.</p>
 
       <h2>What the service needs to work</h2>
-      <p>To pair and connect devices, the service stores each device's public keys, its name (for example "Studio Mac"), platform and app version, which devices are paired, and when a device was last online. If you use Sign in with Apple, we store Apple's identifier for you and, if you share it, your email. This is needed to provide the service. It's deleted when you remove a device.</p>
+      <p>To pair and connect devices, the service stores each device's public keys, its name (for example "Studio Mac"), platform and app version, which devices are paired, and when a device was last online. If you use Sign in with Apple, we store Apple's identifier for you, and not your name or email. This is needed to provide the service. It's deleted when you remove a device.</p>
 
       <h2>Usage and diagnostics data (you can turn it off)</h2>
       <p>Each device is identified by a pseudonymous ID derived from its key with a secret, so the data isn't linked to your name. We collect:</p>
@@ -52,10 +52,18 @@
         <li><strong>Connection quality:</strong> time to first frame, direct or relayed connection, connection type (Wi-Fi, cellular, wired), round-trip time, frame rate, resolution, data volume, session length, hour of day, and how a session ended.</li>
         <li><strong>Feature use:</strong> counts such as input mode, keyboard, zoom, terminal opened, settings toggled.</li>
         <li><strong>Errors and crashes:</strong> fixed error codes, and Apple MetricKit crash and hang reports (technical stack traces with personal folder names removed).</li>
-        <li><strong>Downloads and updates:</strong> how often each version is downloaded or checked for updates, by country.</li>
       </ul>
-      <p><strong>Why:</strong> to find and fix bugs, improve connection quality, and understand how Farhand is used. Legal basis: our legitimate interest in running and improving the product (GDPR Art. 6(1)(f)). You have the right to object: turn off <em>Share usage data</em> in Farhand's Settings on each device, and that device stops sending this data and the server stops recording it.</p>
-      <p><strong>Retention:</strong> raw events up to 3 months, crash reports 90 days. Daily totals that contain no device IDs are kept long term.</p>
+      <p><strong>Why:</strong> to find and fix bugs, improve connection quality, and understand how Farhand is used. Legal basis: our legitimate interest in running and improving the product (GDPR Art. 6(1)(f)). You have the right to object: turn off <em>Share usage data</em> in Farhand's Settings on each device, and that device stops sending this data and the server stops recording it for that device. The anonymous totals below are not affected.</p>
+      <p><strong>Retention:</strong> raw events up to 3 months, crash reports 90 days.</p>
+
+      <h2>Anonymous totals (always on)</h2>
+      <p>Some counting isn't tied to a device at all, so the switch in Settings doesn't change it. Our servers keep daily totals that contain no device ID and no IP address:</p>
+      <ul>
+        <li><strong>Downloads:</strong> which file was downloaded, whether the request came from the button on this website, and the country.</li>
+        <li><strong>Update checks:</strong> when the Mac app looks for an update, the app version it reports and the country.</li>
+        <li><strong>Service totals:</strong> how many sign-ins, device registrations, pairings, sessions (screen or terminal, by platform) and relay requests the service handled, and how often usage data was turned off.</li>
+      </ul>
+      <p><strong>Why:</strong> to see whether releases reach people and how much the service is used. Legal basis: legitimate interest (GDPR Art. 6(1)(f)). <strong>Retention:</strong> up to 400 days.</p>
 
       <h2>Security log (always on)</h2>
       <p>To protect your Mac and the service, we log security events with the full IP address, network operator, country, device ID and outcome: sign-in failures, rate limits, device registration, pairing attempts and results, revoked devices trying to connect, blocked requests and administrative actions. We use it to detect and block abuse, for example automatically blocking an address that keeps guessing pairing codes.</p>
@@ -65,7 +73,7 @@
       <p>Screen contents, keystrokes, text you type, clipboard contents, terminal input or output, window titles, file names, contacts, photos or advertising identifiers. Farhand doesn't track you across other apps or websites. The website sets no cookies and loads nothing from third parties.</p>
 
       <h2>Your rights</h2>
-      <p>You can access, correct or delete your data, object to processing, and complain to your data protection authority. Removing a device (revoking it on the Mac, or deleting the app) deletes its record and security events; anonymous totals are kept. To exercise a right, contact us through <a href="https://pmnotes.ai">pmnotes.ai</a>.</p>
+      <p>You can access, correct or delete your data, object to processing, and complain to your data protection authority. Removing a device (revoking it on the Mac, or deleting the app) deletes its record and security events; anonymous totals can't be traced back to a device and are kept for their 400 days. To exercise a right, contact us through <a href="https://pmnotes.ai">pmnotes.ai</a>.</p>
 
       <h2>Changes</h2>
       <p>If this policy changes in a meaningful way, we'll update the date above and note it in the app's release notes.</p>

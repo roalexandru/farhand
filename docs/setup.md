@@ -18,6 +18,8 @@ brew install node xcodegen protobuf swift-protobuf gitleaks
   ./scripts/test-all.sh
   ```
 
+  It installs the Node dependencies with `npm ci` first, so `npx wrangler …` in this guide runs the locked version. On a checkout that has never run it, do `cd worker && npm ci` before any `npx` command: without `node_modules`, `npx` downloads and runs the newest release instead.
+
   It runs the protocol vectors, worker tests and typecheck, all Swift package tests, and unsigned zero-warning builds of both apps.
 
 Regenerate code only after you edit `protocol/proto`:
@@ -43,17 +45,17 @@ The Worker serves `farhand.pmnotes.ai/api/*`, `/pair*` (the QR landing page) and
    ```
 
    The script:
-   - creates the `farhand` D1 database the first time and writes its id into `wrangler.jsonc`;
-   - applies the migrations and runs the tests;
+   - installs the locked dependencies (`npm ci`) and runs the tests before anything remote changes;
+   - generates `TOKEN_SECRET` and `TELEMETRY_SALT` if they're missing. If it can't list the Worker's secrets it stops rather than generate new ones (a new `TOKEN_SECRET` signs every device out). The very first time, when there is no Worker to list, run it as `FIRST_DEPLOY=1 ./scripts/deploy-worker.sh`;
+   - creates the `farhand` D1 database the first time, writes its id into `wrangler.jsonc`, and applies the migrations;
    - deploys `farhand.pmnotes.ai` as a Workers **custom domain**, so Cloudflare creates the DNS record and certificate itself;
-   - generates `TOKEN_SECRET` if it's missing;
    - smoke-tests `POST /api/v1/auth/challenge`.
 
    It is safe to re-run. Verified from scratch on 2026-11-27.
 3. **🔑 you: add TURN** (needed for relay, check 4). In the dashboard, go to **Realtime → TURN Server**. The first time, Cloudflare asks you to activate Realtime: $0/month, 1,000 GB/month included, then usage-based, so you have to accept the terms and authorize the card on file. Then click **Create** and name the app `farhand`. Copy the **Turn Token ID** and the **API Token**; the token is shown only once. Then run:
 
    ```bash
-   TURN_KEY_ID=<Turn Token ID> TURN_KEY_API_TOKEN=<API Token> ./scripts/deploy-worker.sh
+   SET_TURN=1 ./scripts/deploy-worker.sh    # asks for the Turn Token ID and the API Token; nothing is echoed or kept in shell history
    ```
 
    Without TURN, `/ice` returns STUN only. LAN and most NATs still connect, but nothing can relay.
@@ -147,7 +149,7 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
   2. Regenerate or re-download the provisioning profile so it includes the capability. Until then a signed device build may fail to provision.
   3. Set `APPLE_TEAM_ID` in `worker/wrangler.jsonc` and deploy, so `/.well-known/apple-app-site-association` serves `<TEAMID>.ai.pmnotes.farhand.ios`. The Worker returns 404 for the AASA while the team ID is empty.
   4. Check the signed app: `codesign -d --entitlements - Farhand.app` must list `applinks:farhand.pmnotes.ai`.
-  Status (2026-11-27): steps 1 and 3 are done. Associated Domains is enabled on App ID CJ84N5ZQJM. `APPLE_TEAM_ID=WM5L4JJN9A` is live, and Apple's CDN (`app-site-association.cdn-apple.com/a/v1/farhand.pmnotes.ai`) serves the AASA. Steps 2 and 4 happen at the next signed device build: Xcode automatic signing (`-allowProvisioningUpdates`) regenerates the profile.
+  Status (2026-11-27): steps 1 and 3 are done. Associated Domains is enabled on the App ID. `APPLE_TEAM_ID=WM5L4JJN9A` is live, and Apple's CDN (`app-site-association.cdn-apple.com/a/v1/farhand.pmnotes.ai`) serves the AASA. Steps 2 and 4 happen at the next signed device build: Xcode automatic signing (`-allowProvisioningUpdates`) regenerates the profile.
 - **Where keys live (Mac).** Release Mac builds store the device key and the state MAC key (`state-mac-v1`) in the **login keychain** with an app-restricted ACL, unless signed with a profile that grants `keychain-access-groups` (then the data-protection keychain). They never fall back to a file: if the keychain can't be used the app stops with an error, and a leftover `device-key-v1.bin` is deleted. Debug builds without keychain access use 0600 files `device-key-v1.bin` / `state-mac-v1.bin` in `~/Library/Application Support/Farhand-Debug/` (Debug Mac builds and `swift test` keep all their data there, never in the installed app's `Farhand/` folder). Set `FARHAND_KEYCHAIN_LEGACY=1` in a Debug build to exercise the Release login-keychain path. On that path every query and add is pinned to `~/Library/Keychains/login.keychain-db` (so `security list-keychains -s` / `security default-keychain -s` can't redirect it), and an item is only used if no ACL lets any app read it and, in a team-signed build, its partition list is exactly `teamid:<your team>`; otherwise the app refuses to start and tells the user to delete the `ai.pmnotes.farhand.*` items. The backend in use is logged at startup (`log stream --predicate 'subsystem == "ai.pmnotes.farhand" && category == "keystore"'`); check it once on a notarized build. Each state file also has a small keychain counter item (`ai.pmnotes.farhand.state` / `counter-<file>`) for rollback protection. Upgrading from a build that used the plaintext key file creates a new identity; the app says so in its menu and the user re-pairs. Residual until the data-protection keychain is used (needs a Developer ID provisioning profile with `keychain-access-groups`, a 🔑 step): same-user code can still delete Farhand's items (forcing a re-pair) or plant look-alike items (the app then refuses to start): denial of service, not key theft.
 - **Trust lists.** `trusted-clients.json` (host) and `trusted-hosts.json` (client) are HMAC-authenticated with the state MAC key, and the host's Pause flags are stored inside them. A file that fails verification (edited, copied from the other role, old unauthenticated format) is moved aside to `*.rejected`, the store starts empty and the host starts paused, and the app shows a warning. **Release builds therefore require pairing again after upgrading** from a build without authenticated trust lists; Debug builds migrate the old format once.
 
@@ -160,9 +162,9 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
      ```bash
      xcrun notarytool store-credentials farhand-notary --key ~/Downloads/AuthKey_<KEYID>.p8 --key-id <KEYID> --issuer <ISSUER-ID>
      ```
-   - **App-specific password:** `xcrun notarytool store-credentials farhand-notary --apple-id you@example.com --team-id ABCDE12345 --password <app-specific-password>`
+   - **App-specific password:** `xcrun notarytool store-credentials farhand-notary --apple-id you@example.com --team-id ABCDE12345` (it asks for the app-specific password; don't pass it with `--password`, which leaves it in shell history)
 
-   Check with `xcrun notarytool history --keychain-profile farhand-notary`. (Done on 2026-11-27 with key "Farhand notary", LMN5JAM6YT, Developer role. The profile holds the key, so keep the `.p8` somewhere safe offline or delete it. Revoke the key in App Store Connect if it leaks.)
+   Check with `xcrun notarytool history --keychain-profile farhand-notary`. (Done on 2026-11-27 with a Developer-role key. The profile holds the key, so keep the `.p8` offline, in a password manager, or delete it; never leave it in a folder on this Mac. Revoke the key in App Store Connect if it leaks.)
 
 3. **🔑 you: create the Sparkle update key** once. The private key stays in your keychain.
 
@@ -171,7 +173,7 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
    apple/.build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys
    ```
 
-   The command prints the public key. (Done on 2026-11-27: `AmoOsnm4SSn0jAvPLnAaVLliXQfZLSyeC/Qy7+YFEQ8=`. It is committed as `SPARKLE_PUBLIC_KEY` in `apple/project.yml` and as the default in `release-mac.sh`. If you ever rotate the key, change both. Hosts on the old key then need one manual update.) Back up the private key with `generate_keys -x sparkle-private-key.txt`, store the file offline, and delete the local copy. Without it you can't ship updates to installed hosts. (2026-11-27: exported to `~/Documents/Farhand Keys/sparkle-private-key.txt` (mode 600), next to the notary `AuthKey_LMN5JAM6YT.p8`. Move both to a password manager or offline storage. Note that a Time Machine or iCloud Documents backup copies them in plaintext.) The app requires a signed feed (`SURequireSignedFeed`) and verifies archives before extracting them (`SUVerifyUpdateBeforeExtraction`).
+   The command prints the public key. (Done on 2026-11-27: `AmoOsnm4SSn0jAvPLnAaVLliXQfZLSyeC/Qy7+YFEQ8=`. It is committed as `SPARKLE_PUBLIC_KEY` in `apple/project.yml` and as the default in `release-mac.sh`. If you ever rotate the key, change both. Hosts on the old key then need one manual update.) Back up the private key with `generate_keys -x sparkle-private-key.txt`, store the file offline, and delete the local copy. Without it you can't ship updates to installed hosts. An exported key file left on disk is readable by anything that runs as you, including the code of a pull request under test, and Time Machine or iCloud Documents copy it in plaintext: keep it only in a password manager or on offline storage. The app requires a signed feed (`SURequireSignedFeed`) and verifies archives before extracting them (`SUVerifyUpdateBeforeExtraction`).
 4. **Release** from a clean checkout of `main`:
 
    ```bash
@@ -183,6 +185,8 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
 
    The script stops at the first failed check (`set -euo pipefail`, no swallowed errors). It:
    - refuses a dirty working tree (XcodeGen globs source folders, so untracked files would ship); `ALLOW_DIRTY=1` overrides;
+   - refuses anything but branch `main` with `HEAD` equal to `origin/main` after a fetch, so a checked-out pull request can't be signed and published (`ALLOW_NOT_MAIN=1` only for a rehearsal without `PUBLISH=1`);
+   - refuses a published appcast with a `sparkle:version` that isn't a plain build number, and, before it carries the published items into the new feed, checks that feed still verifies against the Sparkle key: it never re-signs a feed someone else edited;
    - sets `CFBundleShortVersionString` from `VERSION` and `CFBundleVersion` from the git commit count of `HEAD` (override with `BUILD=`), and fails unless the build number is greater than every `sparkle:version` in the published appcast (`PREVIOUS_APPCAST=<path or URL>`, default the live feed; a 404 is an error unless you pass `FIRST_RELEASE=1` for the very first release, because after launch a 404 means the Worker lost its `UPDATES` bucket binding, and `scripts/deploy-worker.sh` refuses to deploy a config without `r2_buckets` while the live feed exists). Sparkle orders updates by `CFBundleVersion`, so a number that doesn't grow loops or allows rollback;
    - archives with `-onlyUsePackageVersionsFromResolvedFile` from the committed `apple/Package.resolved`, then checks every package is at its pinned revision and that the WebRTC and Sparkle xcframework checksums match the values recorded in the script;
    - exports with Developer ID and verifies the app: `codesign --verify --deep --strict`, Team ID, hardened runtime, Developer ID authority, no `get-task-allow`, and the bundle id, version, build, `SUPublicEDKey`, feed URL, `SURequireSignedFeed` and `SUVerifyUpdateBeforeExtraction` in `Info.plist`;
@@ -215,7 +219,7 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
 
 ### 2c. iPhone: TestFlight and the App Store
 
-1. **🔑 you:** create the app record in App Store Connect with bundle ID `ai.pmnotes.farhand.ios`. (Done: "Farhand Remote", Apple ID 6840034411. TestFlight group "Internal" has automatic distribution for Xcode builds.)
+1. **🔑 you:** create the app record in App Store Connect with bundle ID `ai.pmnotes.farhand.ios`. (Done: "Farhand Remote". TestFlight group "Internal" has automatic distribution for Xcode builds.)
 2. **🔑 you: archive and upload.**
 
    ```bash
@@ -232,7 +236,7 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
    Use the same version and build number as the Mac release from the same commit. The upload goes through the Apple account signed in to Xcode (add `-allowProvisioningUpdates` to the export too). Builds reach the Internal TestFlight group automatically after Apple's processing (about 5–15 minutes). The "Upload Symbols Failed" warning for `WebRTC.framework` is expected: the prebuilt framework ships no dSYM. Status: 0.1.9 (79) uploaded 2026-11-29 with `release-ios.sh`; 0.1.8 (68) on 2026-11-28 (0.1.5, 0.1.4, 0.1.3 and 0.1.2 before it). Release from an unlocked, logged-in Mac: while the screen is locked, `notarytool` can't read the `farhand-notary` profile and the export fails with "Failed to Use Accounts". The export also needs an Apple account signed in to Xcode, whose App Store Connect session expires.
 
    **Instead, with an API key (used since 0.1.9):** `VERSION=<same as the Mac release> scripts/release-ios.sh` archives and uploads, signing in the cloud with an App Store Connect API key, so no Xcode sign-in is needed. `--no-archive` uploads the existing archive again.
-   - **🔑 you: the key.** App Store Connect → Users and Access → Integrations → Team Keys → **+**, Access **Admin** (cloud signing with the team's distribution certificate needs Admin; a Developer key uploads but can't sign). Download the `.p8` (only once) to `~/.appstoreconnect/private_keys/AuthKey_<KEYID>.p8`, mode 0600, and write `ASC_KEY_ID` and `ASC_ISSUER_ID` to `~/.config/farhand/appstore-upload.env`, mode 0600. Neither ever goes in the repo. Back the `.p8` up offline (password manager); revoke it on that page if it leaks or is lost. (Done 2026-11-29: "Farhand release", S376G4M8X7, Admin. Also created that day and unused: "Farhand upload", GLR8RFR54Z, Developer, stored next to it.)
+   - **🔑 you: the key.** App Store Connect → Users and Access → Integrations → Team Keys → **+**, Access **Admin** (cloud signing with the team's distribution certificate needs Admin; a Developer key uploads but can't sign). Download the `.p8` (only once) to `~/.appstoreconnect/private_keys/AuthKey_<KEYID>.p8`, mode 0600, and write `ASC_KEY_ID` and `ASC_ISSUER_ID` to `~/.config/farhand/appstore-upload.env`, mode 0600. Neither ever goes in the repo. Back the `.p8` up offline (password manager); revoke it on that page if it leaks or is lost. An Admin key can do far more than upload: keep only the keys you use, and revoke the rest. (Done 2026-11-29.)
 
 3. Answer the App Review questions:
    - Export compliance: `ITSAppUsesNonExemptEncryption` is false, because the app uses only standard TLS, DTLS-SRTP and CryptoKit.

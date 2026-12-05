@@ -12,6 +12,8 @@ export interface Env {
   FORCE_RELAY?: string;
   /** Comma-separated bundle ids / service ids accepted as Sign in with Apple audiences. */
   APPLE_AUDIENCES?: string;
+  /** "true" makes the challenge-bound nonce mandatory on POST /auth/apple (src/apple.ts appleNonce). Default off: optional. */
+  APPLE_REQUIRE_NONCE?: string;
   /** Apple developer team id, used in apple-app-site-association. */
   APPLE_TEAM_ID?: string;
   /** Optional R2 bucket with appcast.xml and downloads/* for Sparkle updates. */

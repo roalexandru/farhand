@@ -10,8 +10,15 @@ public enum FileLimits {
     public static let chunkBytes = 64 * 1024
     /// Largest file accepted.
     public static let maxFileBytes: UInt64 = 16 << 30
-    /// Largest clipboard image (kept in memory until complete).
+    /// Largest clipboard image (kept in memory until complete, one at a time). Lower on
+    /// iPhone and iPad, where the app has much less memory to spare.
+    #if os(iOS)
+    public static let maxClipboardBytes: UInt64 = 32 << 20
+    #else
     public static let maxClipboardBytes: UInt64 = 64 << 20
+    #endif
+    /// Free space that must remain after everything being received has arrived.
+    public static let freeSpaceMargin: UInt64 = 100 << 20
     /// Files received at once (each one keeps a file open).
     public static let maxConcurrentIncoming = 8
     /// The sender stops reading while this much is queued on the channel, and resumes
@@ -95,6 +102,56 @@ public enum FileTransferEvent: Sendable {
     case notice(String)
 }
 
+/// What a client lets its host send (README §6, Files). A host has no reason to send a
+/// file on its own: files, and a copied image, come only as the answer to this client's
+/// FileRequest. Without this a paired Mac could fill the device's storage or replace its
+/// clipboard whenever a session is open.
+struct HostFileGate {
+    /// How long after a FileRequest its answer may start.
+    static let answerWindow: TimeInterval = 10
+    /// A host sends the files of one answer one after another: each must start this soon
+    /// after the one before it last moved.
+    static let nextFileWindow: TimeInterval = 30
+
+    private var requestedAt: Date?
+    /// The answer's remaining files: how many it said there are, and the next index.
+    private var batch: (count: UInt32, next: UInt32)?
+    private var lastActivity = Date.distantPast
+
+    private func pending(_ now: Date) -> Bool {
+        requestedAt.map { now.timeIntervalSince($0) <= Self.answerWindow && now >= $0 } ?? false
+    }
+
+    /// This client just sent a FileRequest.
+    mutating func requested(now: Date = Date()) { requestedAt = now }
+
+    /// The host answered that it has nothing to send.
+    mutating func answered() { requestedAt = nil }
+
+    /// Data of an accepted file arrived: its successor may follow it.
+    mutating func activity(now: Date = Date()) { if batch != nil { lastActivity = now } }
+
+    /// Why `o` is refused, or nil to accept it. `clipboardShared`: this device takes
+    /// what is copied on the Mac without asking each time (Share Clipboard).
+    mutating func refusal(for o: FHFileOffer, clipboardShared: Bool, now: Date = Date()) -> String? {
+        if o.purpose == .clipboard {
+            if pending(now) { requestedAt = nil; return nil }
+            return clipboardShared ? nil : "This device didn't ask for the Mac's clipboard."
+        }
+        if let b = batch, o.count == b.count, o.index >= b.next, o.index < b.count,
+           now.timeIntervalSince(lastActivity) <= Self.nextFileWindow {
+            batch = o.index + 1 < b.count ? (b.count, o.index + 1) : nil
+            lastActivity = now
+            return nil
+        }
+        guard pending(now) else { return "This device didn't ask for that file." }
+        requestedAt = nil
+        batch = o.index + 1 < o.count ? (o.count, o.index + 1) : nil
+        lastActivity = now
+        return nil
+    }
+}
+
 /// One session's file transfers, both directions. Every method must be called on
 /// `queue`; `events` is called on it too.
 public final class FileTransfer: @unchecked Sendable {
@@ -146,6 +203,11 @@ public final class FileTransfer: @unchecked Sendable {
     public var incomingDirectory: () -> URL? = { nil }
     /// A reason to refuse an incoming offer, or nil to accept it.
     public var refusal: (FHFileOffer) -> String? = { _ in nil }
+    /// Free bytes on the volume of a folder (tests replace it).
+    var freeSpace: (URL) -> UInt64? = { dir in
+        (try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage.map { UInt64(max(0, $0)) }
+    }
 
     private var nextID: UInt32
     private var queued: [Outgoing] = []
@@ -328,12 +390,16 @@ public final class FileTransfer: @unchecked Sendable {
         switch o.purpose {
         case .clipboard:
             guard o.size <= FileLimits.maxClipboardBytes else { return sendCancel(o.id, "That clipboard item is too big.") }
-            item.memory = Data(capacity: Int(o.size))
+            // Held in memory, so one at a time, and nothing is reserved from a size the
+            // peer chose: memory grows only with data that actually arrived.
+            guard !incoming.values.contains(where: { $0.memory != nil }) else { return sendCancel(o.id, "One clipboard item at a time.") }
+            item.memory = Data()
         default:
             guard o.size <= FileLimits.maxFileBytes else { return sendCancel(o.id, "That file is too big.") }
             guard let dir = incomingDirectory() else { return sendCancel(o.id, "Files can't be received here.") }
-            if let free = (try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage,
-               free < Int64(o.size) + 100 << 20 {
+            // Room for this file on top of what the files already being received still need:
+            // several offers at once can't each count the same free space.
+            if let free = freeSpace(dir), free < promisedBytes + o.size + FileLimits.freeSpaceMargin {
                 return sendCancel(o.id, "Not enough free space.")
             }
             let part = dir.appendingPathComponent(".farhand-\(UUID().uuidString).part")
@@ -345,6 +411,12 @@ public final class FileTransfer: @unchecked Sendable {
         }
         incoming[o.id] = item
         report(o, name: name, done: 0, direction: .receiving, force: true)
+    }
+
+    /// Bytes the files being received have yet to write (each offer is at most 16 GiB and
+    /// at most 8 run at once, so the sum can't overflow).
+    private var promisedBytes: UInt64 {
+        incoming.values.reduce(0) { $0 + ($1.memory == nil ? $1.offer.size - $1.received : 0) }
     }
 
     private func chunk(_ c: FHFileChunk) {

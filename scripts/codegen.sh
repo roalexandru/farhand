@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROTO="$ROOT/protocol/proto"
 FILES=$(cd "$PROTO" && ls farhand/v1/*.proto)
 
-( cd "$ROOT/protocol/tools" && [ -d node_modules ] || npm install --silent )
+( cd "$ROOT/protocol/tools" && npm ci --silent )   # exactly as locked
 ES_PLUGIN="$ROOT/protocol/tools/node_modules/.bin/protoc-gen-es"
 
 # JS (Node reference tools)

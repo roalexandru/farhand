@@ -32,7 +32,7 @@ APORT=8790
 SIM=${FARHAND_E2E_SIMULATOR:-"iPhone 18 Pro"}
 VMSH="$VMDIR/vm.sh"
 KEY="$VMDIR/keys/id_ed25519"
-SSHO=(-i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile="$VMDIR/keys/known_hosts" -o LogLevel=ERROR -o ConnectTimeout=5)
+SSHO=(-i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$VMDIR/keys/known_hosts" -o LogLevel=ERROR -o ConnectTimeout=5)
 OUT="$ROOT/docs/evidence/e2e/$(date +%Y%m%d-%H%M%S)"
 APP="$ROOT/apple/.build/DerivedData/Build/Products/Debug/Farhand.app"
 AGENT_BIN="$ROOT/apple/E2E/.build/release/FarhandE2EAgent"
@@ -146,8 +146,8 @@ worker_up() {
   # between runs. The limits themselves stay as in production.
   STATE=$(mktemp -d "${TMPDIR:-/tmp}/farhand-e2e-state.XXXXXX")
   (cd "$ROOT/worker" && { [ -f .dev.vars ] || echo "TOKEN_SECRET=$(openssl rand -hex 32)" > .dev.vars; } \
-    && npx wrangler d1 migrations apply farhand --local --persist-to "$STATE" > "$OUT/d1.log" 2>&1 \
-    && exec npx wrangler dev --port "$PORT" --ip 127.0.0.1 --persist-to "$STATE" > "$OUT/wrangler.log" 2>&1) &
+    && npx --no-install wrangler d1 migrations apply farhand --local --persist-to "$STATE" > "$OUT/d1.log" 2>&1 \
+    && exec npx --no-install wrangler dev --port "$PORT" --ip 127.0.0.1 --persist-to "$STATE" > "$OUT/wrangler.log" 2>&1) &
   WRANGLER=$!
   for _ in {1..120}; do curl -fsS -o /dev/null -X POST "http://127.0.0.1:$PORT/api/v1/auth/challenge" -d '{}' 2>/dev/null && return; sleep 0.5; done
   die "wrangler dev didn't come up: $OUT/wrangler.log"

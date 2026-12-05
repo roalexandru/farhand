@@ -25,7 +25,7 @@ export declare const file_farhand_v1_pairing: GenFile;
 
 /**
  * Decoded QR payload. Encoded in the QR as a URL:
- *   https://farhand.pmnotes.ai/pair#v=1&h=<host_id>&k=<b64url ed25519>&x=<b64url x25519>&s=<b64url secret>&n=<urlenc name>[&u=<urlenc api base>]
+ *   https://farhand.pmnotes.ai/pair#v=1&h=<host_id>&k=<b64url ed25519>&x=<b64url x25519>&s=<b64url secret>&n=<urlenc name>[&u=<urlenc api base>][&b=1]
  * The URL fragment is never sent to any server by browsers or the OS.
  *
  * @generated from message farhand.v1.PairingInvite
@@ -64,6 +64,14 @@ export declare type PairingInvite = Message<"farhand.v1.PairingInvite"> & {
    * @generated from field: string api_base = 6;
    */
   apiBase: string;
+
+  /**
+   * "b=1" in the URL: this host binds its PairChallenge and PairResult to the request
+   * (request_hash, host_nonce below), and the client must then require them.
+   *
+   * @generated from field: bool binds_ceremony = 7;
+   */
+  bindsCeremony: boolean;
 };
 
 /**
@@ -156,6 +164,14 @@ export declare type PairChallengeBody = Message<"farhand.v1.PairChallengeBody"> 
    * @generated from field: bytes host_nonce = 3;
    */
   hostNonce: Uint8Array;
+
+  /**
+   * SHA-256 of the PairRequest.body this challenge answers (32 bytes). Empty from hosts
+   * that predate it (their invite has no "b=1").
+   *
+   * @generated from field: bytes request_hash = 4;
+   */
+  requestHash: Uint8Array;
 };
 
 /**
@@ -210,6 +226,19 @@ export declare type PairResultBody = Message<"farhand.v1.PairResultBody"> & {
    * @generated from field: string host_name = 4;
    */
   hostName: string;
+
+  /**
+   * The ceremony this result ends: SHA-256 of the PairRequest.body, and the host_nonce
+   * of the PairChallenge that answered it. Empty from hosts that predate them.
+   *
+   * @generated from field: bytes request_hash = 5;
+   */
+  requestHash: Uint8Array;
+
+  /**
+   * @generated from field: bytes host_nonce = 6;
+   */
+  hostNonce: Uint8Array;
 };
 
 /**

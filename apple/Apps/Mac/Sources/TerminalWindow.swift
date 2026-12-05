@@ -254,10 +254,10 @@ extension MacTerminalPane.Coordinator: @preconcurrency TerminalViewDelegate {
     func bell(source: TerminalView) { NSSound.beep() }
 
     func clipboardCopy(source: TerminalView, content: Data) {
-        // OSC 52 from a program on the other Mac (e.g. tmux, vim "+y).
-        guard let s = String(data: content, encoding: .utf8) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
+        // OSC 52 from a program on the other Mac (e.g. tmux, vim "+y): only with Share
+        // Clipboard on, and capped, like any text that Mac sends.
+        guard let s = LocalPasteboard.terminalCopy(content) else { return }
+        LocalPasteboard.write(text: s)
     }
 
     func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}

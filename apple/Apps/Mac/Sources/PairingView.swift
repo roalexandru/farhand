@@ -37,6 +37,7 @@ struct PairingView: View {
             }
         }
         .padding(32)
+        .background(CaptureShield())
         .frame(width: 420)
         .frame(minHeight: 300)
         .fixedSize(horizontal: false, vertical: true)
@@ -117,6 +118,21 @@ struct PairingView: View {
             .buttonStyle(.borderedProminent)
             .disabled(typedCode.count != 6)
         }
+    }
+
+    /// Asks the window server to keep this window out of screenshots and recordings
+    /// (`sharingType = .none`), from before it first draws. A second layer under
+    /// ScreenCaptureMedia's own exclusion of this window by title, which is what Farhand's
+    /// stream relies on (ScreenCaptureKit doesn't promise to honour the sharing type).
+    private struct CaptureShield: NSViewRepresentable {
+        final class Probe: NSView {
+            override func viewWillMove(toWindow newWindow: NSWindow?) {
+                super.viewWillMove(toWindow: newWindow)
+                newWindow?.sharingType = .none
+            }
+        }
+        func makeNSView(context: Context) -> Probe { Probe() }
+        func updateNSView(_ view: Probe, context: Context) {}
     }
 
     /// "123456" -> "123 456" (also used by Your Macs to show this Mac's code when it pairs as a client).

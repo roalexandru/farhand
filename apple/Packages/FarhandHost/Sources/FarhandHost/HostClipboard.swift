@@ -3,14 +3,6 @@ import FarhandCore
 import Foundation
 import os
 
-/// Settings for the shared clipboard on the Mac (README §6, Shared clipboard).
-public enum ClipboardDefaults {
-    /// UserDefaults key of "Share clipboard with devices" (default on).
-    public static let shareKey = "host.shareClipboard"
-
-    public static var sharing: Bool { UserDefaults.standard.object(forKey: shareKey) as? Bool ?? true }
-}
-
 /// HostClipboardProvider for the Mac: during a session that asked for it, text copied on
 /// this Mac goes to the client. It checks the pasteboard's change count twice a second,
 /// which reads nothing, and reads the text only after a change.
@@ -36,12 +28,16 @@ public final class HostClipboard: HostClipboardProvider, @unchecked Sendable {
     private static let ownLock = NSLock()
     nonisolated(unsafe) private static var ownWrite: [String: Int] = [:]
 
-    public init(pasteboard: NSPasteboard = .general, interval: TimeInterval = 0.5) {
+    /// The "Share clipboard with devices" setting (`HostSetting.clipboard`), read live.
+    public var isAllowed: () -> Bool
+
+    public init(pasteboard: NSPasteboard = .general, interval: TimeInterval = 0.5, isAllowed: @escaping () -> Bool = { true }) {
         self.pasteboard = pasteboard
         self.interval = interval
+        self.isAllowed = isAllowed
     }
 
-    public var sharingAllowed: Bool { ClipboardDefaults.sharing }
+    public var sharingAllowed: Bool { isAllowed() }
 
     /// Call right after the host writes `pasteboard` (on the main thread), so that write
     /// isn't sent back to the client as a new copy.

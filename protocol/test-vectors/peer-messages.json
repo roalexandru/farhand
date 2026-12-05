@@ -144,6 +144,31 @@
       }
     },
     {
+      "name": "reject_not_paired",
+      "description": "Host refuses an offer: 'not paired', for the offer's own session id. The client acts on it only if session_id is the session it started.",
+      "receiver_device_id": "2cd456567289bf7a715e649874959f13",
+      "verify_at_ms": 1798761600000,
+      "signed_peer_message_hex": "0a83010a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331a20366131663063326539623764346535386133633166326534643662386130633220fca0aff4ac342a1072c5dd02799708adabfe567b032ea61472020801124091d4179b9483cb368e241adcb5205bf53311443c2de56099ad7d99609a6b4e27520d9f98afb9b563b5a361aafbc307a7c09c01fc72433fc066c453f7c8a28c07",
+      "body_hex": "0a206365343461346266333532316335376330666232366362373361373032373565122032636434353635363732383962663761373135653634393837343935396631331a20366131663063326539623764346535386133633166326534643662386130633220fca0aff4ac342a1072c5dd02799708adabfe567b032ea61472020801",
+      "signature_hex": "91d4179b9483cb368e241adcb5205bf53311443c2de56099ad7d99609a6b4e27520d9f98afb9b563b5a361aafbc307a7c09c01fc72433fc066c453f7c8a28c07",
+      "expected": {
+        "valid": true,
+        "decoded_body": {
+          "fromDeviceId": "ce44a4bf3521c57c0fb26cb73a70275e",
+          "toDeviceId": "2cd456567289bf7a715e649874959f13",
+          "sessionId": "6a1f0c2e9b7d4e58a3c1f2e4d6b8a0c2",
+          "timestampMs": "1798761599100",
+          "nonce": "csXdAnmXCK2r/lZ7Ay6mFA==",
+          "reject": {
+            "reason": "REJECT_REASON_NOT_PAIRED"
+          }
+        }
+      },
+      "trusted_keys": {
+        "ce44a4bf3521c57c0fb26cb73a70275e": "737cebd5626f53298198c8810be28bb41e3aac00f2bf3f96c1ee1052c2826d41"
+      }
+    },
+    {
       "name": "offer_tampered_sdp",
       "description": "MITM replaced the DTLS fingerprint in the SDP; signature kept. MUST be rejected.",
       "receiver_device_id": "ce44a4bf3521c57c0fb26cb73a70275e",
@@ -257,5 +282,33 @@
   "replay_case": {
     "description": "Verifying offer_valid twice with the same nonce cache: first accepted, second rejected with error 'replay'.",
     "case": "offer_valid"
+  },
+  "session_ids": {
+    "rule": "A session id is 32 lowercase hex digits. Receivers drop a verified message with any other session_id, and a client drops one whose session_id isn't the session it started (an empty id matches nothing).",
+    "valid": [
+      "6a1f0c2e9b7d4e58a3c1f2e4d6b8a0c2"
+    ],
+    "invalid": [
+      "",
+      "6A1F0C2E9B7D4E58A3C1F2E4D6B8A0C2",
+      "6a1f0c2e9b7d4e58a3c1f2e4d6b8a0c",
+      "6a1f0c2e9b7d4e58a3c1f2e4d6b8a0c20",
+      "6a1f0c2e-9b7d-4e58-a3c1-f2e4d6b8a0c2",
+      "gggggggggggggggggggggggggggggggg"
+    ]
+  },
+  "restart_case": {
+    "description": "A host that started at host_started_ms rejects offer_valid (signed 1500 ms before verify_at_ms) as 'stale' when it started after the message was signed, and accepts it when it started before.",
+    "case": "offer_valid",
+    "cases": [
+      {
+        "host_started_ms": 1798761599000,
+        "expected": "stale"
+      },
+      {
+        "host_started_ms": 1798761598000,
+        "expected": "valid"
+      }
+    ]
   }
 }

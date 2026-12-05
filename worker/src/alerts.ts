@@ -5,7 +5,7 @@
 import { EmailMessage } from "cloudflare:email";
 import type { Env } from "./env";
 import { utcDay } from "./analytics";
-import { counters, crashRates, dayOffset, firstFrameP95, pairFailuresByAsn, relayedShare, turnPace } from "./stats";
+import { counters, crashRates, dayOffset, firstFrameP95, pairFailuresByAsn, relayedShare, turnMinted, turnPace } from "./stats";
 
 export const SUMMARY_HOUR_UTC = 6;
 export const ALERT = {
@@ -22,6 +22,13 @@ export const ALERT = {
   pairFailuresPerAsn: 20,
   /** Projected TURN GB for the month above this share of the free allowance. */
   turnPaceShare: 0.8,
+  /**
+   * TURN credentials minted today (server-side count): above the floor and this many
+   * times the busiest of the previous 7 days, or above the ceiling whatever the history.
+   */
+  turnMintedFloor: 200,
+  turnMintedFactor: 3,
+  turnMintedCeiling: 5000,
 } as const;
 
 export interface Alert { key: string; subject: string; body: string }
@@ -82,11 +89,24 @@ export async function checkAlerts(db: D1Database, now: number, newBlocks: Readon
     });
   }
 
+  // The pace above is built from bytes the apps report, which someone abusing the relay
+  // wouldn't send. This one is the Worker's own count of credentials it handed out. It
+  // still can't see bytes: a Cloudflare billing alert is the backstop for those.
+  const minted = await turnMinted(db, now);
+  if (minted.today > ALERT.turnMintedCeiling
+    || (minted.today > ALERT.turnMintedFloor && minted.today > minted.previous_max * ALERT.turnMintedFactor)) {
+    out.push({
+      key: "turn_minted",
+      subject: `${minted.today} TURN credentials issued today`,
+      body: `The server issued ${minted.today} TURN credentials today; the busiest of the previous 7 days had ${minted.previous_max}. See /admin → Security for who is asking, and the Cloudflare dashboard for relayed traffic.`,
+    });
+  }
+
   for (const blk of newBlocks) {
     out.push({
       key: `auto_block:${blk.ip}`,
       subject: `Auto-blocked ${blk.ip} for 24 h`,
-      body: `${blk.ip} had ${blk.failures} pairing/auth failures in the last hour and is blocked from /api/v1 for 24 hours. Remove it in /admin → Security if that's wrong.`,
+      body: `${blk.ip} had ${blk.failures} forged sign-ins or guessed pairing invites in the last hour and is blocked from /api/v1 for 24 hours. Remove it in /admin → Security if that's wrong.`,
     });
   }
   return out;

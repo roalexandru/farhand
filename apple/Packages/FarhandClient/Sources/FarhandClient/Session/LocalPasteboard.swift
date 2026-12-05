@@ -1,3 +1,4 @@
+import FarhandCore
 import Foundation
 #if canImport(UIKit)
 import UIKit
@@ -56,6 +57,16 @@ public enum LocalPasteboard {
         NSPasteboard.general.setString(text, forType: .string)
         lastWrittenChangeCount = NSPasteboard.general.changeCount
         #endif
+    }
+
+    /// Text a program in a remote terminal asks to put on this clipboard (OSC 52: tmux,
+    /// vim "+y). Output of the other Mac decides it, so it is treated like any text the
+    /// Mac sends for the clipboard: only with Share Clipboard on, at most as long as a
+    /// Clipboard message, valid UTF-8, never empty (S8). Nil when it must be ignored.
+    public nonisolated static func terminalCopy(_ content: Data, sharing: Bool = ClipboardSharing.enabled) -> String? {
+        guard sharing, !content.isEmpty, content.count <= ChannelLimits.maxClipboardUTF8,
+              let text = String(data: content, encoding: .utf8) else { return nil }
+        return text
     }
 
     #if !canImport(UIKit)

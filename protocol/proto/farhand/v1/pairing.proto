@@ -18,7 +18,7 @@ import "farhand/v1/common.proto";
 option swift_prefix = "FH";
 
 // Decoded QR payload. Encoded in the QR as a URL:
-//   https://farhand.pmnotes.ai/pair#v=1&h=<host_id>&k=<b64url ed25519>&x=<b64url x25519>&s=<b64url secret>&n=<urlenc name>[&u=<urlenc api base>]
+//   https://farhand.pmnotes.ai/pair#v=1&h=<host_id>&k=<b64url ed25519>&x=<b64url x25519>&s=<b64url secret>&n=<urlenc name>[&u=<urlenc api base>][&b=1]
 // The URL fragment is never sent to any server by browsers or the OS.
 message PairingInvite {
   uint32 version = 1;
@@ -27,6 +27,9 @@ message PairingInvite {
   bytes invite_secret = 4;   // 16 bytes
   string host_name = 5;
   string api_base = 6;       // empty = https://farhand.pmnotes.ai
+  // "b=1" in the URL: this host binds its PairChallenge and PairResult to the request
+  // (request_hash, host_nonce below), and the client must then require them.
+  bool binds_ceremony = 7;
 }
 
 message PairRequestBody {
@@ -48,6 +51,9 @@ message PairChallengeBody {
   string host_device_id = 1;
   string client_device_id = 2;
   bytes host_nonce = 3;      // 16 bytes
+  // SHA-256 of the PairRequest.body this challenge answers (32 bytes). Empty from hosts
+  // that predate it (their invite has no "b=1").
+  bytes request_hash = 4;
 }
 
 // signature = Ed25519.sign(host_ed25519, "farhand/v1/pair-challenge" || 0x00 || body)
@@ -61,6 +67,10 @@ message PairResultBody {
   string client_device_id = 2;
   bool approved = 3;
   string host_name = 4;
+  // The ceremony this result ends: SHA-256 of the PairRequest.body, and the host_nonce
+  // of the PairChallenge that answered it. Empty from hosts that predate them.
+  bytes request_hash = 5;
+  bytes host_nonce = 6;
 }
 
 // signature = Ed25519.sign(host_ed25519, "farhand/v1/pair-result" || 0x00 || body)

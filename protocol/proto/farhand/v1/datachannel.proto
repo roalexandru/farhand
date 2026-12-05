@@ -26,6 +26,7 @@ message ChannelMessage {
     KeyEvent key = 4;
     TextInput text = 5;
     ReleaseAll release_all = 6;
+    Unlock unlock = 7;
 
     // either direction
     Clipboard clipboard = 10;
@@ -134,6 +135,15 @@ message TextInput {
 // Release every key and button the client may hold (focus loss, end).
 message ReleaseAll {}
 
+// Client -> host ("fh-r"): type this password into the host's lock screen and press
+// Return. The host does so only while it shows its lock screen, checked when the message
+// arrives, and drops it otherwise, so a password can never be typed into an app. Sent
+// only to a host that says HostFeatures.unlock; at most 1024 UTF-16 units. Never logged
+// or kept by the host.
+message Unlock {
+  string password = 1;
+}
+
 message Clipboard {
   string text = 1;
 }
@@ -206,6 +216,7 @@ message HostFeatures {
   bool display_select = 2;   // accepts SelectDisplay, sends DisplayList
   bool resolution = 3;       // accepts SetResolution, lists DisplayList.modes
   bool clipboard_sync = 4;   // sends Clipboard when text is copied (SessionOptions.clipboard_sync)
+  bool unlock = 5;           // accepts Unlock (types it only into the lock screen)
 }
 
 // Host -> client: the host's active displays, sent when the channels open and
@@ -293,5 +304,7 @@ message FileCancel {
 }
 
 // Client -> host: send what is copied on the Mac. Copied files arrive as SAVE
-// offers, a copied image as a CLIPBOARD offer, copied text as Clipboard.
+// offers, a copied image as a CLIPBOARD offer, copied text as Clipboard. Hosts answer
+// at most one a second. A client accepts files from the host only as the answer to
+// its own FileRequest.
 message FileRequest {}

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
 import worker from "../src/index";
 import type { Env } from "../src/env";
-import { utcDay } from "../src/analytics";
+import { resetAnalyticsCaches, utcDay } from "../src/analytics";
 import { resetAccessCertCache } from "../src/admin";
 import { ALERT, SUMMARY_HOUR_UTC, checkAlerts, composeMime, runAlerts, type MessageFactory } from "../src/alerts";
 import { resetBlockCache } from "../src/security";
@@ -53,7 +53,9 @@ describe("download and update-check counting", () => {
 
   it("counts appcast GETs as update checks by Sparkle's app version and country", async () => {
     await E.UPDATES!.put("appcast.xml", "<rss/>");
-    const v = `7.${Math.floor(Math.random() * 1e6)}.1`;
+    await E.UPDATES!.delete("downloads/releases.json");
+    resetAnalyticsCaches();
+    const v = `7.${Math.floor(Math.random() * 1000)}.${Math.floor(Math.random() * 1000)}`;
     const ua = { "User-Agent": `Farhand/${v} Sparkle/2.10.1` };
     const before = await counterValue("update_check", "unknown|JP");
     expect((await get("https://farhand.test/appcast.xml", { headers: ua, cf: { country: "JP" } })).status).toBe(200);
@@ -62,6 +64,32 @@ describe("download and update-check counting", () => {
     expect((await get("https://farhand.test/appcast.xml", { headers: { "User-Agent": "curl/8" }, cf: { country: "JP" } })).status).toBe(200);
     expect(await counterValue("update_check", `${v}|JP`)).toBe(2);
     expect(await counterValue("update_check", "unknown|JP")).toBe(before + 1);
+  });
+
+  it("keeps update-check keys to a closed set: released versions, else other or unknown (W3)", async () => {
+    await E.UPDATES!.put("appcast.xml", "<rss/>");
+    const tag = Math.floor(Math.random() * 1000);
+    const released = `8.${tag}.1`;
+    await E.UPDATES!.put("downloads/releases.json", JSON.stringify({ releases: [{ version: released, dmg: "Farhand.dmg" }] }));
+    resetAnalyticsCaches();
+    const cc = "KR";
+    const check = (ua: string, country: unknown = cc) => get("https://farhand.test/appcast.xml", { headers: { "User-Agent": ua }, cf: { country } });
+    const rowsBefore = (await DB.prepare(`SELECT COUNT(*) AS n FROM daily_counters WHERE metric = 'update_check'`).first<{ n: number }>())!.n;
+    const [other0, unknown0] = [await counterValue("update_check", `other|${cc}`), await counterValue("update_check", `unknown|${cc}`)];
+    await check(`Farhand/${released} Sparkle/2.10.1`);
+    // Well-formed but never released: one shared bucket, however many are invented.
+    for (let i = 0; i < 20; i++) await check(`Farhand/9.${tag}.${i} Sparkle/2.10.1`);
+    // Not a version at all (the old pattern took digit runs of any length).
+    for (const junk of ["1".repeat(60), "1.2.3.4", "1.2.3456", "0.1.10-beta", "x"]) await check(`Farhand/${junk} Sparkle/2.10.1`);
+    // A country that isn't a two-character code can't mint keys either.
+    await check(`Farhand/${released} Sparkle/2.10.1`, "not-a-country");
+    expect(await counterValue("update_check", `${released}|${cc}`)).toBe(1);
+    expect(await counterValue("update_check", `other|${cc}`)).toBe(other0 + 20);
+    expect(await counterValue("update_check", `unknown|${cc}`)).toBe(unknown0 + 5);
+    const rowsAfter = (await DB.prepare(`SELECT COUNT(*) AS n FROM daily_counters WHERE metric = 'update_check'`).first<{ n: number }>())!.n;
+    expect(rowsAfter - rowsBefore).toBeLessThanOrEqual(4); // released, other, unknown for KR, and released|XX
+    await E.UPDATES!.delete("downloads/releases.json");
+    resetAnalyticsCaches();
   });
 });
 
@@ -206,6 +234,11 @@ describe("/admin", () => {
     expect((await call("/admin/api/blocks", good, { method: "POST", body, headers: { ...json, Origin: "https://farhand.test", "Sec-Fetch-Site": "cross-site" } })).status).toBe(403);
     expect((await call("/admin/api/blocks", null, { method: "POST", body, headers: { ...json, Origin: "https://farhand.test" } })).status).toBe(403);
     expect((await call("/admin/api/blocks", good, { method: "POST", body: JSON.stringify({ kind: "ip", value: "not-an-ip" }), headers: { ...json, Origin: "https://farhand.test" } })).status).toBe(400);
+    // The body is read through the bounded reader (W6): over 4 KiB is refused, also chunked.
+    const big = new TextEncoder().encode(JSON.stringify({ kind: "ip", value: ip, reason: "x".repeat(5000) }));
+    const chunked = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(big); c.close(); } });
+    // @ts-expect-error: Workers' RequestInit needs duplex for a streamed body
+    expect((await call("/admin/api/blocks", good, { method: "POST", body: chunked, duplex: "half", headers: { ...json, Origin: "https://farhand.test" } })).status).toBe(413);
     const add = await call("/admin/api/blocks", good, { method: "POST", body, headers: { ...json, Origin: "https://farhand.test" } });
     expect(add.status).toBe(201);
     const { id, until } = (await add.json()) as { id: number; until: number };
@@ -297,7 +330,7 @@ describe("alerts", () => {
     expect(decode(summary.raw)).toContain("Active devices:");
     const block = sent.find((m) => m.raw.includes("Auto-blocked 198.51.100.7"))!;
     expect(block.raw).toContain("Subject: [Farhand alert] Auto-blocked 198.51.100.7 for 24 h");
-    expect(decode(block.raw)).toContain("42 pairing/auth failures");
+    expect(decode(block.raw)).toContain("42 forged sign-ins or guessed pairing invites");
     // Same day, same conditions: nothing new.
     const again = await runAlerts(alertEnv, at + 3600_000, [{ ip: "198.51.100.7", failures: 50 }], factory);
     expect(again).toEqual([]);

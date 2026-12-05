@@ -70,6 +70,12 @@ export declare type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
     case: "releaseAll";
   } | {
     /**
+     * @generated from field: farhand.v1.Unlock unlock = 7;
+     */
+    value: Unlock;
+    case: "unlock";
+  } | {
+    /**
      * either direction
      *
      * @generated from field: farhand.v1.Clipboard clipboard = 10;
@@ -408,6 +414,28 @@ export declare type ReleaseAll = Message<"farhand.v1.ReleaseAll"> & {
 export declare const ReleaseAllSchema: GenMessage<ReleaseAll>;
 
 /**
+ * Client -> host ("fh-r"): type this password into the host's lock screen and press
+ * Return. The host does so only while it shows its lock screen, checked when the message
+ * arrives, and drops it otherwise, so a password can never be typed into an app. Sent
+ * only to a host that says HostFeatures.unlock; at most 1024 UTF-16 units. Never logged
+ * or kept by the host.
+ *
+ * @generated from message farhand.v1.Unlock
+ */
+export declare type Unlock = Message<"farhand.v1.Unlock"> & {
+  /**
+   * @generated from field: string password = 1;
+   */
+  password: string;
+};
+
+/**
+ * Describes the message farhand.v1.Unlock.
+ * Use `create(UnlockSchema)` to create a new message.
+ */
+export declare const UnlockSchema: GenMessage<Unlock>;
+
+/**
  * @generated from message farhand.v1.Clipboard
  */
 export declare type Clipboard = Message<"farhand.v1.Clipboard"> & {
@@ -690,6 +718,13 @@ export declare type HostFeatures = Message<"farhand.v1.HostFeatures"> & {
    * @generated from field: bool clipboard_sync = 4;
    */
   clipboardSync: boolean;
+
+  /**
+   * accepts Unlock (types it only into the lock screen)
+   *
+   * @generated from field: bool unlock = 5;
+   */
+  unlock: boolean;
 };
 
 /**
@@ -945,7 +980,9 @@ export declare const FileCancelSchema: GenMessage<FileCancel>;
 
 /**
  * Client -> host: send what is copied on the Mac. Copied files arrive as SAVE
- * offers, a copied image as a CLIPBOARD offer, copied text as Clipboard.
+ * offers, a copied image as a CLIPBOARD offer, copied text as Clipboard. Hosts answer
+ * at most one a second. A client accepts files from the host only as the answer to
+ * its own FileRequest.
  *
  * @generated from message farhand.v1.FileRequest
  */

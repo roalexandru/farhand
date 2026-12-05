@@ -217,8 +217,9 @@ public nonisolated struct FHPeerMessageBody: Sendable {
 
   public var toDeviceID: String = String()
 
-  /// Random 16-byte session id chosen by the client for each connection attempt,
-  /// hex-encoded. All messages of one session carry the same value.
+  /// Random 16-byte session id chosen by the client for each connection attempt, as 32
+  /// lowercase hex digits. All messages of one session carry the same value; receivers
+  /// drop any other form, and a client drops messages for a session it didn't start.
   public var sessionID: String = String()
 
   /// Sender wall clock, Unix milliseconds. Receivers reject |now - ts| > 120 s.

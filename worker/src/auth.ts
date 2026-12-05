@@ -26,7 +26,7 @@ export async function issueChallenge(env: Env, now = Date.now()) {
 }
 
 /** Verifies MAC and expiry; returns the challenge's random id and expiry for single-use tracking. */
-async function checkChallenge(env: Env, challenge: string, now: number): Promise<{ id: string; exp: number }> {
+export async function checkChallenge(env: Env, challenge: string, now: number): Promise<{ id: string; exp: number }> {
   const parts = challenge.split(".");
   if (parts.length !== 3) throw new HttpError(400, "bad_challenge");
   const [expStr, rand, mac] = parts as [string, string, string];
@@ -102,7 +102,13 @@ export async function verifyToken(env: Env, token: string | null | undefined, no
   return claims.d;
 }
 
-/** Bearer token from the Authorization header, or the "bearer.<token>" WebSocket subprotocol. */
+/**
+ * Bearer token from the Authorization header, or the "bearer.<token>" WebSocket subprotocol.
+ * Residual risk (security review W11, not fixed): Sec-WebSocket-Protocol is an ordinary
+ * request header, so with Workers observability on, the token may sit in request logs
+ * for its one-hour life. Released apps send Authorization; the subprotocol form stays
+ * for clients that can't set headers on a WebSocket (browsers).
+ */
 export function bearerFrom(req: Request): string | null {
   const h = req.headers.get("Authorization");
   if (h?.startsWith("Bearer ")) return h.slice(7).trim();

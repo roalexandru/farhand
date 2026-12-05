@@ -32,6 +32,8 @@ public final class ClientPairing: NSObject, @unchecked Sendable {
     private let queue = DispatchQueue(label: "farhand.pairing")
     private let clientNonce = Data.random(16)
     private var requestSent = false
+    /// SHA-256 of the request this client signed: what the Mac's replies must name (F-17).
+    private var requestHash = Data()
     private var hostNonce: Data?
     private var codeConfirmed = false
     /// A verified, approved host held back until the user confirms the code.
@@ -127,6 +129,7 @@ public final class ClientPairing: NSObject, @unchecked Sendable {
         do {
             var m = FHPairingMessage()
             m.request = try PairingCrypto.makeRequest(body, identity: identity, inviteSecret: invite.inviteSecret)
+            requestHash = PairingCrypto.requestHash(m.request.body)
             transport.sendPairing(to: invite.hostDeviceID, m)
             phase = .waitingForHost
         } catch {
@@ -142,6 +145,13 @@ public final class ClientPairing: NSObject, @unchecked Sendable {
                 // Verified against the key from the QR code, never one from the server.
                 let b = try PairingCrypto.verifyChallenge(c, hostEd25519: invite.hostEd25519)
                 guard b.clientDeviceID == identity.deviceID, b.hostDeviceID == invite.hostDeviceID else { throw PairingError.malformed }
+                // A challenge the Mac signed for another request (replayed by the server) is
+                // not an answer to this one: ignore it and keep waiting for the real one.
+                guard requestSent, PairingCrypto.ceremony(requestHash: b.requestHash, expectedRequestHash: requestHash,
+                                                          hostBinds: invite.bindsCeremony) != .foreign else {
+                    log.error("ignored a pairing challenge from another ceremony")
+                    return
+                }
                 hostNonce = b.hostNonce
                 let shared = try identity.sharedSecret(with: invite.hostX25519)
                 let code = PairingCrypto.sas(sharedSecret: shared, inviteSecret: invite.inviteSecret, hostEd25519: invite.hostEd25519,
@@ -151,9 +161,16 @@ public final class ClientPairing: NSObject, @unchecked Sendable {
                 finish(.failed("The Mac's reply didn't verify."))
             }
         case .result(let r)?:
-            guard hostNonce != nil, let b = try? PairingCrypto.verifyResult(r, hostEd25519: invite.hostEd25519),
-                  b.clientDeviceID == identity.deviceID else {
+            guard let hostNonce, let b = try? PairingCrypto.verifyResult(r, hostEd25519: invite.hostEd25519),
+                  b.clientDeviceID == identity.deviceID, b.hostDeviceID == invite.hostDeviceID else {
                 return finish(.failed("The Mac's reply didn't verify."))
+            }
+            // An approval (or refusal) the Mac signed in an earlier ceremony must not decide
+            // this one.
+            guard PairingCrypto.ceremony(requestHash: b.requestHash, hostNonce: b.hostNonce, expectedRequestHash: requestHash,
+                                         expectedHostNonce: hostNonce, hostBinds: invite.bindsCeremony) != .foreign else {
+                log.error("ignored a pairing result from another ceremony")
+                return
             }
             if b.approved {
                 // Store the name the user saw and confirmed (the invite's), never the one in

@@ -1,24 +1,26 @@
 // Farhand signaling + account Worker. See protocol/README.md §2 for the API.
 import type { Env } from "./env";
 import { HttpError, errorResponse, json, methodNotAllowed, preflight, readJson, str, withSecurityHeaders, withoutCors } from "./http";
-import { bearerFrom, issueChallenge, issueToken, verifyToken, type TokenInfo, type TokenRequest } from "./auth";
+import { bearerFrom, checkChallenge, issueChallenge, issueToken, verifyToken, type TokenInfo, type TokenRequest } from "./auth";
 import { DEVICE_ID_RE, deviceIdFor, hex, randomBytes, unb64url } from "./crypto";
 import {
-  addPairing, clientsForHost, devicesForUser, getDevice, hasActivePairing, hostsForClient, linkAppleUser, pairingState,
-  purgeAbuseState, revokePairing,
+  addPairing, clientsForHost, consumeChallenge, deleteUserOf, devicesForUser, getDevice, hasActivePairing, hostsForClient,
+  linkAppleUser, pairingState, purgeAbuseState, revokePairing, unlinkAppleUser,
 } from "./db";
-import { MAX_WINDOW_MS, RULES, clientIp, rateLimit, rateLimitAll, underLimit } from "./ratelimit";
+import { DAY_BUCKETS, DAY_WINDOW_MS, MAX_WINDOW_MS, RULES, clientIp, rateLimit, rateLimitAll, underLimit } from "./ratelimit";
 import { iceServers } from "./turn";
-import { fetchAppleJwks, verifyAppleIdentityToken } from "./apple";
+import { appleNonce, fetchAppleJwks, verifyAppleIdentityToken } from "./apple";
 import { KickReason } from "./gen/farhand/v1/signaling_pb";
 import { Platform } from "./gen/farhand/v1/common_pb";
 import {
-  bumpCounters, counter, geoOf, noteActive, platformName, productCtx, requestMeta, serverEvent, type ReqMeta,
+  APP_VERSION_RE, bumpCounters, counter, geoOf, noteActive, platformName, productCtx, releasedVersion, requestMeta, serverEvent, type ReqMeta,
 } from "./analytics";
-import { autoBlock, findBlock, purgeTelemetry, securityLog } from "./security";
+import { autoBlock, findBlock, noteAuthOk, purgeTelemetry, securityLog } from "./security";
 import { handleBatch, handleDiagnostics, handlePreference } from "./telemetry";
 import { handleAdmin } from "./admin";
 import { runAlerts } from "./alerts";
+
+import { notPaired } from "./room";
 
 export { HostRoom } from "./room";
 
@@ -30,11 +32,11 @@ const PLATFORM_NUM: Record<string, Platform> = {
 };
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const meta = requestMeta(req);
     let res: Response;
     try {
-      res = await route(req, env, meta);
+      res = await route(req, env, meta, ctx);
     } catch (e) {
       const path = new URL(req.url).pathname;
       if (e instanceof HttpError && e.status === 429 && path.startsWith("/api/v1/")) {
@@ -47,12 +49,13 @@ export default {
   },
   /**
    * Hourly cron: drop expired challenge ids and stale rate-limit windows, purge the
-   * security log (30 days) and crash reports (90 days), auto-block abusive IPs, alerts.
+   * security log (30 days), crash reports (90 days) and daily totals (400 days),
+   * auto-block abusive networks, alerts.
    * Each step is independent, so one failing doesn't skip the others.
    */
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
     const now = controller.scheduledTime || Date.now();
-    await purgeAbuseState(env.DB, now, now - MAX_WINDOW_MS);
+    await purgeAbuseState(env.DB, now, now - MAX_WINDOW_MS, DAY_BUCKETS, now - DAY_WINDOW_MS);
     try { await purgeTelemetry(env.DB, now); } catch (e) { console.error("telemetry purge failed", e); }
     let blocks: Array<{ ip: string; failures: number }> = [];
     try { blocks = await autoBlock(env, now); } catch (e) { console.error("auto-block failed", e); }
@@ -63,7 +66,9 @@ export default {
 /** API paths and the methods each accepts. Anything else under /api/v1 is a 404. */
 const API_ROUTES: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
   [/^\/health$/, ["GET"]],
-  [/^\/auth\/(challenge|token|apple)$/, ["POST"]],
+  [/^\/auth\/(challenge|token)$/, ["POST"]],
+  [/^\/auth\/apple$/, ["POST", "DELETE"]],
+  [/^\/account$/, ["DELETE"]],
   [/^\/rooms\/[0-9a-f]{32}\/ws$/, ["GET"]],
   [/^\/(me|hosts|ice)$/, ["GET"]],
   [/^\/pairings$/, ["GET", "POST"]],
@@ -74,7 +79,7 @@ const API_ROUTES: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
 ];
 const PAGE_METHODS = ["GET", "HEAD"] as const;
 
-async function route(req: Request, env: Env, meta: ReqMeta): Promise<Response> {
+async function route(req: Request, env: Env, meta: ReqMeta, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   const m = req.method;
@@ -86,7 +91,7 @@ async function route(req: Request, env: Env, meta: ReqMeta): Promise<Response> {
   const page = publicPage(path);
   if (page) {
     if (m !== "GET" && m !== "HEAD") throw methodNotAllowed(PAGE_METHODS);
-    const res = await page(env, req, meta);
+    const res = await page(env, req, meta, ctx);
     return m === "HEAD" ? new Response(null, res) : res;
   }
 
@@ -113,16 +118,19 @@ async function route(req: Request, env: Env, meta: ReqMeta): Promise<Response> {
   }
 
   // Everything below requires a device token. The token is checked first: it is an
-  // HMAC, no I/O, so a flood of bad tokens costs no rate-limit writes (failures go to
-  // the security log, which throttles itself per IP). Valid callers are then counted
-  // per IP and per device in a single D1 round trip.
+  // HMAC, no I/O, so a flood of bad tokens costs no rate-limit writes. Failures go to
+  // the security log, which throttles itself per network and isolate, and the failure
+  // counter is bumped only for a logged failure, so the flood's D1 writes are capped
+  // too. Valid callers are then counted per IP and per device in a single D1 round trip.
   let me: string;
+  const bearer = bearerFrom(req);
   try {
-    me = await verifyToken(env, bearerFrom(req));
+    me = await verifyToken(env, bearer);
   } catch (e) {
     if (e instanceof HttpError) {
-      await securityLog(env, meta, { event: "auth_failed", outcome: e.code, detail: "bearer" });
-      await bumpCounters(env.DB, [counter("auth", `fail:${e.code}`)]);
+      // "no_token" (nothing sent) is told apart from a token that failed verification.
+      const logged = await securityLog(env, meta, { event: "auth_failed", outcome: bearer ? e.code : "no_token", detail: "bearer" });
+      if (logged) await bumpCounters(env.DB, [counter("auth", `fail:${e.code}`)]);
     }
     throw e;
   }
@@ -223,8 +231,13 @@ async function route(req: Request, env: Env, meta: ReqMeta): Promise<Response> {
     // TURN relay costs money: only devices with an active pairing (as host or client) get
     // credentials (F-07). Freshly registered or fully revoked devices get STUN only.
     // Pairings are self-service (anyone can register two devices and pair them), so
-    // TURN is also capped per client IP; past the cap the answer is STUN-only.
-    const paired = (await hasActivePairing(env.DB, me)) && (await underLimit(env, RULES.turnPerIp, ip));
+    // TURN is also capped per client IP and per device and day; past a cap the answer
+    // is STUN-only. The `ice turn` counter below is the server's own count of minted
+    // credentials: the turn_minted alert reads it, since relayed bytes are only ever
+    // reported by the apps (W4). Neither bounds the bytes relayed: that needs a billing
+    // alert on the Cloudflare account.
+    const paired = (await hasActivePairing(env.DB, me))
+      && (await underLimit(env, RULES.turnPerIp, ip)) && (await underLimit(env, RULES.turnPerDevice, me));
     const { servers, ttl } = await iceServers(env, paired);
     const forceRelay = env.FORCE_RELAY === "true" || !!d?.force_relay || url.searchParams.get("force_relay") === "1";
     const turn = servers.some((s) => !!s.username);
@@ -238,10 +251,18 @@ async function route(req: Request, env: Env, meta: ReqMeta): Promise<Response> {
     try {
       const body = await readJson<Record<string, unknown>>(req, 8 * 1024);
       const token = str(body.identity_token, "identity_token", 4096);
+      // Optional until APPLE_REQUIRE_NONCE: a challenge from POST /auth/challenge binds the
+      // identity token to this device and this moment through its nonce (apple.ts
+      // appleNonce), so a token captured elsewhere can't be replayed to link another device.
+      const challenge = body.challenge === undefined ? null : str(body.challenge, "challenge", 200);
+      if (!challenge && env.APPLE_REQUIRE_NONCE === "true") throw new HttpError(400, "nonce_required", "challenge");
+      const ch = challenge ? await checkChallenge(env, challenge, Date.now()) : null;
       const audiences = (env.APPLE_AUDIENCES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
       const keys = await fetchAppleJwks(env.APPLE_JWKS_URL ?? "https://appleid.apple.com/auth/keys");
-      const claims = await verifyAppleIdentityToken(token, { keys, audiences });
-      userId = await linkAppleUser(env.DB, me, claims.sub, claims.email ?? null, hex(randomBytes(16)), Date.now());
+      const claims = await verifyAppleIdentityToken(token, { keys, audiences, ...(challenge ? { nonce: await appleNonce(challenge, me) } : {}) });
+      // Single use, like an auth challenge, and only spent by a token that verified.
+      if (ch && !(await consumeChallenge(env.DB, ch.id, ch.exp))) throw new HttpError(401, "challenge_used");
+      userId = await linkAppleUser(env.DB, me, claims.sub, hex(randomBytes(16)), Date.now());
     } catch (e) {
       await securityLog(env, meta, { event: "apple_link", deviceId: me, outcome: e instanceof HttpError ? e.code : "error" });
       throw e;
@@ -249,6 +270,19 @@ async function route(req: Request, env: Env, meta: ReqMeta): Promise<Response> {
     await securityLog(env, meta, { event: "apple_link", deviceId: me, outcome: "ok" });
     serverEvent(env, "auth", await productCtx(env, me), geoOf(meta), ["ok", "apple"]);
     return json({ user_id: userId });
+  }
+
+  // Both act on the caller's own device and the user it is linked to; there is no id
+  // in the request to point at anyone else's.
+  if (m === "DELETE" && p === "/auth/apple") {
+    const unlinked = await unlinkAppleUser(env.DB, me);
+    await securityLog(env, meta, { event: "apple_unlink", deviceId: me, outcome: unlinked ? "unlinked" : "noop" });
+    return json({ ok: true, unlinked });
+  }
+  if (m === "DELETE" && p === "/account") {
+    const devices = await deleteUserOf(env.DB, me);
+    await securityLog(env, meta, { event: "apple_unlink", deviceId: me, outcome: devices ? "account_deleted" : "noop", detail: `devices=${devices}` });
+    return json({ ok: true, deleted: devices > 0, devices_unlinked: devices });
   }
 
   throw new HttpError(404, "not_found");
@@ -277,6 +311,7 @@ async function tokenWithTelemetry(env: Env, req: Request, meta: ReqMeta, ip: str
     serverEvent(env, "device_registered", tele, geoOf(meta));
   }
   await bumpCounters(env.DB, incs);
+  await noteAuthOk(env, meta.ip);
   serverEvent(env, "auth", tele, geoOf(meta), ["ok", "token"]);
   return out;
 }
@@ -304,6 +339,9 @@ async function joinRoom(req: Request, env: Env, me: string, hostId: string, meta
   else {
     const state = await pairingState(env.DB, hostId, me);
     role = state === "active" ? "client" : "guest"; // the room accepts guests only while the host has a pairing window open
+    // A host id nobody registered has no room to join: answer what a real host without
+    // an open pairing window answers, without creating a Durable Object for it.
+    if (state === null && !(await getDevice(env.DB, hostId))) return notPaired();
     if (state === "revoked") {
       await securityLog(env, meta, { event: "revoked_retry", deviceId: me, outcome: "connect", detail: `host=${hostId}` });
       await bumpCounters(env.DB, [counter("revoke", "retry")]);
@@ -326,13 +364,13 @@ async function joinRoom(req: Request, env: Env, me: string, hostId: string, meta
   return stub.fetch(new Request("https://room/ws", { headers }));
 }
 
-type PageHandler = (env: Env, req: Request, meta: ReqMeta) => Promise<Response> | Response;
+type PageHandler = (env: Env, req: Request, meta: ReqMeta, ctx?: ExecutionContext) => Promise<Response> | Response;
 
 /** The handler for a public (non-API) path, if `path` is one. */
 function publicPage(path: string): PageHandler | null {
   if (path === "/.well-known/apple-app-site-association") return aasa;
   if (path === "/pair" || path === "/pair/") return pairLandingPage;
-  if (path === "/appcast.xml" || path.startsWith("/downloads/")) return (env, req, meta) => updateFile(env, path.slice(1), req, meta);
+  if (path === "/appcast.xml" || path.startsWith("/downloads/")) return (env, req, meta, ctx) => updateFile(env, path.slice(1), req, meta, ctx);
   return null;
 }
 
@@ -380,13 +418,18 @@ async function pairLandingPage(): Promise<Response> {
 }
 
 /** Sparkle feed + release ZIPs from the optional UPDATES R2 bucket. */
-async function updateFile(env: Env, key: string, req: Request, meta: ReqMeta): Promise<Response> {
+async function updateFile(env: Env, key: string, req: Request, meta: ReqMeta, ctx?: ExecutionContext): Promise<Response> {
   if (!env.UPDATES || key.includes("..")) throw new HttpError(404, "not_found");
   const src = new URL(req.url).searchParams.get("src");
   if (key === "downloads/latest.dmg") return latestDmg(env.UPDATES, src);
   const obj = await env.UPDATES.get(key);
   if (!obj) throw new HttpError(404, "not_found");
-  if (req.method === "GET") await countUpdateFetch(env, key, src, req, meta);
+  if (req.method === "GET") {
+    // Counted after the response is on its way: a slow D1 never delays an update check.
+    const counted = countUpdateFetch(env, key, src, req, meta);
+    if (ctx) ctx.waitUntil(counted);
+    else await counted;
+  }
   const type = UPDATE_TYPES[key.slice(key.lastIndexOf(".") + 1)] ?? "application/octet-stream";
   // Feeds and the release list change with every release; versioned archives never do.
   const listing = key.endsWith(".xml") || key.endsWith(".json");
@@ -406,12 +449,16 @@ const UPDATE_TYPES: Record<string, string> = {
  * Anonymous counters for the funnel and version adoption (daily_counters):
  *   download      file|src|country   GET of a DMG or ZIP (src = "site" from the website button, else "other")
  *   update_check  version|country    GET of appcast.xml; version from Sparkle's User-Agent ("Farhand/0.1.1 Sparkle/2.10.1")
- * HEAD requests and the release list are not counted.
+ * HEAD requests and the release list are not counted. Anyone can send these requests,
+ * so every part of a key comes from a closed set: a file that exists in the bucket, a
+ * released version (else "other"; "unknown" without a Farhand User-Agent), Cloudflare's
+ * country code.
  */
 async function countUpdateFetch(env: Env, key: string, src: string | null, req: Request, meta: ReqMeta) {
-  const country = meta.country || "XX";
+  const country = /^[A-Z0-9]{2}$/.test(meta.country) ? meta.country : "XX";
   if (key === "appcast.xml") {
-    const version = /(?:^|\s)Farhand\/([0-9]+(?:\.[0-9]+){0,3})(?:\s|$)/.exec(req.headers.get("User-Agent") ?? "")?.[1] ?? "unknown";
+    const ua = /(?:^|\s)Farhand\/(\S+)/.exec(req.headers.get("User-Agent") ?? "")?.[1];
+    const version = ua === undefined || !APP_VERSION_RE.test(ua) ? "unknown" : await releasedVersion(env, ua);
     await bumpCounters(env.DB, [counter("update_check", `${version}|${country}`)]);
   } else if (/^downloads\/[A-Za-z0-9._-]+\.(dmg|zip)$/.test(key)) {
     const file = key.slice("downloads/".length);

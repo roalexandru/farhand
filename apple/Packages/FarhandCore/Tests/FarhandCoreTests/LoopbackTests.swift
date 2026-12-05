@@ -13,6 +13,10 @@ final class FakeMedia: HostMediaProvider, @unchecked Sendable {
     /// What `screenLocked` reports (the host polls it during a session).
     var locked = false
     var screenLocked: Bool { lock.withLock { locked } }
+    /// Passwords handed to `typeUnlock` (the real provider types them only while locked).
+    var unlocks: [String] = []
+    var canTypeUnlock: Bool { true }
+    func typeUnlock(password: String) { lock.withLock { unlocks.append(password) } }
     private var source: RTCVideoSource?
     private var capturer: RTCVideoCapturer?
     private var timer: DispatchSourceTimer?

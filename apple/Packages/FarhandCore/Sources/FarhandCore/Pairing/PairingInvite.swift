@@ -9,6 +9,11 @@ public struct PairingInvite: Equatable, Sendable {
     public var inviteSecret: Data
     public var hostName: String
     public var apiBase: String
+    /// `b=1`: this host ties its PairChallenge and PairResult to the client's request
+    /// (F-17), and the client must then insist on it. Hosts before 0.1.11 don't say it.
+    /// It travels in the QR, which the server never sees, so the server can't remove it
+    /// to get the lenient treatment an older host needs.
+    public var bindsCeremony: Bool
 
     public static let defaultLinkBase = "https://farhand.pmnotes.ai/pair"
 
@@ -22,7 +27,9 @@ public struct PairingInvite: Equatable, Sendable {
         Data(SHA256.hash(data: Domain.separated(Domain.pairingWindow, secret)).prefix(16))
     }
 
-    public init(hostDeviceID: String, hostEd25519: Data, hostX25519: Data, inviteSecret: Data, hostName: String, apiBase: String = "") {
+    public init(hostDeviceID: String, hostEd25519: Data, hostX25519: Data, inviteSecret: Data, hostName: String, apiBase: String = "",
+                bindsCeremony: Bool = false) {
+        self.bindsCeremony = bindsCeremony
         self.hostDeviceID = hostDeviceID
         self.hostEd25519 = hostEd25519
         self.hostX25519 = hostX25519
@@ -41,6 +48,7 @@ public struct PairingInvite: Equatable, Sendable {
             URLQueryItem(name: "s", value: inviteSecret.base64URL),
             URLQueryItem(name: "n", value: hostName),
         ] + (apiBase.isEmpty ? [] : [URLQueryItem(name: "u", value: apiBase)])
+          + (bindsCeremony ? [URLQueryItem(name: "b", value: "1")] : [])
         // Encode like URLSearchParams (application/x-www-form-urlencoded) so every implementation agrees.
         let fragment = (c.queryItems ?? []).map { "\($0.name)=\(Self.formEncode($0.value ?? ""))" }.joined(separator: "&")
         return URL(string: "\(Self.defaultLinkBase)#\(fragment)")!
@@ -78,7 +86,8 @@ public struct PairingInvite: Equatable, Sendable {
               k.count == 32, x.count == 32, s.count == 16 else { throw PairingError.malformed }
         guard DeviceID.from(ed25519Public: k) == h else { throw PairingError.deviceIDMismatch }
         self.init(hostDeviceID: h, hostEd25519: k, hostX25519: x, inviteSecret: s,
-                  hostName: Self.sanitizedName(params["n"] ?? ""), apiBase: params["u"] ?? "")
+                  hostName: Self.sanitizedName(params["n"] ?? ""), apiBase: params["u"] ?? "",
+                  bindsCeremony: params["b"] == "1")
     }
 
     /// Generous bound; a real invite fragment is ~250 bytes.

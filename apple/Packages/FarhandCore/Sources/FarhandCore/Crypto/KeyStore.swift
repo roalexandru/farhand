@@ -132,6 +132,23 @@ public struct KeychainKeyStore: KeyStore {
         return data
     }
 
+    /// The query `exists()` runs: attributes only. It never asks for the item's data, so
+    /// the secret isn't decrypted, copied into this process or shown to anyone who can
+    /// watch it, just to learn that there is one.
+    func existenceQuery() throws -> [String: Any] {
+        var q = try base()
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        return q
+    }
+
+    /// Whether the item exists, without reading it (and so without any prompt).
+    public func exists() -> Bool {
+        guard let q = try? existenceQuery() else { return false }
+        let status = SecItemCopyMatching(q as CFDictionary, nil)
+        return status == errSecSuccess || status == errSecInteractionNotAllowed
+    }
+
     /// Add, or update in place if the item exists. Never deletes first, so a failed
     /// write can't destroy the existing key (F-30). An existing legacy item is only
     /// updated if it passes the same checks as `load()`.

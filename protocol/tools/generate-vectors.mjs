@@ -6,10 +6,10 @@ import crypto from "node:crypto";
 import { create, toBinary, fromBinary, toJson } from "@bufbuild/protobuf";
 import * as fh from "./farhand.mjs";
 import { HID_KEYS, swapCtrlCmd, swapCtrlCmdModifiers } from "./hid.mjs";
-import { PeerMessageBodySchema, SignedPeerMessageSchema, EndReason } from "./gen/farhand/v1/peer_pb.js";
+import { PeerMessageBodySchema, SignedPeerMessageSchema, EndReason, RejectReason } from "./gen/farhand/v1/peer_pb.js";
 import { ChannelMessageSchema, MouseButton, ScrollPhase } from "./gen/farhand/v1/datachannel_pb.js";
 import { Platform } from "./gen/farhand/v1/common_pb.js";
-import { PairRequestBodySchema } from "./gen/farhand/v1/pairing_pb.js";
+import { PairRequestBodySchema, PairChallengeBodySchema, PairResultBodySchema } from "./gen/farhand/v1/pairing_pb.js";
 import { SignalingFrameSchema, Role } from "./gen/farhand/v1/signaling_pb.js";
 
 const OUT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../test-vectors");
@@ -95,6 +95,13 @@ const end = peerCase(host, {
   kind: { case: "end", value: { reason: EndReason.HOTKEY, message: "" } },
 });
 
+// The host refuses an offer from a device it doesn't trust, naming that offer's session (never an empty id).
+const rejectNotPaired = peerCase(host, {
+  fromDeviceId: host.deviceId, toDeviceId: client.deviceId, sessionId: SESSION,
+  timestampMs: BigInt(NOW - 900), nonce: nonce16("reject"),
+  kind: { case: "reject", value: { reason: RejectReason.NOT_PAIRED, message: "" } },
+});
+
 // Tampered: a signaling-server MITM swaps the DTLS fingerprint inside the offer but keeps the signature.
 const tamperedBodyMsg = fromBinary(PeerMessageBodySchema, offer.body);
 tamperedBodyMsg.kind.value.sdp = SDP_OFFER.replaceAll("D1:2C:BE:AD", "EE:EE:EE:EE");
@@ -140,6 +147,7 @@ write("peer-messages.json", {
     caseJson("answer_valid", "Host answer, correctly signed.", client, answer, { valid: true, decoded_body: decodedJson(answer.body) }, { trusted_keys: pairedAtClient }),
     caseJson("ice_valid", "Client ICE candidate.", host, ice, { valid: true, decoded_body: decodedJson(ice.body) }, { trusted_keys: pairedAtHost }),
     caseJson("end_valid", "Host ends the session (hotkey).", client, end, { valid: true, decoded_body: decodedJson(end.body) }, { trusted_keys: pairedAtClient }),
+    caseJson("reject_not_paired", "Host refuses an offer: 'not paired', for the offer's own session id. The client acts on it only if session_id is the session it started.", client, rejectNotPaired, { valid: true, decoded_body: decodedJson(rejectNotPaired.body) }, { trusted_keys: pairedAtClient }),
     caseJson("offer_tampered_sdp", "MITM replaced the DTLS fingerprint in the SDP; signature kept. MUST be rejected.", host, tamperedSdp, { valid: false, error: "bad_signature" }, { trusted_keys: pairedAtHost }),
     caseJson("offer_flipped_signature_bit", "One bit of the signature flipped. MUST be rejected.", host, flippedSig, { valid: false, error: "bad_signature" }, { trusted_keys: pairedAtHost }),
     caseJson("offer_impostor_key", "Claims from=client but signed with another key. MUST be rejected.", host, impostor, { valid: false, error: "bad_signature" }, { trusted_keys: pairedAtHost }),
@@ -152,19 +160,66 @@ write("peer-messages.json", {
     description: "Verifying offer_valid twice with the same nonce cache: first accepted, second rejected with error 'replay'.",
     case: "offer_valid",
   },
+  session_ids: {
+    rule: "A session id is 32 lowercase hex digits. Receivers drop a verified message with any other session_id, and a client drops one whose session_id isn't the session it started (an empty id matches nothing).",
+    valid: [SESSION],
+    invalid: ["", SESSION.toUpperCase(), SESSION.slice(0, 31), `${SESSION}0`, "6a1f0c2e-9b7d-4e58-a3c1-f2e4d6b8a0c2", "g".repeat(32)],
+  },
+  restart_case: {
+    description: "A host that started at host_started_ms rejects offer_valid (signed 1500 ms before verify_at_ms) as 'stale' when it started after the message was signed, and accepts it when it started before.",
+    case: "offer_valid",
+    cases: [{ host_started_ms: NOW - 1000, expected: "stale" }, { host_started_ms: NOW - 2000, expected: "valid" }],
+  },
 });
 
 // ---------- pairing.json ----------
 const inviteSecret = seed("invite secret").subarray(0, 16);
 const clientNonce = nonce16("client nonce");
 const hostNonce = nonce16("host nonce");
-const inviteUrl = fh.inviteToUrl({ hostDeviceId: host.deviceId, hostEdPub: host.edPub, hostXPub: host.xPub, inviteSecret, hostName: "Studio Mac" });
-const req = fh.makePairRequest(client, inviteSecret, {
-  client: { deviceId: client.deviceId, keys: { ed25519: client.edPub, x25519: client.xPub }, name: "Test iPhone", platform: Platform.IOS, appVersion: "1.0.0" },
-  hostDeviceId: host.deviceId, clientNonce, timestampMs: BigInt(NOW),
-});
-const challenge = fh.makePairChallenge(host, { hostDeviceId: host.deviceId, clientDeviceId: client.deviceId, hostNonce });
-const result = fh.makePairResult(host, { hostDeviceId: host.deviceId, clientDeviceId: client.deviceId, approved: true, hostName: "Studio Mac" });
+const inviteInit = { hostDeviceId: host.deviceId, hostEdPub: host.edPub, hostXPub: host.xPub, inviteSecret, hostName: "Studio Mac" };
+const inviteUrl = fh.inviteToUrl({ ...inviteInit, bindsCeremony: true });
+const legacyInviteUrl = fh.inviteToUrl(inviteInit);   // as hosts up to 0.1.10 write it
+const clientInfo = { deviceId: client.deviceId, keys: { ed25519: client.edPub, x25519: client.xPub }, name: "Test iPhone", platform: Platform.IOS, appVersion: "1.0.0" };
+const req = fh.makePairRequest(client, inviteSecret, { client: clientInfo, hostDeviceId: host.deviceId, clientNonce, timestampMs: BigInt(NOW) });
+const requestHash = fh.pairRequestHash(req.body);
+const challenge = fh.makePairChallenge(host, { hostDeviceId: host.deviceId, clientDeviceId: client.deviceId, hostNonce, requestHash });
+const result = fh.makePairResult(host, { hostDeviceId: host.deviceId, clientDeviceId: client.deviceId, approved: true, hostName: "Studio Mac", requestHash, hostNonce });
+
+// An earlier ceremony of the same two devices (another request, another host nonce): what
+// a server could replay into this one.
+const oldReq = fh.makePairRequest(client, inviteSecret, { client: clientInfo, hostDeviceId: host.deviceId, clientNonce: nonce16("older client nonce"), timestampMs: BigInt(NOW - 3_600_000) });
+const oldHostNonce = nonce16("older host nonce");
+const oldHash = fh.pairRequestHash(oldReq.body);
+const ids = { hostDeviceId: host.deviceId, clientDeviceId: client.deviceId };
+const oldChallenge = fh.makePairChallenge(host, { ...ids, hostNonce: oldHostNonce, requestHash: oldHash });
+const oldResult = fh.makePairResult(host, { ...ids, approved: true, hostName: "Studio Mac", requestHash: oldHash, hostNonce: oldHostNonce });
+const wrongNonceResult = fh.makePairResult(host, { ...ids, approved: true, hostName: "Studio Mac", requestHash, hostNonce: oldHostNonce });
+// As a host up to 0.1.10 signs them: no binding fields.
+const unboundChallenge = fh.makePairChallenge(host, { ...ids, hostNonce });
+const unboundResult = fh.makePairResult(host, { ...ids, approved: true, hostName: "Studio Mac" });
+const ceremonyCase = (name, description, kind, signed, hostBinds, expected) =>
+  ({ name, description, kind, wire_hex: fh.hex(signed.wire), host_binds: hostBinds, expected });
+
+// Links that are not invites, each with the error a parser must give.
+const frag = inviteUrl.slice(inviteUrl.indexOf("#"));
+const withParam = (k, v) => inviteUrl.replace(new RegExp(`([#&])${k}=[^&]*`), `$1${k}=${v}`);
+const invalidInvites = [
+  ["http_scheme", `http://farhand.pmnotes.ai/pair${frag}`, "malformed"],
+  ["custom_scheme", `farhand://pair${frag}`, "malformed"],
+  ["other_host", `https://farhand.pmnotes.ai.example.com/pair${frag}`, "malformed"],
+  ["credentials", `https://farhand.pmnotes.ai@example.com/pair${frag}`, "malformed"],
+  ["userinfo_before_host", `https://user@farhand.pmnotes.ai/pair${frag}`, "malformed"],
+  ["port", `https://farhand.pmnotes.ai:8443/pair${frag}`, "malformed"],
+  ["query", `https://farhand.pmnotes.ai/pair?next=1${frag}`, "malformed"],
+  ["other_path", `https://farhand.pmnotes.ai/pairing${frag}`, "malformed"],
+  ["no_fragment", "https://farhand.pmnotes.ai/pair", "malformed"],
+  ["duplicate_key", `${inviteUrl}&h=${mallory.deviceId}`, "malformed"],
+  ["oversized_fragment", `${inviteUrl}&z=${"a".repeat(2048)}`, "malformed"],
+  ["version_2", withParam("v", "2"), "unsupported_version"],
+  ["short_key", withParam("k", fh.b64url(host.edPub.subarray(0, 31))), "malformed"],
+  ["short_secret", withParam("s", fh.b64url(inviteSecret.subarray(0, 15))), "malformed"],
+  ["key_of_another_device", withParam("k", fh.b64url(mallory.edPub)), "device_id_mismatch"],
+].map(([name, url, error]) => ({ name, url, error }));
 const sharedHost = fh.x25519Shared(host.xPrivate, client.xPub);
 const sharedClient = fh.x25519Shared(client.xPrivate, host.xPub);
 if (fh.hex(sharedHost) !== fh.hex(sharedClient)) throw new Error("x25519 mismatch");
@@ -178,6 +233,12 @@ write("pairing.json", {
     invite_secret_hex: fh.hex(inviteSecret),
     host_device_id: host.deviceId,
     host_name: "Studio Mac",
+    binds_ceremony: true,
+    legacy_url: legacyInviteUrl,
+    legacy_note: "As a host up to 0.1.10 writes it (no b=1): parses to the same invite with binds_ceremony false.",
+    case_insensitive_url: inviteUrl.replace("https://farhand.pmnotes.ai", "HTTPS://Farhand.PMNotes.AI"),
+    invalid: invalidInvites,
+    invalid_note: "Only https://farhand.pmnotes.ai/pair#... is an invite: no other scheme, host, port, path, credentials or query, a fragment of at most 2048 bytes, no repeated key.",
   },
   pair_request: {
     domain: fh.DOMAIN.pairRequest,
@@ -192,9 +253,28 @@ write("pairing.json", {
   },
   pair_challenge: {
     domain: fh.DOMAIN.pairChallenge, body_hex: fh.hex(challenge.body), signature_hex: fh.hex(challenge.signature), wire_hex: fh.hex(challenge.wire),
+    decoded_body: toJson(PairChallengeBodySchema, fromBinary(PairChallengeBodySchema, challenge.body)),
   },
   pair_result: {
     domain: fh.DOMAIN.pairResult, body_hex: fh.hex(result.body), signature_hex: fh.hex(result.signature), wire_hex: fh.hex(result.wire),
+    decoded_body: toJson(PairResultBodySchema, fromBinary(PairResultBodySchema, result.body)),
+  },
+  ceremony: {
+    rule: "request_hash = SHA-256(PairRequest.body). A challenge must carry it; a result must carry it and the host_nonce of the challenge. With b=1 in the invite (host_binds) both are required; without it, a challenge or result with neither field is accepted (hosts up to 0.1.10). Anything else is from another ceremony: ignore it (error wrong_ceremony), don't end the pairing.",
+    request_hash_hex: fh.hex(requestHash),
+    host_nonce_hex: fh.hex(hostNonce),
+    cases: [
+      ceremonyCase("challenge_bound", "The challenge for this request.", "challenge", challenge, true, { valid: true }),
+      ceremonyCase("challenge_from_older_ceremony", "Validly signed by the host, for an earlier request of the same client. MUST be ignored.", "challenge", oldChallenge, true, { valid: false, error: "wrong_ceremony" }),
+      ceremonyCase("challenge_unbound_old_host", "No request_hash, and the invite had no b=1: a host up to 0.1.10.", "challenge", unboundChallenge, false, { valid: true }),
+      ceremonyCase("challenge_binding_stripped", "No request_hash although the invite said b=1. MUST be ignored.", "challenge", unboundChallenge, true, { valid: false, error: "wrong_ceremony" }),
+      ceremonyCase("result_bound", "The approval of this ceremony.", "result", result, true, { valid: true }),
+      ceremonyCase("result_from_older_ceremony", "An approval the host signed in an earlier ceremony, replayed. MUST be ignored.", "result", oldResult, true, { valid: false, error: "wrong_ceremony" }),
+      ceremonyCase("result_from_older_ceremony_old_invite", "The same replay when the invite had no b=1: a result that names a ceremony must name this one.", "result", oldResult, false, { valid: false, error: "wrong_ceremony" }),
+      ceremonyCase("result_other_host_nonce", "This request, but the host nonce of another challenge. MUST be ignored.", "result", wrongNonceResult, true, { valid: false, error: "wrong_ceremony" }),
+      ceremonyCase("result_unbound_old_host", "No binding fields, and the invite had no b=1: a host up to 0.1.10.", "result", unboundResult, false, { valid: true }),
+      ceremonyCase("result_binding_stripped", "No binding fields although the invite said b=1. MUST be ignored.", "result", unboundResult, true, { valid: false, error: "wrong_ceremony" }),
+    ],
   },
   sas: {
     domain: fh.DOMAIN.pairingSas,
@@ -250,6 +330,9 @@ write("channel-messages.json", {
     ch("terminal_exit_status", { case: "terminalExit", value: { status: 3, reason: "" } }, "shell exited with status 3"),
     ch("set_resolution", { case: "setResolution", value: { mode: { widthPt: 1280, heightPt: 800, hidpi: true } } }, "client asks the host to run the captured display at 1280x800 points, HiDPI"),
     ch("set_resolution_restore", { case: "setResolution", value: { mode: {} } }, "zero-size mode: back to the owner's own resolution"),
+    ch("unlock", { case: "unlock", value: { password: "correct horse 🐴" } }, "fh-r; the host types it only while it shows its lock screen (HostFeatures.unlock)"),
+    ch("host_features", { case: "hostFeatures", value: { files: true, displaySelect: true, resolution: true, clipboardSync: true, unlock: true } }, "host -> client when the channels open"),
+    ch("file_request", { case: "fileRequest", value: {} }, "fh-f; the only thing that lets a host send files to this client"),
     ch("terminal_exit_refused", { case: "terminalExit", value: { status: -1, reason: "Terminal access is turned off on this Mac." } }, "host refused TerminalOpen; negative int32 is a 10-byte varint"),
   ],
   seq_newer: {

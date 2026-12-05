@@ -40,6 +40,12 @@ public final class StateAuthenticator: @unchecked Sendable {
         try counters.store(for: url).save(Data(bytes))
     }
 
+    /// Removes the counter for `url`, only to undo creating one for a file that was then
+    /// never written (`TrustStore.persistLocked`).
+    func forgetGeneration(for url: URL) {
+        try? counters.store(for: url).delete()
+    }
+
     /// A key that lives only in this process: files it signs don't verify after a
     /// restart (they fail closed). For tests and previews.
     public static let processLocal = StateAuthenticator(secrets: InMemoryKeyStore())

@@ -115,20 +115,27 @@ public final class RouterPortMapper: HostPortMapper, @unchecked Sendable {
     private func pcp(_ gw: String, _ local: String, _ port: UInt16, _ ext: UInt16, _ life: UInt32, _ nonce: [UInt8]) -> PortMapping? {
         guard let req = PCP.mapUDPRequest(clientIP: local, internalPort: port, suggestedExternal: ext, lifetime: life, nonce: nonce),
               let resp = LANSocket.exchange(req, with: gw, port: config.pcpPort, bindTo: local, waits: config.waits,
-                                            accept: { PCP.parseMap($0, nonce: nonce) != nil || PCP.isUnsupportedVersion($0) }),
-              let m = PCP.parseMap(resp, nonce: nonce), m.result == 0, life == 0 || m.lifetime > 0 else { return nil }
+                                            accept: { PCP.parseMap($0, nonce: nonce, internalPort: port) != nil || PCP.isUnsupportedVersion($0) }),
+              let m = PCP.parseMap(resp, nonce: nonce, internalPort: port), m.result == 0, life == 0 || m.lifetime > 0 else { return nil }
         return PortMapping(externalIP: m.externalIP, externalPort: m.externalPort, internalPort: port, method: .pcp)
     }
 
     private func natpmp(_ gw: String, _ local: String, _ port: UInt16, _ ext: UInt16, _ life: UInt32) -> PortMapping? {
         let req = NATPMP.mapUDPRequest(internalPort: port, suggestedExternal: ext, lifetime: life)
+        // NAT-PMP has no nonce: the answer is tied to the request by coming from the
+        // router's port to this socket (connected, see LANSocket.exchange), by its opcode
+        // and by the internal port asked for (S6).
         guard let resp = LANSocket.exchange(req, with: gw, port: config.pcpPort, bindTo: local, waits: config.waits,
-                                            accept: { NATPMP.parseMapUDP($0)?.internalPort == port || $0.count >= 4 && $0[$0.startIndex + 1] == 129 }),
-              let m = NATPMP.parseMapUDP(resp), life == 0 || m.lifetime > 0 else { return nil }
+                                            accept: { NATPMP.parseMapUDP($0, internalPort: port, requestedLifetime: life) != nil
+                                                || NATPMP.isMapUDPResponse($0) && NATPMP.parseMapUDP($0) == nil }),
+              let m = NATPMP.parseMapUDP(resp, internalPort: port, requestedLifetime: life) else { return nil }
         if life == 0 { return PortMapping(externalIP: "", externalPort: m.externalPort, internalPort: port, method: .natpmp) }
         guard let ipResp = LANSocket.exchange(NATPMP.externalAddressRequest(), with: gw, port: config.pcpPort, bindTo: local,
                                               waits: config.waits, accept: { NATPMP.parseExternalAddress($0) != nil }),
-              let ip = NATPMP.parseExternalAddress(ipResp) else {
+              let ip = NATPMP.parseExternalAddress(ipResp),
+              // Same router, a moment later: its clock didn't run backwards (it would after
+              // a restart, which also drops the mapping just made).
+              let mapped = NATPMP.epoch(resp), let asked = NATPMP.epoch(ipResp), asked >= mapped else {
             _ = natpmp(gw, local, port, 0, 0)
             return nil
         }

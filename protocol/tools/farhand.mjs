@@ -93,9 +93,10 @@ export function signPeerMessage(sender, bodyInit) {
  * @param trusted    Map<deviceId, ed25519 public key> of paired peers
  * @param nowMs      current time
  * @param seenNonces Set<string> of `${from}:${hex(nonce)}` already accepted (mutated on success)
+ * @param notBeforeMs when this receiver's replay cache began (a host: when it started); optional
  * @returns {{ok:true, body}} | {{ok:false, error:string}}
  */
-export function verifyPeerMessage(wire, { receiverId, trusted, nowMs, seenNonces = new Set() }) {
+export function verifyPeerMessage(wire, { receiverId, trusted, nowMs, seenNonces = new Set(), notBeforeMs }) {
   let env;
   try { env = fromBinary(SignedPeerMessageSchema, wire); } catch { return { ok: false, error: "malformed" }; }
   let body;
@@ -105,6 +106,8 @@ export function verifyPeerMessage(wire, { receiverId, trusted, nowMs, seenNonces
   if (!ed25519Verify(key, domainSeparated(DOMAIN.peer, env.body), env.signature)) return { ok: false, error: "bad_signature" };
   if (body.toDeviceId !== receiverId) return { ok: false, error: "wrong_recipient" };
   if (Math.abs(Number(body.timestampMs) - nowMs) > MAX_CLOCK_SKEW_MS) return { ok: false, error: "stale" };
+  // The nonce cache is in memory only: what was signed before it began may have been accepted already.
+  if (notBeforeMs !== undefined && Number(body.timestampMs) < notBeforeMs) return { ok: false, error: "stale" };
   if (body.nonce.length !== 16) return { ok: false, error: "malformed" };
   const nonceKey = `${body.fromDeviceId}:${hex(body.nonce)}`;
   if (seenNonces.has(nonceKey)) return { ok: false, error: "replay" };
@@ -151,6 +154,57 @@ export const makePairChallenge = (host, init) =>
 export const makePairResult = (host, init) =>
   makeSignedHostMessage(host, DOMAIN.pairResult, PairResultBodySchema, PairResultSchema, init);
 
+/** What ties a PairChallenge and a PairResult to one request: SHA-256 of the signed PairRequest.body. */
+export function pairRequestHash(requestBody) {
+  return new Uint8Array(crypto.createHash("sha256").update(Buffer.from(requestBody)).digest());
+}
+
+const sameBytes = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+/**
+ * Does a host-signed challenge or result belong to the ceremony this client started?
+ *   "bound"   it names this request (and, for a result, the challenge's host nonce)
+ *   "unbound" it names none, and the invite had no b=1 (a host before 0.1.11): accept
+ *   "foreign" it names another ceremony, or none although the invite said b=1: ignore it
+ * hostBinds comes from the invite (the QR), which no server sees, so it can't be stripped.
+ */
+function ceremony({ requestHash, hostNonce, expectedRequestHash, expectedHostNonce, hostBinds }) {
+  if (requestHash.length === 0 && (hostNonce ?? new Uint8Array()).length === 0) return hostBinds ? "foreign" : "unbound";
+  if (!sameBytes(requestHash, expectedRequestHash)) return "foreign";
+  if (hostNonce !== undefined && !sameBytes(hostNonce, expectedHostNonce ?? new Uint8Array())) return "foreign";
+  return "bound";
+}
+
+/**
+ * Client side: verifies a PairChallenge against the host key from the invite.
+ * @param requestBody the exact PairRequest.body this client sent
+ * @returns {{ok:true, body}} | {{ok:false, error}} with error bad_signature | malformed | wrong_ceremony
+ */
+export function verifyPairChallenge(wire, { hostEdPub, hostDeviceId, clientDeviceId, requestBody, hostBinds }) {
+  let env, body;
+  try { env = fromBinary(PairChallengeSchema, wire); } catch { return { ok: false, error: "malformed" }; }
+  if (!ed25519Verify(hostEdPub, domainSeparated(DOMAIN.pairChallenge, env.body), env.signature)) return { ok: false, error: "bad_signature" };
+  try { body = fromBinary(PairChallengeBodySchema, env.body); } catch { return { ok: false, error: "malformed" }; }
+  if (body.hostNonce.length !== 16 || body.hostDeviceId !== hostDeviceId || body.clientDeviceId !== clientDeviceId) return { ok: false, error: "malformed" };
+  const c = ceremony({ requestHash: body.requestHash, expectedRequestHash: pairRequestHash(requestBody), hostBinds });
+  return c === "foreign" ? { ok: false, error: "wrong_ceremony" } : { ok: true, body };
+}
+
+/**
+ * Client side: verifies a PairResult.
+ * @param hostNonce the host_nonce of the challenge this client accepted
+ */
+export function verifyPairResult(wire, { hostEdPub, hostDeviceId, clientDeviceId, requestBody, hostNonce, hostBinds }) {
+  let env, body;
+  try { env = fromBinary(PairResultSchema, wire); } catch { return { ok: false, error: "malformed" }; }
+  if (!ed25519Verify(hostEdPub, domainSeparated(DOMAIN.pairResult, env.body), env.signature)) return { ok: false, error: "bad_signature" };
+  try { body = fromBinary(PairResultBodySchema, env.body); } catch { return { ok: false, error: "malformed" }; }
+  if (body.hostDeviceId !== hostDeviceId || body.clientDeviceId !== clientDeviceId) return { ok: false, error: "malformed" };
+  const c = ceremony({ requestHash: body.requestHash, hostNonce: body.hostNonce, expectedRequestHash: pairRequestHash(requestBody),
+    expectedHostNonce: hostNonce, hostBinds });
+  return c === "foreign" ? { ok: false, error: "wrong_ceremony" } : { ok: true, body };
+}
+
 export function x25519Shared(xPrivate, peerXPub) {
   return new Uint8Array(crypto.diffieHellman({ privateKey: xPrivate, publicKey: xPublicKeyObject(peerXPub) }));
 }
@@ -172,7 +226,11 @@ export function pairingSas({ sharedSecret, inviteSecret, hostEdPub, clientEdPub,
 }
 
 // ---------- QR invite URL ----------
-export function inviteToUrl({ hostDeviceId, hostEdPub, hostXPub, inviteSecret, hostName, apiBase = "" }) {
+export const INVITE_HOST = "farhand.pmnotes.ai";
+export const INVITE_PATH = "/pair";
+export const MAX_INVITE_FRAGMENT_BYTES = 2048;
+
+export function inviteToUrl({ hostDeviceId, hostEdPub, hostXPub, inviteSecret, hostName, apiBase = "", bindsCeremony = false }) {
   const p = new URLSearchParams();
   p.set("v", "1");
   p.set("h", hostDeviceId);
@@ -181,22 +239,52 @@ export function inviteToUrl({ hostDeviceId, hostEdPub, hostXPub, inviteSecret, h
   p.set("s", b64url(inviteSecret));
   p.set("n", hostName);
   if (apiBase) p.set("u", apiBase);
-  return `https://farhand.pmnotes.ai/pair#${p.toString()}`;
+  if (bindsCeremony) p.set("b", "1");
+  return `https://${INVITE_HOST}${INVITE_PATH}#${p.toString()}`;
 }
 
+const strictB64url = (s) => {
+  if (s === undefined || !/^[A-Za-z0-9_-]+$/.test(s)) throw new Error("malformed");
+  return unb64url(s);
+};
+
+/**
+ * Parses a pairing link, as strictly as the apps do. Everything before the fragment must
+ * be exactly the official link: https, the official host (case-insensitive, as DNS is),
+ * path /pair (or /pair/), and no credentials, port or query. Any other link is not an
+ * invite, however plausible its fragment: a client that accepted other hosts or schemes
+ * would take invites from any page or app that can open a link. The fragment is at most
+ * 2048 bytes and no key may repeat (which value did the Mac write?).
+ * The caller must still sanitize hostName before showing it (no control or bidi characters).
+ */
 export function inviteFromUrl(url) {
-  const u = new URL(url);
-  const p = new URLSearchParams(u.hash.slice(1));
-  if (p.get("v") !== "1") throw new Error("unsupported_version");
+  const hashAt = url.indexOf("#");
+  if (hashAt < 0) throw new Error("malformed");
+  const m = /^https:\/\/([^/]*)(\/.*)?$/i.exec(url.slice(0, hashAt));
+  if (!m || m[1].toLowerCase() !== INVITE_HOST || (m[2] !== INVITE_PATH && m[2] !== `${INVITE_PATH}/`)) throw new Error("malformed");
+  const fragment = url.slice(hashAt + 1);
+  if (fragment.length === 0 || Buffer.byteLength(fragment, "utf8") > MAX_INVITE_FRAGMENT_BYTES) throw new Error("malformed");
+  const params = new Map();
+  for (const pair of fragment.split("&")) {
+    const eq = pair.indexOf("=");
+    if (eq <= 0 || eq === pair.length - 1) continue;        // no key or no value: not a parameter
+    const key = pair.slice(0, eq);
+    if (params.has(key)) throw new Error("malformed");
+    let value = pair.slice(eq + 1).replaceAll("+", " ");
+    try { value = decodeURIComponent(value); } catch { /* keep the raw text */ }
+    params.set(key, value);
+  }
+  if (params.get("v") !== "1") throw new Error("unsupported_version");
   const inv = {
-    hostDeviceId: p.get("h"),
-    hostEdPub: unb64url(p.get("k") ?? ""),
-    hostXPub: unb64url(p.get("x") ?? ""),
-    inviteSecret: unb64url(p.get("s") ?? ""),
-    hostName: p.get("n") ?? "",
-    apiBase: p.get("u") ?? "",
+    hostDeviceId: params.get("h"),
+    hostEdPub: strictB64url(params.get("k")),
+    hostXPub: strictB64url(params.get("x")),
+    inviteSecret: strictB64url(params.get("s")),
+    hostName: params.get("n") ?? "",
+    apiBase: params.get("u") ?? "",
+    bindsCeremony: params.get("b") === "1",
   };
-  if (inv.hostEdPub.length !== 32 || inv.hostXPub.length !== 32 || inv.inviteSecret.length !== 16) throw new Error("malformed");
+  if (inv.hostDeviceId === undefined || inv.hostEdPub.length !== 32 || inv.hostXPub.length !== 32 || inv.inviteSecret.length !== 16) throw new Error("malformed");
   if (deviceIdFor(inv.hostEdPub) !== inv.hostDeviceId) throw new Error("device_id_mismatch");
   return inv;
 }

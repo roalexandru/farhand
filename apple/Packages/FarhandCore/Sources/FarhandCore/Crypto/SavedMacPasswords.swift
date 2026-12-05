@@ -12,6 +12,11 @@ import Security
 ///   can't use it), or the device passcode on a device without biometrics. A Developer ID
 ///   Mac build without that entitlement keeps it in the login keychain, readable only by
 ///   Farhand (see `KeychainKeyStore`), and asks for Touch ID or the Mac's password first.
+///   On that build the question is asked by Farhand (`LAContext.evaluatePolicy`), not
+///   enforced by the keychain: the login keychain can't tie an item to biometrics, so
+///   code running as Farhand could read the item without asking. Only the
+///   data-protection keychain closes that, and a Developer ID app gets it only with a
+///   provisioning profile from the owner's Apple developer account (docs/setup.md).
 /// - Never logged; the value only leaves the Keychain to be typed into the Mac's lock
 ///   screen over the session's encrypted data channel.
 public enum SavedMacPasswords {
@@ -50,7 +55,8 @@ public enum SavedMacPasswords {
 
     /// Whether a password is saved for `hostID` (no prompt).
     public static func isSaved(hostID: String) -> Bool {
-        if !useKeychainAccessControl { return (try? legacyStore(hostID).load()) != nil }
+        // Attributes only on both paths: the password itself is never loaded to answer this.
+        if !useKeychainAccessControl { return legacyStore(hostID).exists() }
         var q = baseQuery(hostID)
         q[kSecReturnAttributes as String] = true
         let ctx = LAContext()
@@ -84,7 +90,7 @@ public enum SavedMacPasswords {
         ctx.localizedReason = reason
         guard useKeychainAccessControl else {
             let store = legacyStore(hostID)
-            guard (try? store.load()) != nil else { return .notSaved }
+            guard store.exists() else { return .notSaved }
             let policy: LAPolicy = biometryName != nil ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
             let ok = DispatchSemaphore(value: 0)
             var granted = false

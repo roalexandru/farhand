@@ -6,7 +6,7 @@ alone. Check your implementation against `test-vectors/`. The Node reference
 in `tools/` shows one way to do each step:
 
 ```bash
-cd protocol/tools && npm install && npm run verify   # 224 checks, exit 0
+cd protocol/tools && npm install && npm run verify   # 290 checks, exit 0
 ```
 
 | File | Contents |
@@ -106,8 +106,12 @@ Host                                   Server                         Client
 **Invite URL** (the QR content). It is a fragment URL, so the secret is never sent to a server:
 
 ```
-https://farhand.pmnotes.ai/pair#v=1&h=<host_device_id>&k=<b64url ed25519>&x=<b64url x25519>&s=<b64url 16-byte secret>&n=<host name>[&u=<api base>]
+https://farhand.pmnotes.ai/pair#v=1&h=<host_device_id>&k=<b64url ed25519>&x=<b64url x25519>&s=<b64url 16-byte secret>&n=<host name>[&u=<api base>][&b=1]
 ```
+
+**Only that link is an invite.** A client must refuse anything else before it looks at the fragment: the scheme must be `https`, the host `farhand.pmnotes.ai` (compared case-insensitively), the path `/pair` or `/pair/`, with no credentials, no port and no query. The fragment is at most 2048 bytes, and a key that appears twice makes the link invalid (which value did the Mac write?). Unknown keys are ignored. A client that took other hosts or schemes would accept invites from any page or app able to open a link. Show `n` only after removing control and bidirectional-override characters. Vectors: `invite.invalid` in `pairing.json`.
+
+`b=1` says that this host binds its replies to the request (below). Hosts up to 0.1.10 don't write it.
 
 The client must check that `deviceId(k) == h`. The host must check all of the following before replying:
 
@@ -130,6 +134,13 @@ code = uint32_be(HKDF-SHA256(ikm, salt, info, 4)) mod 1_000_000   → 6 digits, 
 
 The client verifies `PairChallenge` and `PairResult` against the host Ed25519 key from the QR, not one supplied by the server. Vectors: `pairing.json` (expected code `475344`).
 
+**One ceremony.** A host signature alone doesn't say which pairing attempt a challenge or a result belongs to, so the server could replay an approval the host signed earlier for the same client. Both therefore name the request they answer:
+
+- `PairChallengeBody.request_hash` = `SHA-256(PairRequest.body)`, over the exact bytes the client sent.
+- `PairResultBody.request_hash` (the same) and `PairResultBody.host_nonce` = the `host_nonce` of the challenge.
+
+The client checks them against its own request and the challenge it accepted. If the invite had `b=1` they are required. If it didn't (a host up to 0.1.10), a challenge or result that carries neither field is accepted, and one that carries either must still match. Anything else comes from another ceremony: ignore it and keep waiting, don't end the pairing (and never trust the host because of it). The invite never passes through the server, so the server can't remove `b=1` to get the lenient rule. Vectors: `ceremony` in `pairing.json`, including replays from an older ceremony.
+
 **Confirmation ceremony (enforced on the host).** The host never displays its SAS. The user types the 6 digits shown on the client into the host, and the host approves only if they equal its own SAS (constant-time compare). There is no default "Approve" button. After 3 wrong codes, or if a second valid `PairRequest` from a different device (or with a different nonce) arrives while one is pending, the host sends a signed rejection, destroys the invite secret and closes the window; the user must start over with a new code. A byte-identical duplicate request is ignored. Client names are sanitized (control, bidi and zero-width characters stripped, at most 40 characters) before they are shown or stored. A client app may additionally hold a host-signed approval until its own user confirms on the client.
 
 ## 5. Sessions (signed SDP)
@@ -149,7 +160,15 @@ The client always makes the offer. One connection attempt runs as follows:
 2. The Ed25519 signature over `"farhand/v1/peer" || 0x00 || body` verifies with that peer's stored key.
 3. `to_device_id` equals the receiver's ID.
 4. `|now - timestamp_ms| <= 120000`.
-5. `(from_device_id, nonce)` has not been seen before (keep a cache for at least 240 s).
+5. `(from_device_id, nonce)` has not been seen before (keep a cache for at least 240 s). Bound the cache per sender, and when a sender's share is full refuse its new messages (the apps: 1024 nonces, error `rate_limited`) rather than forget nonces that could then be replayed.
+6. `session_id` is 32 lowercase hex digits. There is no "any session" value: an empty id matches nothing.
+7. A host rejects a message whose `timestamp_ms` is before the moment its nonce cache began (its start), as `stale`: the cache doesn't outlive the process, so an offer captured before a restart could otherwise be replayed after it. A client connecting just after the host starts is unaffected, because its message is newer (by the client's clock: a client whose clock runs behind the host's is refused for that long, and retries).
+
+**Which session.** After those checks a host acts on `ice` and `end` only when `session_id` is the current session's and the sender is that session's peer; one paired device can't end another's session. A client acts only on messages whose `session_id` is the session it started, including `reject`.
+
+**Not paired.** When a host gets an offer from a device it doesn't trust (the server let it into the room, but the host's own list doesn't have it), it can't verify the offer. It answers `reject{NOT_PAIRED}` with the offer's own `session_id`, to the sender the server authenticated, at most twice a minute per device. Hosts up to 0.1.10 sent that reject with an empty `session_id`; a client must not take it for its session (it could be replayed into any attempt). The apps only use it to word the timeout that follows.
+
+**What the server says.** A `Kick`, an HTTP 403 on joining and the role in `Welcome` come from the server and are not signed by the host. Show them as the service's statement ("The service reports that this device was removed…"), not as the Mac's.
 
 The SDP carries the DTLS certificate fingerprint. Because the SDP is signed, the signaling server can't substitute its own certificate, so it can't MITM the media or data channels. Vectors: `peer-messages.json`. The vectors include tampered SDP, a flipped signature bit, an impostor key, an unpaired sender, a revoked sender, the wrong recipient, a stale timestamp, and a replay.
 
@@ -164,8 +183,10 @@ Every message is one `ChannelMessage`, at most 256 KiB serialized (the SCTP max-
 - **Keys.** USB HID usage page 0x07. Modifiers are sent as their own key events (`0xE0–0xE7`). Every event also carries the full modifier byte (boot-protocol layout), so the host can resync. `TextInput` types Unicode directly. Use it for soft keyboards, IME and emoji: it doesn't depend on the host's keyboard layout.
 - **Ctrl↔⌘.** With `SessionOptions.swap_ctrl_cmd`, the host swaps `0xE0↔0xE3` and `0xE4↔0xE7`, and the matching modifier bits.
 - **ReleaseAll.** Send it on focus loss and before ending the session.
-- **Host → client.** The host sends `DisplayInfo` (also after resolution changes), `CursorPosition` (when the cursor moves locally) and `HostStatus`: once when the channels open, then whenever it changes. `screen_locked` is set while the host shows its lock screen (screen sessions only); a client may then offer to type the password, as one `TextInput` per character followed by the Return key (HID 0x28). The password is typed like any other input and is never stored.
-- **HostFeatures** (host → client, once the channels open, again when a setting changes): `files` (accepts file transfer on `fh-f`), `display_select` (accepts `SelectDisplay`) and `resolution` (accepts `SetResolution`). A host that predates a field leaves it false; clients hide that feature.
+- **Host → client.** The host sends `DisplayInfo` (also after resolution changes), `CursorPosition` (when the cursor moves locally) and `HostStatus`: once when the channels open, then whenever it changes. `screen_locked` is set while the host shows its lock screen (screen sessions only); a client may then offer to type the password.
+- **Unlock.** `Unlock{password}` (client → host, `fh-r`, at most 1024 UTF-16 units) asks the host to type the password into its lock screen and press Return. The host does so only while the lock screen is showing, checked when it types, and drops the message otherwise (also in paused and terminal-only sessions), so the password can't end up in whatever app has the focus. Send it only to a host with `HostFeatures.unlock`. For a host without it (up to 0.1.10), send one `TextInput` per character followed by the Return key (HID 0x28); that host types them wherever the focus is, so the client must check `screen_locked` at the moment it sends, and must not send twice while waiting for the status to change. The host never stores or logs the password. A client may keep it for the user, only on request, only on that device (never a synced keychain) and behind the device's own authentication.
+- **HostFeatures** (host → client, once the channels open, again when a setting changes): `files` (accepts file transfer on `fh-f`), `display_select` (accepts `SelectDisplay`), `resolution` (accepts `SetResolution`), `clipboard_sync` (below) and `unlock` (accepts `Unlock`). A host that predates a field leaves it false; clients hide that feature.
+- **Channels.** The client creates all three channels. A client must close any data channel the host opens and never read from it; a host accepts only the first channel of each of the three labels.
 
 ### Displays
 
@@ -179,8 +200,11 @@ File transfer uses a third channel, `fh-f` (reliable, ordered), so bulk data nev
 
 - **Sending** (either direction): `FileOffer{id, name, size, mime_type, purpose, index, count}`, then `FileChunk{id, offset, data}` in order (at most 64 KiB each, `offset` = bytes so far), then `FileEnd{id, sha256}`. Clients use odd ids, hosts even ones. Senders stop reading while the channel has more than 1 MiB queued and resume below 256 KiB.
 - **Receiving:** the receiver strips the name to its last path component (no control or bidi characters, no leading dots), saves to a hidden `.part` file next to the destination and keeps it only if size and SHA-256 match. It then echoes the `FileEnd` back as the confirmation. `FileCancel{id, reason}` from the receiver refuses or aborts a file (turned off, too big, no space, damaged); from the sender it stops sending. Partial files are deleted when a transfer fails or the session ends.
-- **Purpose:** `SAVE` files go to the Mac's Downloads folder, or to the app's Documents on iPhone/iPad (Files › On My iPhone › Farhand). `CLIPBOARD` data (an image, at most 64 MiB) is put on the receiver's clipboard instead.
-- **`FileRequest`** (client → host): "send me what is copied on the Mac". Copied files come back as `SAVE` offers, a copied image as a `CLIPBOARD` offer, copied text as `Clipboard` on `fh-r`, and nothing copied as `FileCancel{id: 0, reason}`.
+- **Purpose:** `SAVE` files go to the Mac's Downloads folder, or to the app's Documents on iPhone/iPad (Files › On My iPhone › Farhand). `CLIPBOARD` data (an image, at most 64 MiB to a Mac and 32 MiB to an iPhone or iPad) is put on the receiver's clipboard instead. It is held in memory, so a receiver takes one at a time and doesn't reserve memory from the announced size.
+- **`FileRequest`** (client → host): "send me what is copied on the Mac". Copied files come back as `SAVE` offers, a copied image as a `CLIPBOARD` offer, copied text as `Clipboard` on `fh-r`, and nothing copied as `FileCancel{id: 0, reason}`. A host answers at most one a second and drops the rest. An image or text is sent only if the owner shares the clipboard (next point), and never when the pasteboard item is marked concealed, transient or auto-generated (it then reads as nothing copied).
+- **A client takes files only as that answer.** A host has no other reason to send a file, so a client must refuse (`FileCancel`) every `SAVE` offer that isn't the answer to a `FileRequest` it sent in the last 10 s. The files of one answer arrive one after another (`index` rising, the same `count`): each must start within 30 s of the previous one's last data. A `CLIPBOARD` offer is accepted as that answer too, or when the user shares clipboards (as for text); otherwise refuse it. Without this, a paired Mac could fill the device's storage or replace its clipboard at will.
+- **The host's clipboard setting** ("Share clipboard with devices") covers every way the clipboard crosses. With it off, the host drops a client's `Clipboard`, refuses `CLIPBOARD` offers, and answers a `FileRequest` with files only; it tells the client once per session with `FileCancel{id: 0, reason}`.
+- **Free space.** A receiver counts what the files it is already receiving still need before it accepts another offer; offers that each fit but not together are refused.
 - **Shared clipboard** (host → client): with `SessionOptions.clipboard_sync`, a host that allows it (`HostFeatures.clipboard_sync`) sends `Clipboard` on `fh-r` within about a second of text being copied on it, in a live screen session that isn't paused. It sends only new copies, never what was already copied when the session started, never text it put there itself (a client's `Clipboard`), and never pasteboard items marked `org.nspasteboard.ConcealedType`, `TransientType` or `AutoGeneratedType` (password managers). The client puts the text on its own clipboard (iOS: local only, not Universal Clipboard).
 - Hosts ignore file messages in terminal-only and paused sessions (as they ignore `Clipboard`). The Mac marks received files as downloaded (quarantine), so Gatekeeper checks them before they first open.
 - Hosts accept files of up to 16 GiB, at most 8 at once. A host with file transfer turned off sends `HostFeatures.files = false` and refuses offers and requests with `FileCancel`.

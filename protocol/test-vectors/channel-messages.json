@@ -300,6 +300,38 @@
       }
     },
     {
+      "name": "unlock",
+      "note": "fh-r; the host types it only while it shows its lock screen (HostFeatures.unlock)",
+      "hex": "3a140a12636f727265637420686f72736520f09f90b4",
+      "json": {
+        "unlock": {
+          "password": "correct horse 🐴"
+        }
+      }
+    },
+    {
+      "name": "host_features",
+      "note": "host -> client when the channels open",
+      "hex": "92020a08011001180120012801",
+      "json": {
+        "hostFeatures": {
+          "files": true,
+          "displaySelect": true,
+          "resolution": true,
+          "clipboardSync": true,
+          "unlock": true
+        }
+      }
+    },
+    {
+      "name": "file_request",
+      "note": "fh-f; the only thing that lets a host send files to this client",
+      "hex": "b20300",
+      "json": {
+        "fileRequest": {}
+      }
+    },
+    {
       "name": "terminal_exit_refused",
       "note": "host refused TerminalOpen; negative int32 is a 10-byte varint",
       "hex": "e2023708ffffffffffffffffff01122a5465726d696e616c20616363657373206973207475726e6564206f6666206f6e2074686973204d61632e",

@@ -51,7 +51,7 @@ struct MenuContent: View {
 
         Divider()
 
-        Button("About Farhand") { NSApp.orderFrontStandardAboutPanel(nil); NSApp.activate() }
+        Button("About Farhand") { AboutPanel.show(); NSApp.activate() }
         Button("Check for Updates…") { AppServices.shared.updater.checkForUpdates(); NSApp.activate() }
         Button("Settings…") { openSettings(); NSApp.activate() }
             .keyboardShortcut(",", modifiers: .command)
@@ -68,7 +68,8 @@ struct MenuContent: View {
         alert.informativeText = "It's disconnected now and can't control this Mac until you pair it again."
         alert.addButton(withTitle: "Revoke").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn { host.revoke(peer) }
+        // The device in control can open this from the menu, but can't confirm it (S2).
+        if alert.runModal() == .alertFirstButtonReturn, !InjectedInputGuard.currentEventIsInjected { host.revoke(peer) }
     }
 
     /// A Mac: choosing it connects; with ⌥ held it opens a terminal instead.
@@ -127,5 +128,24 @@ struct MenuContent: View {
         if let problem = host.hotkeyProblem { return "\(GlobalHotkey.displayString) unavailable: \(problem)" }
         if case .rejected(let m) = host.signaling { return m }
         return host.lastError
+    }
+}
+
+/// The standard About panel, with the licenses of the software Farhand includes as its
+/// scrolling credits (ThirdPartyNotices.txt in the app bundle).
+@MainActor
+enum AboutPanel {
+    static var notices: String? {
+        Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }
+
+    static func show() {
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
+        if let notices {
+            options[.credits] = NSAttributedString(string: notices, attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.labelColor,
+            ])
+        }
+        NSApp.orderFrontStandardAboutPanel(options: options)
     }
 }

@@ -28,6 +28,13 @@ export const RULES = {
    * answers STUN-only (sessions still work on direct paths) instead of failing.
    */
   turnPerIp: { name: "turn_ip", limit: 60, windowMs: 60 * MIN },
+  /**
+   * TURN credentials minted per device per day (a fixed UTC day). A session takes one;
+   * a reconnect or network change another. Past this, STUN-only like the per-IP cap.
+   * These bound how many credentials exist, not the bytes relayed with them: the
+   * backstop for relay cost is a billing alert on the Cloudflare account.
+   */
+  turnPerDevice: { name: "turn_dev", limit: 300, windowMs: 24 * 60 * MIN },
   /** POST /pairings per host device; a real Mac pairs a handful of devices, ever. */
   pairPerDevice: { name: "pair_dev", limit: 60, windowMs: 60 * MIN },
   /** POST /telemetry per device. Apps send at most once a minute plus on going to the background. */
@@ -36,8 +43,11 @@ export const RULES = {
   diagnosticsPerDevice: { name: "diag_dev", limit: 20, windowMs: 60 * MIN },
 } satisfies Record<string, RateRule>;
 
-/** Longest window above; rows older than this are garbage. */
+/** Longest window above, bar the day-long ones; rows older than this are garbage. */
 export const MAX_WINDOW_MS = 60 * MIN;
+/** Day-long buckets (key prefixes), purged after DAY_WINDOW_MS instead. */
+export const DAY_WINDOW_MS = 24 * 60 * MIN;
+export const DAY_BUCKETS: readonly string[] = [RULES.turnPerDevice.name];
 
 /**
  * Keys this isolate has already seen over their limit, with the end of that window.

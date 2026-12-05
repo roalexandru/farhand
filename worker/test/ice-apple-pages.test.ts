@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
 import { MAX_TURN_TTL_SECONDS, MIN_TURN_TTL_SECONDS, TURN_TTL_SECONDS, iceServers, turnTtl } from "../src/turn";
-import { verifyAppleIdentityToken } from "../src/apple";
+import { APPLE_TOKEN_MAX_AGE_MS, appleNonce, verifyAppleIdentityToken } from "../src/apple";
 import type { Env } from "../src/env";
 import { api, pairDevices, loggedIn, randomIp, raw, type TestDevice } from "./helpers";
 import { RULES } from "../src/ratelimit";
@@ -116,7 +116,7 @@ describe("Sign in with Apple token verification", () => {
     return `${head}.${body}.${b64url(sig)}`;
   }
   const now = Date.now();
-  const good = { iss: "https://appleid.apple.com", aud: "ai.pmnotes.farhand.ios", sub: "001234.abcd", exp: Math.floor(now / 1000) + 600 };
+  const good = { iss: "https://appleid.apple.com", aud: "ai.pmnotes.farhand.ios", sub: "001234.abcd", iat: Math.floor(now / 1000) - 5, exp: Math.floor(now / 1000) + 600 };
 
   it("accepts a valid token", async () => {
     const { kp, jwk } = await makeKey();
@@ -133,6 +133,31 @@ describe("Sign in with Apple token verification", () => {
     await expect(verifyAppleIdentityToken(await makeToken(kp, good, "other"), opts)).rejects.toThrow();
     const other = await makeKey();
     await expect(verifyAppleIdentityToken(await makeToken(other.kp, good), opts)).rejects.toThrow();
+  });
+
+  it("rejects a token issued long ago, in the future or without iat (W7)", async () => {
+    const { kp, jwk } = await makeKey();
+    const opts = { keys: [jwk], audiences: ["ai.pmnotes.farhand.ios"], now };
+    const sec = Math.floor(now / 1000);
+    const { iat: _iat, ...noIat } = good;
+    await expect(verifyAppleIdentityToken(await makeToken(kp, noIat), opts)).rejects.toThrow("stale");
+    await expect(verifyAppleIdentityToken(await makeToken(kp, { ...good, iat: sec - APPLE_TOKEN_MAX_AGE_MS / 1000 - 5, exp: sec + 86_400 }), opts)).rejects.toThrow("stale");
+    await expect(verifyAppleIdentityToken(await makeToken(kp, { ...good, iat: sec + 300 }), opts)).rejects.toThrow("stale");
+    await expect(verifyAppleIdentityToken(await makeToken(kp, { ...good, iat: sec - APPLE_TOKEN_MAX_AGE_MS / 1000 + 30 }), opts)).resolves.toMatchObject({ sub: good.sub });
+  });
+
+  it("checks the nonce only when one is expected, and derives it from the challenge and the device (W7)", async () => {
+    const { kp, jwk } = await makeKey();
+    const opts = { keys: [jwk], audiences: ["ai.pmnotes.farhand.ios"], now };
+    const nonce = await appleNonce("1.abc.def", "0123456789abcdef0123456789abcdef");
+    // The documented encoding: hex(SHA-256("farhand/v1/apple-nonce" || 0x00 || challenge || "|" || device_id)).
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("farhand/v1/apple-nonce\u00001.abc.def|0123456789abcdef0123456789abcdef"));
+    expect(nonce).toBe(Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(""));
+    expect(nonce).not.toBe(await appleNonce("1.abc.def", "f".repeat(32)));
+    await expect(verifyAppleIdentityToken(await makeToken(kp, { ...good, nonce }), { ...opts, nonce })).resolves.toMatchObject({ nonce });
+    await expect(verifyAppleIdentityToken(await makeToken(kp, { ...good, nonce: "other" }), { ...opts, nonce })).rejects.toThrow("nonce");
+    await expect(verifyAppleIdentityToken(await makeToken(kp, good), { ...opts, nonce })).rejects.toThrow("nonce");
+    await expect(verifyAppleIdentityToken(await makeToken(kp, { ...good, nonce: "ignored" }), opts)).resolves.toBeTruthy();
   });
 });
 

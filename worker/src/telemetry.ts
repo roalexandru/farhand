@@ -5,9 +5,9 @@
 //   POST /api/v1/telemetry/diagnostics  one MetricKit diagnostic
 import spec from "../../protocol/telemetry/events.json";
 import type { Env } from "./env";
-import { HttpError, json } from "./http";
+import { HttpError, json, readJsonValue } from "./http";
 import {
-  BASE_BLOBS, aidFor, baseBlobs, bumpCounters, invalidateCtx, utcDay, writePoint,
+  BASE_BLOBS, aidFor, baseBlobs, bumpCounters, invalidateCtx, releasedVersion, utcDay, writePoint,
   type CounterInc, type GeoMeta, type ReqMeta,
 } from "./analytics";
 
@@ -29,6 +29,8 @@ const APP_PATTERNS = new Map(Object.entries(APP_FIELDS).flatMap(([k, f]) => ("pa
 const REQUIRED_APP = ["platform", "version"] as const;
 /** How far in the future an event timestamp may be (client clock skew). */
 export const MAX_FUTURE_SKEW_MS = 24 * 3600 * 1000;
+/** The most one `feature` event adds to its counter, whatever `count` it carries. */
+export const MAX_FEATURE_COUNT = 100;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -146,9 +148,13 @@ export function histQuantile(counts: Record<string, number>, q: number): number 
  *   h_recovery_ms     bucket                      (BUCKETS.ms)
  *   ns_black_frames   ""                          sum
  *   opt_out           platform
+ * An event's timestamp is the app's word, and events up to a week old are accepted (apps
+ * queue offline), so the day is clamped to today or yesterday: a device can't rewrite
+ * the totals of days already reported. `app.version` goes into keys, so callers pass a
+ * bucketed one (releasedVersion).
  */
-export function countersFor(e: ValidEvent, app: AppInfo): CounterInc[] {
-  const day = utcDay(e.ts);
+export function countersFor(e: ValidEvent, app: AppInfo, now = Date.now()): CounterInc[] {
+  const day = utcDay(Math.min(now, Math.max(e.ts, now - 86_400_000)));
   const c = (metric: string, key: string, value = 1): CounterInc => ({ day, metric, key, value });
   const p = app.platform;
   switch (e.name) {
@@ -157,7 +163,7 @@ export function countersFor(e: ValidEvent, app: AppInfo): CounterInc[] {
     case "onboarding":
       return e.s.step ? [c("onboarding", `${e.s.step}|${p}`)] : [];
     case "feature":
-      return e.s.name ? [c("feature", `${e.s.name}|${p}`, e.n.count ?? 1)] : [];
+      return e.s.name ? [c("feature", `${e.s.name}|${p}`, Math.min(e.n.count ?? 1, MAX_FEATURE_COUNT))] : [];
     case "error":
       return e.s.code ? [c("error", `${e.s.code}|${p}|${app.version}`)] : [];
     case "session_quality": {
@@ -204,18 +210,6 @@ function clientPoint(e: ValidEvent, app: AppInfo, aid: string, geo: GeoMeta): An
 // Endpoints
 // ---------------------------------------------------------------------------
 
-async function readBody(req: Request, maxBytes: number): Promise<unknown> {
-  const len = Number(req.headers.get("Content-Length") ?? "0");
-  if (len > maxBytes) throw new HttpError(413, "too_large");
-  const buf = await req.arrayBuffer();
-  if (buf.byteLength > maxBytes) throw new HttpError(413, "too_large");
-  try {
-    return JSON.parse(new TextDecoder().decode(buf) || "{}");
-  } catch {
-    throw new HttpError(400, "bad_json");
-  }
-}
-
 async function optedOut(db: D1Database, deviceId: string): Promise<boolean> {
   const row = await db.prepare(`SELECT telemetry_opt_out AS o FROM devices WHERE id = ?1`).bind(deviceId).first<{ o: number }>();
   return !!row?.o;
@@ -228,7 +222,7 @@ async function setOptOut(db: D1Database, deviceId: string, out: boolean) {
 
 /** POST /api/v1/telemetry */
 export async function handleBatch(env: Env, req: Request, me: string, meta: ReqMeta, now = Date.now()): Promise<Response> {
-  const body = await readBody(req, LIMITS.max_body_bytes);
+  const body = await readJsonValue(req, LIMITS.max_body_bytes);
   if (!isObj(body)) throw new HttpError(400, "bad_request");
   for (const k of Object.keys(body)) if (k !== "app" && k !== "events") throw new HttpError(400, "bad_request", `${k} unknown`);
   const app = validateApp(body.app);
@@ -246,11 +240,12 @@ export async function handleBatch(env: Env, req: Request, me: string, meta: ReqM
   const optOutEvents = valid.filter((e) => e.name === "telemetry_opt_out");
   if (await optedOut(env.DB, me)) {
     // Only the opt-out itself is counted (anonymously); everything else is dropped.
-    await bumpCounters(env.DB, optOutEvents.flatMap((e) => countersFor(e, app)));
+    await bumpCounters(env.DB, optOutEvents.flatMap((e) => countersFor(e, app, now)));
     return json({ accepted: optOutEvents.length, rejected: 0 }, 202);
   }
 
-  const counters = valid.flatMap((e) => countersFor(e, app));
+  const keyed = { ...app, version: await releasedVersion(env, app.version, now) };
+  const counters = valid.flatMap((e) => countersFor(e, keyed, now));
   const aid = await aidFor(env, me);
   const geo: GeoMeta = { country: meta.country, region: meta.region, asn: meta.asn, asOrg: meta.asOrg, colo: meta.colo };
   if (aid) for (const e of valid) if (e.name !== "telemetry_opt_out") writePoint(env, clientPoint(e, app, aid, geo));
@@ -271,7 +266,7 @@ export async function handleBatch(env: Env, req: Request, me: string, meta: ReqM
 
 /** PUT /api/v1/telemetry/preference */
 export async function handlePreference(env: Env, req: Request, me: string, now = Date.now()): Promise<Response> {
-  const body = await readBody(req, 1024);
+  const body = await readJsonValue(req, 1024);
   if (!isObj(body) || typeof body.enabled !== "boolean" || Object.keys(body).length !== 1) throw new HttpError(400, "bad_request", "enabled");
   await setOptOut(env.DB, me, !body.enabled);
   await bumpCounters(env.DB, [{ day: utcDay(now), metric: "preference", key: body.enabled ? "on" : "off", value: 1 }]);
@@ -290,7 +285,7 @@ const DIAG_MAX: Record<string, number> = Object.fromEntries(
 
 /** POST /api/v1/telemetry/diagnostics */
 export async function handleDiagnostics(env: Env, req: Request, me: string, now = Date.now()): Promise<Response> {
-  const body = await readBody(req, DIAG.max_frames_chars * 4 + 4096);
+  const body = await readJsonValue(req, DIAG.max_frames_chars * 4 + 4096);
   if (!isObj(body)) throw new HttpError(400, "bad_request");
   for (const k of Object.keys(body)) if (k !== "app" && k !== "kind" && !Object.hasOwn(DIAG_MAX, k)) throw new HttpError(400, "bad_request", `${k} unknown`);
   const app = validateApp(body.app);
@@ -309,6 +304,6 @@ export async function handleDiagnostics(env: Env, req: Request, me: string, now 
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
   ).bind(now, aid, app.platform, app.version, app.build ?? null, app.os ?? "", body.kind,
     f.exception_type ?? "", f.exception_code ?? "", f.signal ?? "", f.termination_reason ?? "", f.frames ?? "").run();
-  await bumpCounters(env.DB, [{ day: utcDay(now), metric: "diagnostic", key: `${body.kind}|${app.platform}|${app.version}`, value: 1 }]);
+  await bumpCounters(env.DB, [{ day: utcDay(now), metric: "diagnostic", key: `${body.kind}|${app.platform}|${await releasedVersion(env, app.version, now)}`, value: 1 }]);
   return new Response(null, { status: 202 });
 }

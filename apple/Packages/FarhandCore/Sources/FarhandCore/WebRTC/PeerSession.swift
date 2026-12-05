@@ -5,9 +5,15 @@ import SwiftProtobuf
 
 public enum PeerRole: Sendable { case host, client }
 
-/// Set FARHAND_DEBUG=1 to print WebRTC negotiation details to stderr (unbuffered,
-/// so lines reach a redirected log file immediately).
+/// Debug builds: set FARHAND_DEBUG=1 to print WebRTC negotiation details to stderr
+/// (unbuffered, so lines reach a redirected log file immediately). Release builds never
+/// print them: the lines hold ICE candidates (addresses), and any process that starts the
+/// app chooses its environment.
+#if DEBUG
 let farhandDebug = ProcessInfo.processInfo.environment["FARHAND_DEBUG"] == "1"
+#else
+let farhandDebug = false
+#endif
 public func debugLog(_ s: @autoclosure () -> String) {
     guard farhandDebug else { return }
     let t = String(format: "%.3f", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000))

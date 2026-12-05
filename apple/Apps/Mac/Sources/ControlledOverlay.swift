@@ -8,7 +8,8 @@ import SwiftUI
 ///
 /// Clicking it slides it up into the menu bar item, which stays amber with the device
 /// name for the whole session. HostController brings it back when something
-/// changes (a new session, another device, a terminal opening).
+/// changes (a new session, another device, a terminal opening). Clicks injected for the
+/// device in control don't count (`InjectedInput`).
 @MainActor
 final class ControlledOverlay {
     private var panel: NSPanel?
@@ -153,7 +154,12 @@ private final class ClickableHostingView<Content: View>: NSHostingView<Content> 
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    /// Only a click made at this Mac puts the pill away: the device in control must not
+    /// be able to hide the sign that it is in control (S2).
+    override func mouseDown(with event: NSEvent) {
+        guard !InjectedInput.isInjected(event) else { return }
+        onClick?()
+    }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 

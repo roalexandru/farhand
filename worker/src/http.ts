@@ -42,6 +42,8 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  // The Worker is only ever served over HTTPS (custom domain); browsers must not try http.
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
 };
 
 /** The same response without CORS headers (/admin never carries them). */
@@ -69,21 +71,50 @@ export function preflight(): Response {
 }
 
 /**
- * A JSON object body of at most `maxBytes` (bytes, not characters: a chunked body has no
- * Content-Length, and multibyte text is up to 3 bytes per UTF-16 unit). Anything but an
- * object (null, an array, a number) is a 400, so handlers can read fields without a 500.
+ * The request body, at most `maxBytes` (bytes, not characters: a chunked body has no
+ * Content-Length, and multibyte text is up to 3 bytes per UTF-16 unit). Read chunk by
+ * chunk and abandoned at the first byte over the limit (413), so an oversized upload is
+ * never buffered whole.
  */
-export async function readJson<T extends object = Record<string, unknown>>(req: Request, maxBytes = 16 * 1024): Promise<T> {
+export async function readBounded(req: Request, maxBytes: number): Promise<Uint8Array> {
   const len = Number(req.headers.get("Content-Length") ?? "0");
   if (len > maxBytes) throw new HttpError(413, "too_large");
-  const buf = await req.arrayBuffer();
-  if (buf.byteLength > maxBytes) throw new HttpError(413, "too_large");
-  let value: unknown;
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => { /* already errored */ });
+      throw new HttpError(413, "too_large");
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.byteLength; }
+  return out;
+}
+
+/** Any JSON value from a body of at most `maxBytes`; an empty body reads as `{}`. */
+export async function readJsonValue(req: Request, maxBytes: number): Promise<unknown> {
+  const buf = await readBounded(req, maxBytes);
   try {
-    value = JSON.parse(new TextDecoder().decode(buf) || "{}");
+    return JSON.parse(new TextDecoder().decode(buf) || "{}");
   } catch {
     throw new HttpError(400, "bad_json");
   }
+}
+
+/**
+ * A JSON object body of at most `maxBytes`. Anything but an object (null, an array, a
+ * number) is a 400, so handlers can read fields without a 500.
+ */
+export async function readJson<T extends object = Record<string, unknown>>(req: Request, maxBytes = 16 * 1024): Promise<T> {
+  const value = await readJsonValue(req, maxBytes);
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new HttpError(400, "bad_json", "expected a JSON object");
   return value as T;
 }

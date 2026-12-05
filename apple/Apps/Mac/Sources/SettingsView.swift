@@ -60,13 +60,13 @@ private struct GeneralSettings: View {
 
             Section {
                 Toggle(isOn: $host.allowTerminal) {
-                    SettingLabel("Allow terminal access", detail: "Paired devices can open a shell as you.")
+                    SettingLabel("Allow terminal access", detail: "Paired devices can open a shell as you, also while this Mac is locked. Off doesn't stop a device that controls the screen from using Terminal itself.")
                 }
                 Toggle(isOn: $host.allowFileTransfer) {
                     Text("Allow file transfer")
                 }
                 Toggle(isOn: $host.shareClipboard) {
-                    SettingLabel("Share clipboard with devices", detail: "Text you copy here goes to the device controlling this Mac.")
+                    SettingLabel("Share clipboard with devices", detail: "Text you copy here goes to the device controlling this Mac, and that device can set or fetch this Mac's clipboard.")
                 }
                 Toggle(isOn: $host.allowResolutionChange) {
                     Text("Allow devices to change the resolution")
@@ -123,18 +123,18 @@ private struct DevicesSettings: View {
                         .scrollDisabled(true)
                         .frame(height: CGFloat(host.clients.count) * Self.rowHeight)
                         .contextMenu(forSelectionType: String.self) { ids in
-                            if let c = client(ids.first) { Button("Revoke \(c.name)…") { revoking = c } }
+                            if let c = client(ids.first) { Button("Revoke \(c.name)…") { atThisMac { revoking = c } } }
                         }
-                        .onDeleteCommand { revoking = client(selected) }
+                        .onDeleteCommand { atThisMac { revoking = client(selected) } }
                     }
                     Divider()
                     HStack(spacing: 2) {
-                        Button { openWindow(id: "pair"); NSApp.activate() } label: {
+                        Button { atThisMac { openWindow(id: "pair"); NSApp.activate() } } label: {
                             Image(systemName: "plus").frame(width: 24, height: 22).contentShape(Rectangle())
                         }
                         .help("Pair New Device…").accessibilityLabel("Pair New Device…")
                         Divider().frame(height: 16)
-                        Button { revoking = client(selected) } label: {
+                        Button { atThisMac { revoking = client(selected) } } label: {
                             Image(systemName: "minus").frame(width: 24, height: 22).contentShape(Rectangle())
                         }
                         .help("Revoke…").accessibilityLabel("Revoke…")
@@ -164,10 +164,17 @@ private struct DevicesSettings: View {
         .settingsTab()
         .alert(revoking.map { "Revoke \($0.name)?" } ?? "", isPresented: present($revoking), presenting: revoking) { peer in
             Button("Cancel", role: .cancel) {}
-            Button("Revoke", role: .destructive) { host.revoke(peer); selected = nil }
+            Button("Revoke", role: .destructive) { atThisMac { host.revoke(peer); selected = nil } }
         } message: { _ in
             Text("It will be disconnected now and can't control this Mac until you pair it again.")
         }
+    }
+
+    /// Pairing and revoking are for the person at this Mac: a click or key injected for
+    /// the device in control does nothing here (S2).
+    private func atThisMac(_ action: () -> Void) {
+        guard !InjectedInputGuard.currentEventIsInjected else { return NSSound.beep() }
+        action()
     }
 
     private func client(_ id: String?) -> TrustedPeer? {

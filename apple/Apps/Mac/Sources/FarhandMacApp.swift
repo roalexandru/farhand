@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
             NSApp.setActivationPolicy(.accessory)
+            InjectedInputGuard.install()
             #if DEBUG
             // Screenshots in either appearance without changing the system: `-FarhandAppearance dark|light`.
             if let a = UserDefaults.standard.string(forKey: "FarhandAppearance") {

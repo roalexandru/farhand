@@ -225,6 +225,14 @@ public nonisolated struct FHChannelMessage: Sendable {
     set {kind = .releaseAll(newValue)}
   }
 
+  public var unlock: FHUnlock {
+    get {
+      if case .unlock(let v)? = kind {return v}
+      return FHUnlock()
+    }
+    set {kind = .unlock(newValue)}
+  }
+
   /// either direction
   public var clipboard: FHClipboard {
     get {
@@ -429,6 +437,7 @@ public nonisolated struct FHChannelMessage: Sendable {
     case key(FHKeyEvent)
     case text(FHTextInput)
     case releaseAll(FHReleaseAll)
+    case unlock(FHUnlock)
     /// either direction
     case clipboard(FHClipboard)
     case ping(FHLatencyPing)
@@ -572,6 +581,23 @@ public nonisolated struct FHReleaseAll: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Client -> host ("fh-r"): type this password into the host's lock screen and press
+/// Return. The host does so only while it shows its lock screen, checked when the message
+/// arrives, and drops it otherwise, so a password can never be typed into an app. Sent
+/// only to a host that says HostFeatures.unlock; at most 1024 UTF-16 units. Never logged
+/// or kept by the host.
+public nonisolated struct FHUnlock: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var password: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -763,6 +789,9 @@ public nonisolated struct FHHostFeatures: Sendable {
   /// sends Clipboard when text is copied (SessionOptions.clipboard_sync)
   public var clipboardSync: Bool = false
 
+  /// accepts Unlock (types it only into the lock screen)
+  public var unlock: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -936,7 +965,9 @@ public nonisolated struct FHFileCancel: Sendable {
 }
 
 /// Client -> host: send what is copied on the Mac. Copied files arrive as SAVE
-/// offers, a copied image as a CLIPBOARD offer, copied text as Clipboard.
+/// offers, a copied image as a CLIPBOARD offer, copied text as Clipboard. Hosts answer
+/// at most one a second. A client accepts files from the host only as the answer to
+/// its own FileRequest.
 public nonisolated struct FHFileRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -965,7 +996,7 @@ nonisolated extension FHFilePurpose: SwiftProtobuf._ProtoNameProviding {
 
 nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ChannelMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pointer_move\0\u{3}pointer_button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{2}\u{4}clipboard\0\u{1}ping\0\u{1}pong\0\u{1}end\0\u{4}\u{7}keyframe_request\0\u{1}quality\0\u{3}select_display\0\u{3}set_resolution\0\u{2}\u{7}display\0\u{1}cursor\0\u{3}host_status\0\u{3}display_list\0\u{3}host_features\0\u{4}\u{6}terminal_open\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_output\0\u{3}terminal_exit\0\u{4}\u{6}file_offer\0\u{3}file_chunk\0\u{3}file_end\0\u{3}file_cancel\0\u{3}file_request\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pointer_move\0\u{3}pointer_button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{1}unlock\0\u{2}\u{3}clipboard\0\u{1}ping\0\u{1}pong\0\u{1}end\0\u{4}\u{7}keyframe_request\0\u{1}quality\0\u{3}select_display\0\u{3}set_resolution\0\u{2}\u{7}display\0\u{1}cursor\0\u{3}host_status\0\u{3}display_list\0\u{3}host_features\0\u{4}\u{6}terminal_open\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_output\0\u{3}terminal_exit\0\u{4}\u{6}file_offer\0\u{3}file_chunk\0\u{3}file_end\0\u{3}file_cancel\0\u{3}file_request\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1049,6 +1080,19 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
         if let v = v {
           if hadOneofValue {try decoder.handleConflictingOneOf()}
           self.kind = .releaseAll(v)
+        }
+      }()
+      case 7: try {
+        var v: FHUnlock?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .unlock(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .unlock(v)
         }
       }()
       case 10: try {
@@ -1385,6 +1429,10 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
       guard case .releaseAll(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
     }()
+    case .unlock?: try {
+      guard case .unlock(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    }()
     case .clipboard?: try {
       guard case .clipboard(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
@@ -1708,6 +1756,36 @@ nonisolated extension FHReleaseAll: SwiftProtobuf.Message, SwiftProtobuf._Messag
   }
 
   public static func ==(lhs: FHReleaseAll, rhs: FHReleaseAll) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHUnlock: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Unlock"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}password\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.password) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.password.isEmpty {
+      try visitor.visitSingularStringField(value: self.password, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHUnlock, rhs: FHUnlock) -> Bool {
+    if lhs.password != rhs.password {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2089,7 +2167,7 @@ nonisolated extension FHTerminalExit: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HostFeatures"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0\u{1}resolution\0\u{3}clipboard_sync\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0\u{1}resolution\0\u{3}clipboard_sync\0\u{1}unlock\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2101,6 +2179,7 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
       case 2: try { try decoder.decodeSingularBoolField(value: &self.displaySelect) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.resolution) }()
       case 4: try { try decoder.decodeSingularBoolField(value: &self.clipboardSync) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.unlock) }()
       default: break
       }
     }
@@ -2119,6 +2198,9 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if self.clipboardSync != false {
       try visitor.visitSingularBoolField(value: self.clipboardSync, fieldNumber: 4)
     }
+    if self.unlock != false {
+      try visitor.visitSingularBoolField(value: self.unlock, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2127,6 +2209,7 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if lhs.displaySelect != rhs.displaySelect {return false}
     if lhs.resolution != rhs.resolution {return false}
     if lhs.clipboardSync != rhs.clipboardSync {return false}
+    if lhs.unlock != rhs.unlock {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

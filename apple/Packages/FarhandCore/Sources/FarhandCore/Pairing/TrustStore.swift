@@ -41,6 +41,10 @@ public enum TrustStoreProblem: Equatable, Sendable {
         case badMAC, missingKey, malformed, invalidEntries, legacyFormat, unreadable
         /// An older file than the last one this device wrote (replayed backup).
         case rollback
+        /// The record of the last file written (the rollback counter) is gone although
+        /// the key that signed this file is still there: it was removed outside Farhand,
+        /// so nothing shows this file is the latest one.
+        case missingCounter
         /// The file is gone although this device has written one before.
         case missingFile
     }
@@ -51,6 +55,8 @@ public enum TrustStoreProblem: Equatable, Sendable {
             "Farhand couldn't unlock its list of paired devices, so no device can connect. Try again after unlocking your keychain."
         case .rejected(.missingFile):
             "Farhand's list of paired devices was deleted outside Farhand. No device can connect until you pair again."
+        case .rejected(.missingCounter):
+            "Farhand's record of its latest list of paired devices was removed outside Farhand, so the list couldn't be checked and was discarded. No device can connect until you pair again."
         case .rejected(.rollback):
             "Farhand's list of paired devices was replaced with an older copy outside Farhand and was discarded. No device can connect until you pair again."
         case .rejected:
@@ -71,7 +77,14 @@ public enum TrustStoreProblem: Equatable, Sendable {
 /// Rollback: every write carries a generation number, and the highest one written is
 /// kept in the keychain next to the MAC key. A replayed older file (one that would
 /// bring back a revoked device or clear a pause) is rejected, and so is a missing file
-/// once one was written.
+/// once one was written. The counter is its own keychain item, so it can be deleted
+/// without the key: a signed file with no counter is therefore rejected too
+/// (`missingCounter`), never taken as the first one, and a counter that is created anew
+/// starts above every earlier file (at the current time), so deleting it can only lose
+/// the list, never bring an old one back. To keep the rejection from hitting an honest
+/// install, the counter is created before the first file is written (a write that can't
+/// record it fails), and every released build has written one with each file since
+/// before 0.1.0.
 ///
 /// Changes that can't be saved (keychain locked, disk error) still apply in memory and
 /// are remembered: removals and flags are re-applied and saved when the store can
@@ -281,6 +294,12 @@ public final class TrustStore: @unchecked Sendable {
                 currentProblem = .keyUnavailable(String(describing: error))
                 return
             }
+            // No counter, but a file this device signed: every such file was written with
+            // one (see `persistLocked`), so the counter item was removed. Without it any
+            // older signed copy would pass as current (one that still lists a revoked
+            // device, or has no pause): fail closed, visibly. Only a file from before
+            // generations existed (never released) is taken as the first.
+            if recorded == nil, fileGeneration > 0 { return reject(.missingCounter) }
             // Older than the last file this device wrote: a replayed copy.
             if let recorded, fileGeneration < recorded { return reject(.rollback) }
             // Equal is the normal case; newer means the last write's counter update failed.
@@ -332,9 +351,18 @@ public final class TrustStore: @unchecked Sendable {
     private func persistLocked() -> Bool {
         do {
             let key = try authenticator.key()
-            // Above both the loaded file and the recorded counter, so a store that started
-            // empty after a rejection doesn't write a file that looks like a rollback.
-            let next = max(generation, (try authenticator.generation(for: url)) ?? 0) + 1
+            // The counter must exist before a file does: a signed file without one is
+            // rejected on load, so a write that can't record it fails here instead of
+            // leaving such a file behind. A new counter starts at the current time, not
+            // at zero: whenever one is created (first use, or after it was deleted) it is
+            // already above every file written before, so no older copy can pass as newer.
+            let recorded = try authenticator.generation(for: url)
+            var base = max(generation, recorded ?? 0)
+            if recorded == nil {
+                base = max(base, Clock.nowMs)
+                try authenticator.setGeneration(base, for: url)
+            }
+            let next = base + 1
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
             let payload = try encoder.encode(Payload(peers: peers.values.sorted { $0.deviceID < $1.deviceID }, flags: flags,
@@ -342,7 +370,12 @@ public final class TrustStore: @unchecked Sendable {
             let env = Envelope(format: Self.format, payload: payload,
                                mac: StateAuthenticator.mac(payload, label: label, key: key))
             // 0600, written to a temp file and renamed into place.
-            try FileKeyStore(url: url).save(try encoder.encode(env))
+            do { try FileKeyStore(url: url).save(try encoder.encode(env)) } catch {
+                // A counter made just now, for a file that was never written, would read as
+                // "the list was deleted" at the next launch: take it back.
+                if recorded == nil { authenticator.forgetGeneration(for: url) }
+                throw error
+            }
             generation = next
             // File first, counter second: if this fails the file is still accepted (newer
             // than the counter) and the counter catches up on the next load.

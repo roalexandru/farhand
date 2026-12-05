@@ -127,6 +127,62 @@ Severity is the verified severity. Where verifiers in different domains disagree
 
 ---
 
+## 4a. Status of each finding (2026-12-05)
+
+This review is a snapshot from 2026-11-27, kept for the record. The table below says where each finding stands in the code today. "Partly" names what is still open. Line numbers elsewhere in this document are from the reviewed commit and are stale.
+
+| ID | Status | Today |
+|---|---|---|
+| F-01 | Fixed | Trust lists and pause flags are HMAC-authenticated and fail closed; no API-base override in release. |
+| F-02 | Fixed | Release builds keep keys in the login keychain; the file store is Debug-only. |
+| F-03 | Fixed | The host requires the typed code, a second request aborts the ceremony, Approve is not the default. |
+| F-04 | Fixed | Universal link with Associated Domains, `/pair` runs no script, no `farhand://` in release, copied link is concealed and rotated. |
+| F-05 | Fixed | End, Pause, the hotkey and Revoke stop a session that is still connecting. |
+| F-06 | Fixed | A link only stages the invite; the user confirms and types the code before anything is trusted. |
+| F-07 | Partly | Paired devices only, 10-minute credentials, per-IP and per-device daily caps, server-side alert. Open: no per-device identifier on the credential; relayed bytes have no cap in code. |
+| F-08 | Partly | Rate limits and single-use challenges. Open: device rows that never paired are not purged. |
+| F-09 | Fixed | Per-socket token bucket, window token, guest and join caps. |
+| F-10 | Open | No session history or start/end notification; the indicator shows only once live. |
+| F-11 | Fixed | The hotkey pauses sharing until resumed; a failed registration is shown. |
+| F-12 | Partly | Snapshots are small, blurred, in Caches, not backed up, pruned. Open: no setting to turn them off. |
+| F-13 | Fixed | Build numbers increase and are checked against the published feed. |
+| F-14 | Fixed | Exact pins, committed `Package.resolved`, checksums verified at release. |
+| F-15 | Fixed | Numeric conversions are range-checked. |
+| F-16 | Partly | Challenges are single-use. Open: the signature is not origin-bound; tokens can't be revoked within their hour. |
+| F-17 | Fixed | Challenge and result carry a hash of the client's request and the host nonce; clients require them for invites marked `b=1`. Pairing with a 0.1.10 host stays unbound. |
+| F-18 | Fixed | The "not paired" reject echoes the offer's session ID and is rate-limited; clients take no empty-session wildcard; server-asserted states are worded as coming from the service. |
+| F-19 | Partly | `end` is peer-bound, the replay cache is bounded, the host refuses messages older than its start, session IDs are checked. Open: the answer is not bound to the offer's nonce. |
+| F-20 | Open | Signaling bodies are signed, not encrypted to the relay; ICE servers come from the Worker; no host-side relay-only setting. |
+| F-21 | Fixed | Approval is guarded and rolled back on failure. |
+| F-22 | Partly | Open: a failed server-side revoke is not retried; no reconciliation with the server's pairing list. |
+| F-23 | Partly | Pairing rows need proof the client took part; clients can unpair. Open: last-seen is not coarsened. |
+| F-24 | Fixed | Closed sockets are dropped at message time; the window is checked per frame; closed and wrong-token answers match. |
+| F-25 | Partly | Token freshness is checked and a challenge-bound nonce is supported. Open: the nonce is optional until the apps send it. |
+| F-26 | Fixed | Clipboard push follows the setting, the change count and the concealed filter. |
+| F-27 | Partly | Injected events are marked and ignored by the pill, the pairing window and Settings ▸ Devices; no pairing can open during a session; Approve during a session needs the owner. Open: not yet confirmed end to end on a real session. |
+| F-28 | Fixed | Connect and recovery deadlines. |
+| F-29 | Fixed | Channel labels, text size, candidate and bitrate caps. |
+| F-30 | Fixed | Keychain errors are not read as "no key"; no planted key file in release. |
+| F-31 | Partly | Privacy cover in the app switcher. Open: no Face ID gate before control; a session keeps running in the background. |
+| F-32 | Open | Third-party keyboards are still allowed on the iOS soft keyboard. |
+| F-33 | Open | The client's API-base check covers scheme and host only. |
+| F-34 | Partly | Open: host names in the local metrics log; revoked hosts stay listed as offline. |
+| F-35 | Fixed | Bodies are read through a bounded reader. |
+| F-36 | Fixed | Security headers on every response, method checks, the update bucket is in the committed config. |
+| F-37 | Partly | Routes to unlink Apple sign-in and delete the account. Open: no device deletion; stale rows are not purged; the apps don't call the routes yet. |
+| F-38 | Fixed | The release script fails hard and verifies after export. |
+| F-39 | Fixed | Signed feed required; the public key is committed. |
+| F-40 | Partly | `npm ci`, then tests, secrets, migrations, deploy; secrets are never regenerated on a failed listing. Open: no documented `TOKEN_SECRET` rotation. |
+| F-41 | Partly | Replay cache is bounded. Open: no small-order key check; 128-bit device IDs; static-static agreement. |
+| F-42 | Accepted | The device ID is the hash of the signing key, so a different key is a different device; there is no stored key to disagree with. |
+| F-43 | Fixed | Only a device ID can select a socket; role tags are refused as targets. |
+| F-44 | Open | Signed ICE candidates are not filtered by address. |
+| F-45 | Open | No per-device permission tiers; only host-wide switches. |
+| F-46 | Partly | Apps show only locally stored, sanitized names. Open: the server still stores and relays the names devices give. |
+| F-47 | Partly | The repo is on GitHub with review rules; releases are cut only from pushed `main`. Open: no CI; the signing keys are on one machine. |
+
+---
+
 ## 5. Detailed findings
 
 ### F-01 (High): Host trust list, API base and pause flag are unauthenticated user-writable state

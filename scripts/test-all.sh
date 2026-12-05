@@ -10,18 +10,31 @@ fail() { printf '  \033[31m✘\033[0m %s (log: %s)\n' "$1" "$2"; exit 1; }
 
 echo "Secrets"
 command -v gitleaks >/dev/null || fail "gitleaks not installed (brew install gitleaks)" "-"
+# The allowlist is part of the check. On someone's branch, a changed allowlist could hide the
+# very secret it adds, so it has to be read first (REVIEWED_GITLEAKS=1 once you have).
+if [ "$(git -C "$ROOT" symbolic-ref --quiet --short HEAD || true)" != main ] && [ "${REVIEWED_GITLEAKS:-}" != 1 ] \
+   && git -C "$ROOT" rev-parse --verify --quiet refs/remotes/origin/main >/dev/null \
+   && ! git -C "$ROOT" diff --quiet refs/remotes/origin/main -- .gitleaks.toml; then
+  fail ".gitleaks.toml differs from origin/main: read the diff, then rerun with REVIEWED_GITLEAKS=1" "-"
+fi
 # Every commit on every branch, then files not committed yet (changed or new, not ignored).
 { (cd "$ROOT" && gitleaks git --log-opts="--all" --no-banner --redact .) \
   && (cd "$ROOT" && git ls-files -z -m -o --exclude-standard | while IFS= read -r -d '' f; do
         [ -f "$f" ] && { gitleaks dir --no-banner --redact --config .gitleaks.toml "$f" || exit 1; }; done); } \
   > "$LOG/gitleaks.log" 2>&1 && pass "no secrets in history or working tree (gitleaks)" || fail "gitleaks found a possible secret" "$LOG/gitleaks.log"
 
+# Node dependencies exactly as locked (npm ci), and tools only from them (npx --no-install):
+# on a checkout without node_modules, plain npx would download and run the newest release.
+echo "Node dependencies"
+(cd "$ROOT/protocol/tools" && npm ci --silent) > "$LOG/npm-protocol.log" 2>&1 || fail "npm ci in protocol/tools" "$LOG/npm-protocol.log"
+(cd "$ROOT/worker" && npm ci --silent) > "$LOG/npm-worker.log" 2>&1 && pass "installed from the lockfiles" || fail "npm ci in worker" "$LOG/npm-worker.log"
+
 echo "Protocol vectors"
 (cd "$ROOT/protocol/tools" && npm run --silent verify) > "$LOG/vectors.log" 2>&1 && pass "$(tail -1 "$LOG/vectors.log")" || fail "vectors" "$LOG/vectors.log"
 
 echo "Worker"
-(cd "$ROOT/worker" && npx tsc --noEmit) > "$LOG/tsc.log" 2>&1 && pass "typecheck clean" || fail "typecheck" "$LOG/tsc.log"
-(cd "$ROOT/worker" && npx vitest run) > "$LOG/worker.log" 2>&1 && pass "$(grep -E 'Tests +[0-9]+ passed' "$LOG/worker.log" | tr -s ' ')" || fail "worker tests" "$LOG/worker.log"
+(cd "$ROOT/worker" && npx --no-install tsc --noEmit) > "$LOG/tsc.log" 2>&1 && pass "typecheck clean" || fail "typecheck" "$LOG/tsc.log"
+(cd "$ROOT/worker" && npx --no-install vitest run) > "$LOG/worker.log" 2>&1 && pass "$(grep -E 'Tests +[0-9]+ passed' "$LOG/worker.log" | tr -s ' ')" || fail "worker tests" "$LOG/worker.log"
 
 echo "Swift packages"
 for pkg in FarhandCore FarhandClient FarhandHost; do
@@ -34,8 +47,8 @@ done
 echo "Swift ↔ Worker (wrangler dev, real WebSockets + D1 + Durable Objects)"
 PORT=$((20000 + RANDOM % 20000))
 (cd "$ROOT/worker" && { [ -f .dev.vars ] || echo "TOKEN_SECRET=$(openssl rand -hex 32)" > .dev.vars; } \
-  && npx wrangler d1 migrations apply farhand --local > "$LOG/d1.log" 2>&1 \
-  && exec npx wrangler dev --port "$PORT" --ip 127.0.0.1 > "$LOG/wrangler.log" 2>&1) &
+  && npx --no-install wrangler d1 migrations apply farhand --local > "$LOG/d1.log" 2>&1 \
+  && exec npx --no-install wrangler dev --port "$PORT" --ip 127.0.0.1 > "$LOG/wrangler.log" 2>&1) &
 WRANGLER=$!
 trap 'kill $WRANGLER 2>/dev/null || true; pkill -f "wrangler dev --port $PORT" 2>/dev/null || true' EXIT
 for _ in $(seq 1 60); do curl -fsS -X POST "http://127.0.0.1:$PORT/api/v1/auth/challenge" -d '{}' >/dev/null 2>&1 && break; sleep 0.5; done

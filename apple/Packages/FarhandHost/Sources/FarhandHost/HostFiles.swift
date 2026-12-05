@@ -3,13 +3,10 @@ import FarhandCore
 import Foundation
 import os
 
-/// Settings for file transfer on the Mac (README §6, Files).
+/// Texts for file transfer on the Mac (README §6, Files). The setting itself is
+/// `HostSetting.fileTransfer`.
 public enum FileTransferDefaults {
-    /// UserDefaults key of "Allow file transfer" (default on).
-    public static let allowKey = "host.allowFileTransfer"
     public static let disabledReason = "File transfer is turned off on this Mac (Farhand Settings)."
-
-    public static var allowed: Bool { UserDefaults.standard.object(forKey: allowKey) as? Bool ?? true }
 }
 
 /// HostFileProvider for the Mac: received files go to ~/Downloads, "Get from Mac" sends
@@ -17,12 +14,16 @@ public enum FileTransferDefaults {
 public final class HostFiles: HostFileProvider, @unchecked Sendable {
     /// Progress and results, on the host's session queue.
     public var onEvent: ((FileTransferEvent) -> Void)?
+    /// The "Allow file transfer" setting, read for every offer and request.
+    public var isAllowed: () -> Bool
     private let log = Logger(subsystem: "ai.pmnotes.farhand", category: "files")
 
-    public init() {}
+    public init(isAllowed: @escaping () -> Bool = { true }) {
+        self.isAllowed = isAllowed
+    }
 
     public func filesBlockedReason() -> String? {
-        FileTransferDefaults.allowed ? nil : FileTransferDefaults.disabledReason
+        isAllowed() ? nil : FileTransferDefaults.disabledReason
     }
 
     public func incomingDirectory() -> URL? {
@@ -34,10 +35,15 @@ public final class HostFiles: HostFileProvider, @unchecked Sendable {
     }
 
     /// Files beat images beat text, as Finder puts several representations on the pasteboard.
+    /// An image or text that a password manager or clipboard tool marked concealed,
+    /// transient or auto-generated (nspasteboard.org) is never handed out, exactly as the
+    /// shared clipboard never sends it (`HostClipboard.sharableText`): to a client it
+    /// reads as nothing copied (S1).
     static func items(on pb: NSPasteboard) -> HostCopiedItems {
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             return .files(urls)
         }
+        guard Set((pb.types ?? []).map(\.rawValue)).isDisjoint(with: HostClipboard.privateTypes) else { return .nothing }
         if let png = pb.data(forType: .png) { return .image(png, mimeType: "image/png") }
         if let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff),
            let png = rep.representation(using: .png, properties: [:]) {

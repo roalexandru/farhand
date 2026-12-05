@@ -1,0 +1,18 @@
+# Security updates only (version updates stay manual: every dependency is pinned exactly).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /worker
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 0
+  - package-ecosystem: npm
+    directory: /protocol/tools
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 0
+  - package-ecosystem: swift
+    directories:
+      - /apple/Packages/FarhandCore
+      - /apple/Packages/FarhandClient
+      - /apple/Packages/FarhandHost
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 0

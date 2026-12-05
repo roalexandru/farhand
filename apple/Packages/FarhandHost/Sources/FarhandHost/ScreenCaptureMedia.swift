@@ -47,8 +47,10 @@ enum DisplayPower {
         let step: CGFloat = nudgeLeft.withLock { left in left.toggle(); return left ? -1 : 1 }
         let to = CGPoint(x: here.x + (here.x + step < 0 ? -step : step), y: here.y)
         nudgeSource.withLock { source in
-            CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
-                    mouseCursorPosition: to, mouseButton: .left)?.post(tap: .cghidEventTap)
+            guard let e = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                                  mouseCursorPosition: to, mouseButton: .left) else { return }
+            InjectedInput.mark(e)
+            e.post(tap: .cghidEventTap)
         }
     }
     private static let nudgeLeft = OSAllocatedUnfairLock(initialState: false)
@@ -358,7 +360,17 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
 
     /// The login window's own flag for the lock screen (the same one `ioreg` shows as
     /// CGSSessionScreenIsLocked). Reading it needs no permission.
-    public var screenLocked: Bool { DisplayPower.screenLocked() }
+    public var screenLocked: Bool { lockState() }
+
+    /// Reads whether the lock screen is showing (tests replace it).
+    var lockState: () -> Bool = { DisplayPower.screenLocked() }
+
+    public var canTypeUnlock: Bool { true }
+
+    /// Unlock: typed only while the lock screen is showing, checked as it is typed.
+    public func typeUnlock(password: String) {
+        injector.typeUnlock(password: password, locked: lockState)
+    }
 
     public func setResolution(_ mode: FHDisplayMode) {
         let restoreOnly = mode.widthPt == 0 || mode.heightPt == 0
@@ -698,6 +710,34 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         if live, DisplayPower.shouldNudge(idleSeconds: DisplayPower.inputIdleSeconds()) { DisplayPower.nudgePointer() }
     }
 
+    /// Leaves Farhand's private windows out of a running stream now, instead of at the
+    /// next one-second check: awaited before a window shows a pairing code (S2). Waits up
+    /// to `timeout` for a window titled `title` to be listed (it was only just opened).
+    /// Returns at once when nothing is being captured. False if a stream runs and the
+    /// window couldn't be excluded: don't show the secret then.
+    public func excludePrivateWindows(expecting title: String, timeout: TimeInterval = 1.5) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        let pid = ProcessInfo.processInfo.processIdentifier
+        while true {
+            let target: (SCStream, SCDisplay)? = lock.withLock { stream.flatMap { s in filterDisplay.map { (s, $0) } } }
+            guard let (stream, display) = target else { return true }
+            if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
+                let hidden = Self.privateWindows(in: content, pid: pid)
+                if hidden.contains(where: { $0.title == title }) {
+                    do {
+                        try await stream.updateContentFilter(SCContentFilter(display: display, excludingWindows: hidden))
+                        lock.withLock { if self.stream === stream { excludedWindowIDs = Set(hidden.map(\.windowID)) } }
+                        return true
+                    } catch {
+                        log.error("updateContentFilter: \(error.localizedDescription)")
+                    }
+                }
+            }
+            guard Date() < deadline else { return false }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+
     /// Re-applies the private-window exclusion when those windows open or close.
     private func refreshFilter() {
         let ok: Bool = lock.withLock {
@@ -722,6 +762,9 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
             catch { self.log.error("updateContentFilter: \(error.localizedDescription)") }
         }
     }
+
+    /// A capture stream is running (a device is connecting or in control).
+    public var hasStream: Bool { lock.withLock { stream != nil } }
 
     /// True while a stream or its timers exist (tests).
     var isCapturing: Bool { lock.withLock { stream != nil || repeatTimer != nil || cursorTimer != nil || filterTimer != nil || activityTimer != nil } }

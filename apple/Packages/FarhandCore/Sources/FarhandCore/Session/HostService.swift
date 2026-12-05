@@ -24,6 +24,12 @@ public protocol HostMediaProvider: AnyObject {
     /// Whether the Mac shows its lock screen (read about once a second during a screen
     /// session; clients offer to type the password when it is).
     var screenLocked: Bool { get }
+    /// Whether `typeUnlock` works here (HostFeatures.unlock).
+    var canTypeUnlock: Bool { get }
+    /// An Unlock message: types `password` and Return into the lock screen. The provider
+    /// checks that the lock screen is showing as it types and does nothing otherwise, so
+    /// the password can't land in an app (S4). Never logged or kept.
+    func typeUnlock(password: String)
 }
 
 public extension HostMediaProvider {
@@ -32,6 +38,8 @@ public extension HostMediaProvider {
     var allowsResolutionChange: Bool { false }
     func setResolution(_ mode: FHDisplayMode) {}
     var screenLocked: Bool { false }
+    var canTypeUnlock: Bool { false }
+    func typeUnlock(password: String) {}
 }
 
 /// What is copied on the host, for a client's FileRequest.
@@ -59,7 +67,9 @@ public protocol HostFileProvider: AnyObject {
 /// What the Mac host app plugs in for the shared clipboard (README §6, Shared clipboard):
 /// text copied on this Mac goes to the client during a screen session that asked for it.
 public protocol HostClipboardProvider: AnyObject {
-    /// The owner's "Share clipboard with devices" setting.
+    /// The owner's "Share clipboard with devices" setting. It covers every way the
+    /// clipboard crosses, in both directions: with it off the host also refuses a client's
+    /// Clipboard and clipboard images, and answers a FileRequest with files only (S1).
     var sharingAllowed: Bool { get }
     /// From now on, calls `copied` (on any queue) with each text copied on this Mac: only
     /// new copies, not what was copied before; never text the host put there itself (a
@@ -217,6 +227,14 @@ public final class HostService: NSObject, @unchecked Sendable {
     public weak var clipboard: HostClipboardProvider?
     /// Whether `clipboard` is watching for the current session (queue).
     private var clipboardWatching = false
+    /// The client was told once this session that the clipboard isn't shared (queue).
+    private var clipboardRefusalSent = false
+    /// When the last FileRequest was answered (queue).
+    private var lastFileRequest: Date?
+    /// A FileRequest closer than this to the last answered one is dropped: each one reads
+    /// the pasteboard and may start sending files.
+    public static var fileRequestInterval: TimeInterval = 1
+    public static let clipboardDisabledReason = "Clipboard sharing is turned off on this Mac (Farhand Settings)."
     /// The current session's transfers (queue).
     private var transfer: FileTransfer?
     /// Forwards the session's UDP port on the router, so a client behind a carrier NAT
@@ -290,6 +308,10 @@ public final class HostService: NSObject, @unchecked Sendable {
     /// starts capture, so a paired peer must not be able to loop them.
     private var sessionOfferThrottle = OfferThrottle(maxPerWindow: 6, minInterval: 1)
     private var restartOfferThrottle = OfferThrottle(maxPerWindow: 12, minInterval: 1)
+    /// "Not paired" rejects are signed in answer to messages that didn't verify (F-18), so
+    /// they are rare: two a minute per device, thirty a minute in all.
+    private var unpairedRejectThrottle = OfferThrottle(maxPerWindow: 2, minInterval: 5, maxPeers: 256)
+    private var unpairedRejectBudget = OfferThrottle(maxPerWindow: 30, minInterval: 0)
     private var trustObserver: NSObjectProtocol?
     /// When the last data-channel message arrived. Clients send a ping every second,
     /// so a long silence means the client is gone even if ICE hasn't noticed yet
@@ -316,10 +338,20 @@ public final class HostService: NSObject, @unchecked Sendable {
     private var pairingExpiry: Date?
     private var pendingClient: FHDeviceInfo?
     private var pendingClientNonce: Data?
+    /// What ties the challenge and the result to the pending request (F-17): SHA-256 of
+    /// its signed body, and the nonce this host answered it with.
+    private var pendingRequestHash: Data?
+    private var pendingHostNonce: Data?
     private var pendingSAS: String?
     private var codeAttemptsLeft = 0
     /// Approval was accepted and the server registration is in flight.
     private var approving = false
+    /// Asks the person at this Mac to prove it's them (Touch ID or the Mac's password)
+    /// before a pairing is approved while a device is in control: the device in control
+    /// can click and type, but can't do that (S2). Calls back on any queue. nil skips the
+    /// check (tests, and Debug builds, which the end-to-end suite drives without a person).
+    public var confirmOwner: ((_ done: @escaping @Sendable (Bool) -> Void) -> Void)?
+    public static let pairingWhileControlledMessage = "A device can't be paired while this Mac is being controlled. End the session, then start again with a new code."
     private var pairingTimer: DispatchWorkItem?
     /// Wrong codes allowed before the pairing attempt is abandoned.
     public static let maxCodeAttempts = 3
@@ -357,7 +389,8 @@ public final class HostService: NSObject, @unchecked Sendable {
         self.api = api
         self.hostName = hostName
         self.iceProvider = iceProvider
-        self.verifier = PeerMessageVerifier(receiverID: identity.deviceID)
+        // The replay cache starts now, so nothing signed before now is accepted (F-19).
+        self.verifier = PeerMessageVerifier(receiverID: identity.deviceID, notBeforeMs: Clock.nowMs)
         super.init()
         queue.setSpecific(key: queueKey, value: true)
         transport.transportDelegate = self
@@ -393,7 +426,26 @@ public final class HostService: NSObject, @unchecked Sendable {
     /// `closePairing()` queued right behind them can't be overtaken by a reopen.
     private func openPairingLocked(ttlSeconds: UInt32 = HostService.inviteTTLSeconds) {
         clearPendingLocked()
+        guard !refusePairingWhileControlledLocked() else { return }
         issueInviteLocked(ttlSeconds: ttlSeconds)
+    }
+
+    /// A device is connecting or in control (queue).
+    private var controlledLocked: Bool { sessionPeer != nil || peerSession != nil }
+
+    /// No new invite while a device is in control (S2, F-27): whoever controls this Mac
+    /// could otherwise open the pairing window from the menu and add a device of their
+    /// own. Injected clicks can't be told apart inside a menu, so the rule is about the
+    /// session, not about where the click came from. A pairing already under way when a
+    /// session starts carries on (its window is left out of the stream, it ignores
+    /// injected input, and approving it needs `confirmOwner`). True if it refused.
+    private func refusePairingWhileControlledLocked() -> Bool {
+        guard controlledLocked else { return false }
+        pairingTimer?.cancel()
+        inviteSecret = nil
+        transport.setPairingWindow(ttlSeconds: 0)
+        pairingPhase = .failed(Self.pairingWhileControlledMessage)
+        return true
     }
 
     /// New secret, fresh window and timer, and a `.showingCode` phase for it.
@@ -403,7 +455,7 @@ public final class HostService: NSObject, @unchecked Sendable {
         inviteSecret = secret
         let invite = PairingInvite(hostDeviceID: identity.deviceID, hostEd25519: identity.ed25519Public,
                                    hostX25519: identity.x25519Public, inviteSecret: secret, hostName: hostName,
-                                   apiBase: apiBaseForInvites)
+                                   apiBase: apiBaseForInvites, bindsCeremony: true)
         let expiry = Date().addingTimeInterval(TimeInterval(ttlSeconds))
         setWindowLocked(expiry: expiry)
         pairingPhase = .showingCode(invite: invite, expires: expiry)
@@ -428,7 +480,7 @@ public final class HostService: NSObject, @unchecked Sendable {
     /// expires with the fresh window. Does nothing unless an invite is showing.
     public func rotateInvite(_ completion: @escaping @Sendable (PairingInvite) -> Void) {
         queue.async {
-            guard case .showingCode = self.pairingPhase else { return }
+            guard case .showingCode = self.pairingPhase, !self.refusePairingWhileControlledLocked() else { return }
             let invite = self.issueInviteLocked(ttlSeconds: Self.inviteTTLSeconds)
             self.delegateQueue.async { completion(invite) }
         }
@@ -465,6 +517,8 @@ public final class HostService: NSObject, @unchecked Sendable {
     private func clearPendingLocked() {
         pendingClient = nil
         pendingClientNonce = nil
+        pendingRequestHash = nil
+        pendingHostNonce = nil
         pendingSAS = nil
         codeAttemptsLeft = 0
         approving = false
@@ -490,22 +544,42 @@ public final class HostService: NSObject, @unchecked Sendable {
                 return
             }
             self.approving = true
-            Task {
-                do {
-                    try await self.api?.addPairing(client: client)
-                    self.queue.async {
-                        // Aborted (second request, window closed) while the server call ran.
-                        guard self.approving, self.pendingClient?.deviceID == client.deviceID else {
-                            Task { try? await self.api?.revokePairing(clientID: client.deviceID) }
-                            return
-                        }
-                        self.finishPairing(client: client, approved: true)
+            // With a device in control, only after the person at this Mac proved it's them.
+            if self.controlledLocked, let confirm = self.confirmOwner {
+                confirm { ok in self.queue.async { self.ownerAnswered(ok, for: client) } }
+            } else {
+                self.registerPairingLocked(client)
+            }
+        }
+    }
+
+    private func ownerAnswered(_ ok: Bool, for client: FHDeviceInfo) {
+        guard approving, pendingClient?.deviceID == client.deviceID, case .confirming(var pending) = pairingPhase else { return }
+        if ok { return registerPairingLocked(client) }
+        approving = false
+        // The timer may have fired while the question was up (it waits for an approval in flight).
+        if let expiry = pairingExpiry, expiry <= Date() { return expirePairingLocked() }
+        pending.lastAttemptWrong = false
+        pairingPhase = .confirming(pending)
+    }
+
+    /// The code matched (and the owner check passed): register with the server, then trust.
+    private func registerPairingLocked(_ client: FHDeviceInfo) {
+        Task {
+            do {
+                try await self.api?.addPairing(client: client)
+                self.queue.async {
+                    // Aborted (second request, window closed) while the server call ran.
+                    guard self.approving, self.pendingClient?.deviceID == client.deviceID else {
+                        Task { try? await self.api?.revokePairing(clientID: client.deviceID) }
+                        return
                     }
-                } catch {
-                    self.queue.async {
-                        guard self.approving, self.pendingClient?.deviceID == client.deviceID else { return }
-                        self.abortPairingLocked(client: client, message: "Couldn't register the pairing: \(error.localizedDescription)")
-                    }
+                    self.finishPairing(client: client, approved: true)
+                }
+            } catch {
+                self.queue.async {
+                    guard self.approving, self.pendingClient?.deviceID == client.deviceID else { return }
+                    self.abortPairingLocked(client: client, message: "Couldn't register the pairing: \(error.localizedDescription)")
                 }
             }
         }
@@ -534,6 +608,11 @@ public final class HostService: NSObject, @unchecked Sendable {
         body.clientDeviceID = client.deviceID
         body.approved = approved
         body.hostName = hostName
+        // Bound to the request it answers, so it can't be replayed into another ceremony (F-17).
+        if pendingClient?.deviceID == client.deviceID {
+            body.requestHash = pendingRequestHash ?? Data()
+            body.hostNonce = pendingHostNonce ?? Data()
+        }
         if let result = try? PairingCrypto.signResult(body, identity: identity) {
             var m = FHPairingMessage()
             m.result = result
@@ -601,6 +680,8 @@ public final class HostService: NSObject, @unchecked Sendable {
             cb.hostDeviceID = identity.deviceID
             cb.clientDeviceID = body.client.deviceID
             cb.hostNonce = hostNonce
+            let requestHash = PairingCrypto.requestHash(req.body)
+            cb.requestHash = requestHash
             var m = FHPairingMessage()
             m.challenge = try PairingCrypto.signChallenge(cb, identity: identity)
             transport.sendPairing(to: body.client.deviceID, m)
@@ -609,6 +690,8 @@ public final class HostService: NSObject, @unchecked Sendable {
                                         clientEd25519: body.client.keys.ed25519, hostNonce: hostNonce, clientNonce: body.clientNonce)
             pendingClient = body.client
             pendingClientNonce = body.clientNonce
+            pendingRequestHash = requestHash
+            pendingHostNonce = hostNonce
             pendingSAS = sas
             codeAttemptsLeft = Self.maxCodeAttempts
             // A request late in the invite's life still gets time for the user to type the
@@ -678,6 +761,8 @@ public final class HostService: NSObject, @unchecked Sendable {
         statsTimer?.cancel()
         statsTimer = nil
         sentStatus = nil
+        clipboardRefusalSent = false
+        lastFileRequest = nil
         pendingRemoteCandidates.removeAll()
         if !mappings.isEmpty || !mappingRequested.isEmpty { portMapper?.releaseAll() }
         mappings.removeAll()
@@ -810,13 +895,18 @@ public final class HostService: NSObject, @unchecked Sendable {
         case .failure(let err):
             log.error("rejected peer message from \(relay.fromDeviceID, privacy: .public): \(err.code, privacy: .public)")
             delegateQueue.async { self.delegate?.hostService(self, rejected: err, from: relay.fromDeviceID) }
-            if err == .unknownSender { reject(relay.fromDeviceID, session: "", .notPaired) }
+            if err == .unknownSender { rejectUnpairedLocked(relay) }
             return
         case .success(let b):
             body = b
         }
         // The signed sender must match the server-stamped sender.
         guard body.fromDeviceID == relay.fromDeviceID, let peer = trust.peer(body.fromDeviceID) else { return }
+        // Session ids are 32 hex digits; never empty, never a wildcard (F-19).
+        guard SessionID.isValid(body.sessionID) else {
+            log.error("dropped a peer message with a malformed session id")
+            return
+        }
 
         switch body.kind {
         case .offer(let offer)?:
@@ -827,10 +917,29 @@ public final class HostService: NSObject, @unchecked Sendable {
             if let ps = peerSession { ps.addRemoteCandidate(c) }
             else if pendingRemoteCandidates.count < ChannelLimits.maxPendingCandidates { pendingRemoteCandidates.append(c) }
         case .end?:
-            if body.sessionID == sessionID { endSessionLocked(reason: .user, telemetry: .peer) }
+            // Only the session's own peer can end it, like `.ice` above (F-19).
+            guard body.sessionID == sessionID, sessionPeer?.deviceID == peer.deviceID else { return }
+            endSessionLocked(reason: .user, telemetry: .peer)
         default:
             break
         }
+    }
+
+    /// An offer from a device this Mac doesn't trust, although the server let it into the
+    /// room (this Mac's list was reset, or the server is wrong). It is told "not paired" so
+    /// its user sees why, in a reject that names that offer's own session id: it ends that
+    /// one attempt and nothing else, where the empty id sent before 0.1.11 worked as a
+    /// wildcard a client took for any session (F-18). The offer isn't verified (there is no
+    /// key to verify it with), so nothing in it is trusted: the answer goes to the sender the
+    /// server authenticated, says nothing but "not paired", and is rate limited.
+    private func rejectUnpairedLocked(_ relay: FHRelay) {
+        guard DeviceID.isValid(relay.fromDeviceID),
+              let env = try? FHSignedPeerMessage(serializedBytes: relay.payload),
+              let body = try? FHPeerMessageBody(serializedBytes: env.body),
+              case .offer? = body.kind, body.fromDeviceID == relay.fromDeviceID, body.toDeviceID == identity.deviceID,
+              SessionID.isValid(body.sessionID),
+              unpairedRejectThrottle.allow(relay.fromDeviceID), unpairedRejectBudget.allow("") else { return }
+        reject(relay.fromDeviceID, session: body.sessionID, .notPaired)
     }
 
     /// After an ICE restart the client needs a keyframe on the new path, and its own
@@ -992,9 +1101,18 @@ public final class HostService: NSObject, @unchecked Sendable {
             guard screenInput else { return }
             lastMoveSeq = m.seq
             media?.handle(input: msg, options: sessionOptions)
-        case .pointerButton?, .scroll?, .key?, .text?, .clipboard?:
+        case .pointerButton?, .scroll?, .key?, .text?:
             guard screenInput else { return }
             media?.handle(input: msg, options: sessionOptions)
+        case .clipboard?:
+            guard screenInput else { return }
+            // "Share clipboard with devices" off: nothing is put on this Mac's clipboard either.
+            guard clipboardAllowedLocked else { return refuseClipboardLocked() }
+            media?.handle(input: msg, options: sessionOptions)
+        case .unlock(let u)?:
+            // Typed only into the lock screen: the provider checks as it types (S4).
+            guard screenInput else { return }
+            media?.typeUnlock(password: u.password)
         case .terminalOpen(let t)?:
             guard !paused else { return }
             openTerminalLocked(t)
@@ -1035,6 +1153,9 @@ public final class HostService: NSObject, @unchecked Sendable {
             transfer.handle(msg)
         case .fileRequest?:
             guard screenInput else { return }
+            let now = Date()
+            if let last = lastFileRequest, now.timeIntervalSince(last) < Self.fileRequestInterval, now >= last { return }
+            lastFileRequest = now
             sendCopiedItemsLocked()
         case .keyframeRequest?:
             // The client lost the picture (e.g. after a network switch): send a keyframe
@@ -1306,6 +1427,7 @@ extension HostService: PeerSessionDelegate {
         f.displaySelect = !sessionOptions.terminalOnly && media?.displayList() != nil
         f.resolution = !sessionOptions.terminalOnly && media?.allowsResolutionChange == true
         f.clipboardSync = clipboardSyncLocked
+        f.unlock = !sessionOptions.terminalOnly && media?.canTypeUnlock == true
         var m = FHChannelMessage()
         m.hostFeatures = f
         ps.send(m)
@@ -1335,6 +1457,17 @@ extension HostService: PeerSessionDelegate {
     private var clipboardSyncLocked: Bool {
         sessionOptions.clipboardSync && !sessionOptions.terminalOnly && peerSession != nil
             && clipboard?.sharingAllowed == true
+    }
+
+    /// The owner shares this Mac's clipboard with devices (off without a provider).
+    private var clipboardAllowedLocked: Bool { clipboard?.sharingAllowed == true }
+
+    /// Tells the client, once a session, why its clipboard didn't arrive (a Mac client
+    /// sends its clipboard each time its window becomes key).
+    private func refuseClipboardLocked() {
+        guard !clipboardRefusalSent else { return }
+        clipboardRefusalSent = true
+        transfer?.notice(Self.clipboardDisabledReason)
     }
 
     private func updateClipboardWatchLocked() {
@@ -1378,7 +1511,13 @@ extension HostService: PeerSessionDelegate {
                              bufferedAmount: { [weak ps] in ps?.filesBufferedAmount ?? 0 },
                              events: { [weak self] event in self?.fileEventLocked(event) })
         t.incomingDirectory = { [weak self] in self?.files?.incomingDirectory() }
-        t.refusal = { [weak self] _ in self?.filesBlockedLocked() }
+        t.refusal = { [weak self] offer in
+            guard let self else { return nil }
+            if let why = self.filesBlockedLocked() { return why }
+            // A clipboard image is the clipboard, whatever channel carries it.
+            if offer.purpose == .clipboard, !self.clipboardAllowedLocked { return Self.clipboardDisabledReason }
+            return nil
+        }
         return t
     }
 
@@ -1388,7 +1527,8 @@ extension HostService: PeerSessionDelegate {
     }
 
     /// FileRequest: copied files go as files, a copied image to the client's clipboard,
-    /// copied text as Clipboard.
+    /// copied text as Clipboard. An image or text only when the owner shares the clipboard:
+    /// "Allow file transfer" alone doesn't hand out what is copied (S1).
     private func sendCopiedItemsLocked() {
         guard let transfer, let ps = peerSession else { return }
         if let why = filesBlockedLocked() { return transfer.notice(why) }
@@ -1398,9 +1538,11 @@ extension HostService: PeerSessionDelegate {
             if regular.isEmpty { return transfer.notice("Folders can't be sent yet. Copy the files inside instead.") }
             transfer.send(regular.map { .file($0) })
         case .image(let data, let mime):
+            guard clipboardAllowedLocked else { return transfer.notice(Self.clipboardDisabledReason) }
             let ext = mime == "image/png" ? "png" : mime == "image/jpeg" ? "jpg" : "tiff"
             transfer.send([.data(data, name: "Clipboard.\(ext)", mimeType: mime)], purpose: .clipboard)
         case .text(let text):
+            guard clipboardAllowedLocked else { return transfer.notice(Self.clipboardDisabledReason) }
             guard ChannelLimits.clipboardFits(text) else { return transfer.notice("The copied text is too long to send (over 240 KB).") }
             ps.send(Channel.clipboard(text))
         case .nothing:
@@ -1421,15 +1563,23 @@ struct OfferThrottle {
     var window: TimeInterval = 60
     var maxPerWindow: Int
     var minInterval: TimeInterval
+    /// Peers remembered at once, for a throttle that untrusted devices reach: past it,
+    /// new peers are refused until others' entries expire.
+    var maxPeers: Int?
     private var times: [String: [Date]] = [:]
 
-    init(window: TimeInterval = 60, maxPerWindow: Int, minInterval: TimeInterval) {
+    init(window: TimeInterval = 60, maxPerWindow: Int, minInterval: TimeInterval, maxPeers: Int? = nil) {
         self.window = window
         self.maxPerWindow = maxPerWindow
         self.minInterval = minInterval
+        self.maxPeers = maxPeers
     }
 
     mutating func allow(_ peer: String, now: Date = Date()) -> Bool {
+        if let maxPeers, times[peer] == nil, times.count >= maxPeers {
+            times = times.filter { $0.value.contains { now.timeIntervalSince($0) < window } }
+            guard times.count < maxPeers else { return false }
+        }
         var recent = (times[peer] ?? []).filter { now.timeIntervalSince($0) < window }
         defer { times[peer] = recent }
         if let last = recent.last, now.timeIntervalSince(last) < minInterval { return false }
