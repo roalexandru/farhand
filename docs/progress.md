@@ -3,9 +3,13 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Release 0.1.12 (2026-12-05)
+
+- **Released:** Mac 0.1.12 (92) from 68a2158: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.12.dmg`. Installed Macs get it through Sparkle once idle. iOS 0.1.12 (92) uploaded to App Store Connect with `scripts/release-ios.sh` (TestFlight Internal after processing). Worker and site deployed the same day (version bd9e74d7; no migration; smoke test passed; `DELETE /api/v1/device` answers 401 without a token).
+
 ## Older review findings closed (2026-12-05)
 
-Branch `security-hardening`, not released yet. `docs/security-review.md` §4a: 33 fixed, 11 partly, 2 open (per-device permissions F-45 and signaling encryption F-20, both left as larger features), 1 accepted.
+Shipped in 0.1.12 (below). `docs/security-review.md` §4a: 33 fixed, 11 partly, 2 open (per-device permissions F-45 and signaling encryption F-20, both left as larger features), 1 accepted.
 
 - **Mac host:** local session history (`session-history.jsonl`, newest 200; Settings ▸ Devices shows last connected and Recent Sessions) and a notification when a device connects ("Notify when a device connects", default on, a trust-store flag). A failed server-side revoke is remembered and retried when signaling connects.
 - **Both ends:** a peer's ICE candidates are filtered by address (no loopback, unspecified, multicast, broadcast, reserved, port 0 or non-mDNS host names), trickled and inside the SDP. An all-zero key agreement is rejected.
