@@ -3,9 +3,14 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Release 0.1.11 (2026-12-05)
+
+- **Released:** Mac 0.1.11 (90) from 62c9c07: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.11.dmg`. Installed Macs get it through Sparkle once idle. iOS 0.1.11 (90) uploaded to App Store Connect with `scripts/release-ios.sh` (TestFlight Internal after processing). Worker and site deployed the same day (version 76923289; migration `0005_security_fixes.sql` applied; smoke test passed; HSTS header live).
+- **Not proven by tests, to check by hand on a real Mac:** a controlling device's click leaves the amber pill up; the pairing window stays out of the stream.
+
 ## Second security review and fixes (2026-12-03 to 2026-12-05)
 
-Branch `security-fixes`. Not released yet: release the apps and deploy the Worker before this is pushed, because the repo is public and the diff shows how to attack 0.1.10.
+Shipped in 0.1.11 (below), pushed and released in one sitting because the repo is public and the diff shows how to attack 0.1.10.
 
 - **Review:** four read-only reviews of the whole repo (Worker, protocol and core, host and apps, release and supply chain), the serious findings re-read in the code. No critical finding; one high (a pull request's code runs next to the signing keys), nine medium, the rest low.
 - **Host and apps:**
