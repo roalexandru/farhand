@@ -128,6 +128,12 @@ export declare type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
     case: "setResolution";
   } | {
     /**
+     * @generated from field: farhand.v1.SetPrivacyScreen set_privacy_screen = 24;
+     */
+    value: SetPrivacyScreen;
+    case: "setPrivacyScreen";
+  } | {
+    /**
      * host -> client
      *
      * @generated from field: farhand.v1.DisplayInfo display = 30;
@@ -561,6 +567,13 @@ export declare type HostStatus = Message<"farhand.v1.HostStatus"> & {
    * @generated from field: bool accessibility_missing = 3;
    */
   accessibilityMissing: boolean;
+
+  /**
+   * What covers the host's own screen right now (SetPrivacyScreen); OFF when nothing does.
+   *
+   * @generated from field: farhand.v1.PrivacyScreen privacy_screen = 4;
+   */
+  privacyScreen: PrivacyScreen;
 };
 
 /**
@@ -725,6 +738,13 @@ export declare type HostFeatures = Message<"farhand.v1.HostFeatures"> & {
    * @generated from field: bool unlock = 5;
    */
   unlock: boolean;
+
+  /**
+   * accepts SetPrivacyScreen (the owner allows hiding the screen)
+   *
+   * @generated from field: bool privacy_screen = 6;
+   */
+  privacyScreen: boolean;
 };
 
 /**
@@ -845,6 +865,29 @@ export declare type SetResolution = Message<"farhand.v1.SetResolution"> & {
  * Use `create(SetResolutionSchema)` to create a new message.
  */
 export declare const SetResolutionSchema: GenMessage<SetResolution>;
+
+/**
+ * Client -> host ("fh-r"): cover (or uncover) the host's own screen for the rest of the
+ * session, so people near the host can't watch. Only for a host that says
+ * HostFeatures.privacy_screen, and only in a full-control screen session. The cover
+ * always names the device in control and how to stop it. The host answers with
+ * HostStatus.privacy_screen: the mode it shows, OFF if it couldn't cover the screen.
+ * It uncovers when the session ends, and when its owner turns the setting off.
+ *
+ * @generated from message farhand.v1.SetPrivacyScreen
+ */
+export declare type SetPrivacyScreen = Message<"farhand.v1.SetPrivacyScreen"> & {
+  /**
+   * @generated from field: farhand.v1.PrivacyScreen mode = 1;
+   */
+  mode: PrivacyScreen;
+};
+
+/**
+ * Describes the message farhand.v1.SetPrivacyScreen.
+ * Use `create(SetPrivacyScreenSchema)` to create a new message.
+ */
+export declare const SetPrivacyScreenSchema: GenMessage<SetPrivacyScreen>;
 
 /**
  * Starts sending one file. `id` is chosen by the sender and unique for the
@@ -1066,6 +1109,38 @@ export enum ScrollPhase {
  * Describes the enum farhand.v1.ScrollPhase.
  */
 export declare const ScrollPhaseSchema: GenEnum<ScrollPhase>;
+
+/**
+ * How the host's own screen is covered while it is controlled. The cover is left out of
+ * the stream, so the client still sees the real screen.
+ *
+ * @generated from enum farhand.v1.PrivacyScreen
+ */
+export enum PrivacyScreen {
+  /**
+   * @generated from enum value: PRIVACY_SCREEN_OFF = 0;
+   */
+  OFF = 0,
+
+  /**
+   * blurred and tinted: movement shows, nothing can be read
+   *
+   * @generated from enum value: PRIVACY_SCREEN_FROSTED = 1;
+   */
+  FROSTED = 1,
+
+  /**
+   * solid: nothing of the session shows
+   *
+   * @generated from enum value: PRIVACY_SCREEN_OPAQUE = 2;
+   */
+  OPAQUE = 2,
+}
+
+/**
+ * Describes the enum farhand.v1.PrivacyScreen.
+ */
+export declare const PrivacyScreenSchema: GenEnum<PrivacyScreen>;
 
 /**
  * @generated from enum farhand.v1.FilePurpose

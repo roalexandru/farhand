@@ -52,25 +52,37 @@ final class FarhandVMDisplaySleepTests: VMTestCase {
         XCTAssertEqual(rec.phase, .live)
     }
 
-    /// Mean brightness (0–255) of the VM's screen right now, from a VNC screenshot.
-    private func vmScreenBrightness() throws -> Double {
-        let dir = ProcessInfo.processInfo.environment["FARHAND_VM_DIR"] ?? "/Volumes/BotDisk/FarhandVM"
-        let png = FileManager.default.temporaryDirectory.appendingPathComponent("farhand-vm-shot-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: png) }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "\(dir)/vm.sh")
-        p.arguments = ["shot", png.path]
-        p.standardOutput = FileHandle.nullDevice
-        try p.run()
-        p.waitUntilExit()
-        let src = try XCTUnwrap(CGImageSourceCreateWithURL(png as CFURL, nil), "vm.sh shot wrote no image")
-        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(src, 0, nil))
-        let w = 64, h = 36
-        var pixels = [UInt8](repeating: 0, count: w * h)
-        let ctx = try XCTUnwrap(CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return Double(pixels.reduce(0) { $0 + Int($1) }) / Double(pixels.count)
+    /// Still locked from test03. A session that found the display asleep turns it off again
+    /// when it ends ("Put this Mac back as it was"), after the grace period, not at once.
+    func test05_displayOffAgainAfterSession() throws {
+        _ = try agent.call(AgentAPI.Path.shell, ShellCommand(command: "pmset displaysleepnow"), as: ShellResult.self)
+        pump(15)
+        XCTAssertLessThan(try vmScreenBrightness(), 5, "the VM's display is asleep before connecting")
+        let (s, _) = try connect()
+        pump(5)
+        XCTAssertGreaterThan(try vmScreenBrightness(), 20, "the session woke the display")
+        let t0 = Date()
+        s.end()
+        pump(2)
+        XCTAssertGreaterThan(try vmScreenBrightness(), 20, "still on during the grace period (a reconnect wouldn't flicker)")
+        try waitFor(20, "the display is off again") { try self.vmScreenBrightness() < 5 }
+        print("METRIC e2e display_off_after_end_ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+    }
+
+    /// Someone at the Mac (input over VNC, the VM's own keyboard) during the session: the
+    /// display is theirs and stays on after the session ends.
+    func test06_localInputKeepsTheDisplayOn() throws {
+        _ = try agent.call(AgentAPI.Path.shell, ShellCommand(command: "pmset displaysleepnow"), as: ShellResult.self)
+        pump(15)
+        let (s, _) = try connect()
+        pump(3)
+        try vmVNC(["key", "shift"])
+        pump(1)
+        s.end()
+        pump(15)
+        let b = try vmScreenBrightness()
+        print("METRIC e2e local_input_display_after_end_brightness=\(Int(b))")
+        XCTAssertGreaterThan(b, 20, "the display was turned off on someone using the Mac")
     }
 
     /// Runs `command` (puts the display to sleep), waits, connects, waits 20 s with no

@@ -71,6 +71,22 @@ private struct GeneralSettings: View {
                 Toggle(isOn: $host.allowResolutionChange) {
                     Text("Allow devices to change the resolution")
                 }
+                Toggle(isOn: $host.allowPrivacyScreen) {
+                    SettingLabel("Allow devices to hide this Mac's screen", detail: "The device in control can cover this screen with frosted glass or a dark curtain, so people nearby can't watch. The cover names the device and how to stop it. Sessions that hid the screen say so in Devices.")
+                }
+                // For the person at this Mac: the device in control can't switch it on.
+                Toggle(isOn: Binding(get: { host.privacyInputLock }, set: { on in
+                    guard !InjectedInputGuard.currentEventIsInjected else { return NSSound.beep() }
+                    host.privacyInputLock = on
+                })) {
+                    SettingLabel("Block keyboard and mouse while hidden", detail: host.hotkeyProblem == nil
+                                    ? "Only the device in control can use this Mac while its screen is hidden. \(GlobalHotkey.displayString) still ends the session. Password fields can't be blocked."
+                                    : "Needs the emergency stop shortcut, which is unavailable.")
+                }
+                .disabled(!host.allowPrivacyScreen || host.hotkeyProblem != nil)
+                Toggle(isOn: $host.restoreOnEnd) {
+                    SettingLabel("Put this Mac back as it was after a session", detail: "If a session found this Mac locked, it's locked again when the session ends; if its display was off, it's turned off again. Not when someone used this Mac's own keyboard or mouse meanwhile.")
+                }
                 // For the person at this Mac: the device in control can't switch it off.
                 Toggle(isOn: Binding(get: { host.notifyOnConnect }, set: { on in
                     guard !InjectedInputGuard.currentEventIsInjected else { return NSSound.beep() }

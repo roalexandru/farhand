@@ -39,6 +39,7 @@ message ChannelMessage {
     VideoQuality quality = 21;
     SelectDisplay select_display = 22;
     SetResolution set_resolution = 23;
+    SetPrivacyScreen set_privacy_screen = 24;
 
     // host -> client
     DisplayInfo display = 30;
@@ -173,6 +174,8 @@ message HostStatus {
   bool paused = 1;
   bool screen_locked = 2;
   bool accessibility_missing = 3;
+  // What covers the host's own screen right now (SetPrivacyScreen); OFF when nothing does.
+  PrivacyScreen privacy_screen = 4;
 }
 
 // Opens a shell on the host on a pseudo-terminal of cols x rows cells. At most
@@ -217,6 +220,7 @@ message HostFeatures {
   bool resolution = 3;       // accepts SetResolution, lists DisplayList.modes
   bool clipboard_sync = 4;   // sends Clipboard when text is copied (SessionOptions.clipboard_sync)
   bool unlock = 5;           // accepts Unlock (types it only into the lock screen)
+  bool privacy_screen = 6;   // accepts SetPrivacyScreen (the owner allows hiding the screen)
 }
 
 // Host -> client: the host's active displays, sent when the channels open and
@@ -256,6 +260,24 @@ message SelectDisplay {
 // listed is ignored.
 message SetResolution {
   DisplayMode mode = 1;
+}
+
+// How the host's own screen is covered while it is controlled. The cover is left out of
+// the stream, so the client still sees the real screen.
+enum PrivacyScreen {
+  PRIVACY_SCREEN_OFF = 0;
+  PRIVACY_SCREEN_FROSTED = 1;  // blurred and tinted: movement shows, nothing can be read
+  PRIVACY_SCREEN_OPAQUE = 2;   // solid: nothing of the session shows
+}
+
+// Client -> host ("fh-r"): cover (or uncover) the host's own screen for the rest of the
+// session, so people near the host can't watch. Only for a host that says
+// HostFeatures.privacy_screen, and only in a full-control screen session. The cover
+// always names the device in control and how to stop it. The host answers with
+// HostStatus.privacy_screen: the mode it shows, OFF if it couldn't cover the screen.
+// It uncovers when the session ends, and when its owner turns the setting off.
+message SetPrivacyScreen {
+  PrivacyScreen mode = 1;
 }
 
 enum FilePurpose {

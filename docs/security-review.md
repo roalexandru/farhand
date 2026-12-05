@@ -181,6 +181,8 @@ This review is a snapshot from 2026-11-27, kept for the record. The table below 
 | F-46 | Partly | Apps show only locally stored, sanitized names. Open: the server still stores and relays the names devices give. |
 | F-47 | Partly | The repo is on GitHub with review rules; releases are cut only from pushed `main`. Open: no CI; the signing keys are on one machine. |
 
+**Added after the review: the privacy screen (branch `privacy-glass`, 2026-12-05).** A cover that hides the session from the person at the Mac is what remote-access scams rely on, so it is limited: the owner can turn it off ("Allow devices to hide this Mac's screen"; the switch is a trust-store flag, so `defaults write` can't turn it on); the cover always names the device in control and the emergency shortcut; it never shows when the shortcut is unavailable without leaving the menu bar (and its End Session) uncovered; the input lock is off by default, can't be turned on by an injected click, and needs a working shortcut; the session history marks every session that hid the screen; the connect notification still fires. The cover is left out of the stream by title and only reported to the client after the exclusion succeeded. Putting the Mac back after a session re-locks a Mac the session found locked (a session that unlocked it with the Unlock button no longer leaves it open), but never when someone used the Mac's own keyboard or mouse meanwhile. It calls the private `SACLockScreenImmediate`; if that symbol disappears it falls back to turning the display off, which locks only when the Mac asks for its password right after display sleep.
+
 ---
 
 ## 5. Detailed findings

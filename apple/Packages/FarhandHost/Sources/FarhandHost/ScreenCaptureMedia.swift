@@ -130,6 +130,16 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     /// Sends host->client messages (cursor moves by the local user).
     public var sendToClient: ((FHChannelMessage) -> Void)?
     public var onError: ((String) -> Void)?
+    /// The Mac's own keyboard and mouse during a session: who was at the Mac, and the
+    /// privacy screen's input lock (`blocking`).
+    public let localInput: LocalInputMonitor
+    /// The owner's "Put the Mac back as it was when a session ends", read when a session
+    /// starts and ends. Off unless the app sets it (`DisplayStateRestorer.enabled`).
+    public var restoreOnEnd: () -> Bool {
+        get { restorer.enabled }
+        set { restorer.enabled = newValue }
+    }
+    private let restorer: DisplayStateRestorer
 
     private let log = Logger(subsystem: "ai.pmnotes.farhand", category: "capture")
     private let captureQueue = DispatchQueue(label: "farhand.capture", qos: .userInteractive)
@@ -182,7 +192,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     /// Farhand windows kept out of the stream: the ones showing pairing codes, and the
     /// "being controlled" pill. Everything else of ours (the menu bar menu, onboarding,
     /// Settings) stays visible, so the person in control can use Farhand itself.
-    public static let privateWindowTitles: Set<String> = ["Pair a Device", "Your Macs", "Farhand session indicator"]
+    public static let privateWindowTitles: Set<String> = ["Pair a Device", "Your Macs", "Farhand session indicator", PrivacyScreenWindow.title]
 
     static func privateWindows(in content: SCShareableContent, pid: pid_t) -> [SCWindow] {
         content.windows.filter { w in
@@ -193,6 +203,9 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     public init(injector: InputInjector = InputInjector(), permissions: @escaping () -> PermissionsSnapshot = { Permissions.snapshot() }) {
         self.injector = injector
         self.permissions = permissions
+        let monitor = LocalInputMonitor()
+        localInput = monitor
+        restorer = DisplayStateRestorer(env: .system(monitor: monitor))
         super.init()
     }
 
@@ -211,8 +224,10 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     }
 
     public func startVideo(quality: FHVideoQuality, clientIsPhone: Bool) async throws -> HostVideo {
-        stopVideo()
+        stopCapture()
         guard permissions().screenRecording else { throw CaptureError.permissionDenied }
+        // Before the wake: how the session found the Mac, to put it back afterwards.
+        restorer.sessionStarting()
         DisplayPower.wake()
         debugLog("capture: display wake requested")
         // Up to ~4 s for a sleeping display to come back and be listed.
@@ -474,7 +489,14 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         return profile
     }
 
+    /// The session is over: capture stops, and the Mac goes back to how the session found
+    /// it (`DisplayStateRestorer`).
     public func stopVideo() {
+        stopCapture()
+        restorer.sessionEnded()
+    }
+
+    private func stopCapture() {
         lock.lock()
         let stream = self.stream
         self.stream = nil

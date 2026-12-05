@@ -25,10 +25,10 @@ enum FarhandUI {
         }
         // The amber pill is an NSPanel titled "Farhand session indicator" (ControlledOverlay);
         // AX lists it while it is ordered in. CGWindowList omits Farhand's windows here.
-        let banner = AX.windows(AX.app(app.processIdentifier)).contains {
-            AX.string($0, kAXTitleAttribute) == "Farhand session indicator"
-        }
-        return FarhandState(running: true, pid: app.processIdentifier, windows: windows, bannerVisible: banner)
+        let axWindows = AX.windows(AX.app(app.processIdentifier))
+        let banner = axWindows.contains { AX.string($0, kAXTitleAttribute) == "Farhand session indicator" }
+        let covers = axWindows.filter { AX.string($0, kAXTitleAttribute) == "Farhand privacy screen" }.count
+        return FarhandState(running: true, pid: app.processIdentifier, windows: windows, bannerVisible: banner, privacyCovers: covers)
     }
 
     /// Farhand's menu bar item (its only item in the extras menu bar).

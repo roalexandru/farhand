@@ -136,8 +136,11 @@ public struct FarhandState: Codable, Sendable {
     /// The amber "being controlled" banner: a Farhand panel at status-bar level wider
     /// than a status item.
     public var bannerVisible: Bool
-    public init(running: Bool, pid: Int32?, windows: [WindowInfo], bannerVisible: Bool) {
+    /// The privacy screen's cover (panels titled "Farhand privacy screen"): how many.
+    public var privacyCovers: Int
+    public init(running: Bool, pid: Int32?, windows: [WindowInfo], bannerVisible: Bool, privacyCovers: Int = 0) {
         self.running = running; self.pid = pid; self.windows = windows; self.bannerVisible = bannerVisible
+        self.privacyCovers = privacyCovers
     }
 }
 

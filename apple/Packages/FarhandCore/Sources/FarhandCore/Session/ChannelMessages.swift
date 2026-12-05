@@ -75,6 +75,16 @@ public enum Channel {
         return c
     }
 
+    /// Covers (or uncovers) the host's own screen for the rest of the session
+    /// (SetPrivacyScreen). Only for a host that says `HostFeatures.privacy_screen`.
+    public static func privacyScreen(_ mode: FHPrivacyScreen) -> FHChannelMessage {
+        var p = FHSetPrivacyScreen()
+        p.mode = mode
+        var c = FHChannelMessage()
+        c.setPrivacyScreen = p
+        return c
+    }
+
     /// Types pasted text into the host's focused app: each line as TextInput (split under
     /// `maxTextUTF16`, never inside a character), with a Return key press between lines, as
     /// typing it would. CRLF and CR count as line breaks. Nil when the text is longer than
@@ -330,6 +340,8 @@ public enum ChannelValidator {
         case .unlock(let u)?:
             // A cut password is a wrong password: drop it whole.
             guard !u.password.isEmpty, u.password.utf16.count <= ChannelLimits.maxUnlockUTF16 else { return nil }
+        case .setPrivacyScreen(let p)?:
+            guard isKnown(p.mode) else { return nil }
         case .clipboard(let c)?:
             // A truncated clipboard would paste something the user never copied: drop it.
             guard ChannelLimits.clipboardFits(c.text) else { return nil }
@@ -376,6 +388,11 @@ public enum ChannelValidator {
 
     public static func isKnown(_ b: FHMouseButton) -> Bool {
         if case .UNRECOGNIZED = b { return false }
+        return true
+    }
+
+    public static func isKnown(_ p: FHPrivacyScreen) -> Bool {
+        if case .UNRECOGNIZED = p { return false }
         return true
     }
 

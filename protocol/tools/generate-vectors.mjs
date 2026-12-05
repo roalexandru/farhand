@@ -7,7 +7,7 @@ import { create, toBinary, fromBinary, toJson } from "@bufbuild/protobuf";
 import * as fh from "./farhand.mjs";
 import { HID_KEYS, swapCtrlCmd, swapCtrlCmdModifiers } from "./hid.mjs";
 import { PeerMessageBodySchema, SignedPeerMessageSchema, EndReason, RejectReason } from "./gen/farhand/v1/peer_pb.js";
-import { ChannelMessageSchema, MouseButton, ScrollPhase } from "./gen/farhand/v1/datachannel_pb.js";
+import { ChannelMessageSchema, MouseButton, ScrollPhase, PrivacyScreen } from "./gen/farhand/v1/datachannel_pb.js";
 import { Platform } from "./gen/farhand/v1/common_pb.js";
 import { PairRequestBodySchema, PairChallengeBodySchema, PairResultBodySchema } from "./gen/farhand/v1/pairing_pb.js";
 import { SignalingFrameSchema, Role } from "./gen/farhand/v1/signaling_pb.js";
@@ -334,6 +334,11 @@ write("channel-messages.json", {
     ch("host_features", { case: "hostFeatures", value: { files: true, displaySelect: true, resolution: true, clipboardSync: true, unlock: true } }, "host -> client when the channels open"),
     ch("file_request", { case: "fileRequest", value: {} }, "fh-f; the only thing that lets a host send files to this client"),
     ch("terminal_exit_refused", { case: "terminalExit", value: { status: -1, reason: "Terminal access is turned off on this Mac." } }, "host refused TerminalOpen; negative int32 is a 10-byte varint"),
+    ch("set_privacy_screen_frosted", { case: "setPrivacyScreen", value: { mode: PrivacyScreen.FROSTED } }, "fh-r; cover the host's own screen with frosted glass (HostFeatures.privacy_screen)"),
+    ch("set_privacy_screen_opaque", { case: "setPrivacyScreen", value: { mode: PrivacyScreen.OPAQUE } }, "fh-r; cover the host's own screen completely"),
+    ch("set_privacy_screen_off", { case: "setPrivacyScreen", value: { mode: PrivacyScreen.OFF } }, "fh-r; uncover it: OFF is 0, so the message body is empty"),
+    ch("host_status_privacy", { case: "hostStatus", value: { privacyScreen: PrivacyScreen.FROSTED } }, "host -> client: the screen is covered (frosted)"),
+    ch("host_features_privacy", { case: "hostFeatures", value: { files: true, displaySelect: true, resolution: true, clipboardSync: true, unlock: true, privacyScreen: true } }, "host -> client: also accepts SetPrivacyScreen"),
   ],
   seq_newer: {
     rule: "a is newer than b iff ((a - b) mod 2^32) is in [1, 2^31)",

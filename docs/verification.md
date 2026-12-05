@@ -113,6 +113,15 @@ Repeat checks 2 to 7 with the second Mac as the client. Use the menu's **Add a M
 6. **Two displays:** with a second display connected, the Display picker lists both (main first). Switching shows the other screen within about a second and clicks land on it. Unplug the selected one: the view falls back to the main display.
 7. **HEVC:** the HUD shows codec H265 on a Mac client. On the iPhone it is off by default (it stayed black, 2026-11-29); to retry, turn on Use HEVC Video there: the picture must keep moving, not stop after the first frame. Scroll a page of small text, stop: within half a second the text sharpens. Turn off Use HEVC video: the next session shows H264.
 
+## Privacy screen and putting the Mac back (branch privacy-glass)
+
+1. **Frosted and opaque:** in a session from the iPhone, ⋯ › Hide Mac's Screen › Frosted Glass. At the Mac the screen is blurred and dark, says which iPhone is in control and "Press ⌃⌥⌘. to end the session", and covers the menu bar and Dock; the phone still shows the real screen and its clicks and typing work. Switch to Dark Curtain: nothing of the session shows at the Mac. Off: the Mac's screen is back at once.
+2. **Every display:** with a second display, both are covered; plug or unplug one meanwhile and the cover follows.
+3. **Ends with the session:** End on the phone, or ⌃⌥⌘. at the Mac: the cover is gone within a second. Settings › Devices lists the session with "Screen hidden".
+4. **Owner settings:** untick Settings › Allow devices to hide this Mac's screen during a covered session: the cover goes at once and the phone's menu item disappears. Tick Block keyboard and mouse while hidden, cover again: the Mac's own mouse and keyboard do nothing, ⌃⌥⌘. still ends the session and gives them back.
+5. **What it can't hide:** lock the Mac from the phone (Apple menu › Lock Screen): the lock screen shows above the cover; unlock with the Unlock button and the cover is back.
+6. **Back as it was:** let the Mac's display sleep (or lock it), connect from the phone, unlock with the Unlock button, end. The Mac locks again at once and its display goes off about 5 s later. Repeat but move the Mac's own mouse during the session: after End the display stays on and nothing locks. Untick Settings › Put this Mac back as it was after a session: nothing changes at the end.
+
 ## End-to-end tests against the real apps (automated, on demand)
 
 `scripts/e2e-vm.sh` tests the real Farhand Mac app, as built from this tree. It runs in the test VM (`/Volumes/BotDisk/FarhandVM`), and two clients drive it: FarhandCore on this Mac, and the iOS app in the Simulator. Everything talks to a local `wrangler dev`, never production. It isn't part of `scripts/test-all.sh`: it needs the VM, takes about 8 minutes plus build time (the probes wait out the session limits), and moves the VM's mouse.

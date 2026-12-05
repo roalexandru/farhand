@@ -38,6 +38,9 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     @Published public private(set) var resolutionChanged = false
     /// The resolution wanted for this host (kept per host); `.host` by default.
     @Published public private(set) var resolution: ResolutionChoice
+    /// The privacy screen wanted on this host (kept per host); `.off` by default. What the
+    /// Mac actually shows is `hostStatus.privacyScreen`.
+    @Published public private(set) var privacyChoice: FHPrivacyScreen
     /// The latest file or clipboard transfer, for a status pill; nil when there is nothing to say.
     @Published public private(set) var transferStatus: TransferStatus?
     /// Files received from the host in this session, newest last.
@@ -73,12 +76,15 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     /// The last SetResolution sent ("display:choice") and when, so a host that refuses
     /// it isn't asked again on every DisplayList.
     private var sentResolution: (key: String, at: Date)?
+    /// The privacy screen last asked of the host in this session.
+    private var sentPrivacy: FHPrivacyScreen?
 
     public init(host: TrustedPeer, makeSession: @escaping () -> ClientSession) {
         self.host = host
         self.makeSession = makeSession
         self.placeholder = SnapshotStore.load(hostID: host.deviceID)
         self.resolution = ResolutionChoice.load(hostID: host.deviceID)
+        self.privacyChoice = PrivacyChoice.load(hostID: host.deviceID)
         super.init()
         videoView.onFrame = { [weak self] in self?.frameDrawn() }
         videoView.onVideoSize = { [weak self] size in self?.videoSizeChanged(size) }
@@ -163,6 +169,30 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         }
         sentResolution = (key, Date())
         session.setResolution(want ?? FHDisplayMode())
+    }
+
+    /// Whether the host lets this client hide its screen (HostFeatures.privacy_screen).
+    public var canHideScreen: Bool { hostFeatures.privacyScreen }
+
+    /// What covers the host's own screen right now.
+    public var privacyScreen: FHPrivacyScreen { hostStatus.privacyScreen }
+
+    /// Covers the host's own screen in `mode` (and remembers it for this host); `.off`
+    /// uncovers it.
+    public func setPrivacyScreen(_ mode: FHPrivacyScreen) {
+        privacyChoice = mode
+        PrivacyChoice.save(mode, hostID: host.deviceID)
+        sentPrivacy = nil
+        applyPrivacy()
+    }
+
+    private func applyPrivacy() {
+        guard hostFeatures.privacyScreen, let session else { return }
+        // Nothing to undo on a host that shows nothing; nothing to repeat.
+        if privacyChoice == .off && hostStatus.privacyScreen == .off && sentPrivacy == nil { return }
+        guard sentPrivacy != privacyChoice else { return }
+        sentPrivacy = privacyChoice
+        session.send(Channel.privacyScreen(privacyChoice))
     }
 
     /// Sends files to the host's Downloads folder.
@@ -476,6 +506,8 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             hostFeatures = f
             if !f.resolution { resolutionModes = []; resolutionChanged = false }
             applyResolution()
+            if !f.privacyScreen { sentPrivacy = nil }
+            applyPrivacy()
         case .displayList(let l)?:
             displays = l.displays
             currentDisplayID = l.currentDisplayID

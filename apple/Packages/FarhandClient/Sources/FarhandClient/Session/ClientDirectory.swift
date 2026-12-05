@@ -228,6 +228,7 @@ public final class ClientDirectory: NSObject, ObservableObject {
         Task { try? await api.removeHost(hostID: host.deviceID) }
         SnapshotStore.remove(hostID: host.deviceID)
         SavedMacPasswords.delete(hostID: host.deviceID)
+        PrivacyChoice.forget(hostID: host.deviceID)
         saveProblem = saved ? nil : "Farhand couldn't save the change to your paired Macs. \(host.name) may reappear after a restart."
         trustProblem = trust.problem?.message ?? saveProblem
         return saved

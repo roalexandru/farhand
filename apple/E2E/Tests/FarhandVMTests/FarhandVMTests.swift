@@ -282,6 +282,58 @@ final class FarhandVMTests: VMTestCase {
         }
     }
 
+    /// The privacy screen: the Mac's own screen is covered (opaque, then frosted) while the
+    /// stream still shows the real screen; a click from the client goes through the cover;
+    /// the cover goes when the client turns it off, and when the session ends.
+    func test10b_privacyScreen() throws {
+        let (s, rec) = try connect()
+        XCTAssertEqual(rec.features?.privacyScreen, true, "on by default")
+        _ = try agent.call(AgentAPI.Path.targetShow, as: TargetState.self)
+        // The session wakes a display that an earlier session's end turned off again; VNC
+        // shows black until it is lit.
+        try waitFor(10, "the Mac's display is lit") { try self.vmScreenBrightness() > 20 }
+        pump(1)
+        let screenBefore = try vmScreenBrightness()
+        let streamBefore = rec.counter.luma
+
+        let t0 = Date()
+        s.send(Channel.privacyScreen(.opaque))
+        try waitFor(5, "the host reports the cover") { rec.hostStatus?.privacyScreen == .opaque }
+        print("METRIC e2e privacy_cover_ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+        try waitFor(3, "cover windows on the Mac") { try agent.call(AgentAPI.Path.farhand, as: FarhandState.self).privacyCovers >= 1 }
+        pump(1.5)
+        let screenCovered = try vmScreenBrightness()
+        let streamCovered = rec.counter.luma
+        print("METRIC e2e privacy_opaque vnc=\(Int(screenBefore))->\(Int(screenCovered)) stream=\(Int(streamBefore))->\(Int(streamCovered))")
+        XCTAssertLessThan(screenCovered, 40, "the Mac's own screen is dark under the opaque cover")
+        XCTAssertEqual(streamCovered, streamBefore, accuracy: 20, "the stream still shows the real screen")
+
+        // A click from the client lands on the window under the cover.
+        let target: TargetState = try agent.call(AgentAPI.Path.targetShow)
+        try click(s, rec, at: target.pad.midX, target.pad.midY)
+        let c = try wait(5, "click through the cover") { () -> Click? in
+            (try agent.call(AgentAPI.Path.targetState) as TargetState).clicks.first
+        }
+        XCTAssertEqual(c.x, target.pad.midX, accuracy: 3)
+
+        s.send(Channel.privacyScreen(.frosted))
+        try waitFor(5, "frosted") { rec.hostStatus?.privacyScreen == .frosted }
+        pump(1.5)
+        print("METRIC e2e privacy_frosted vnc=\(Int(try vmScreenBrightness())) stream=\(Int(rec.counter.luma))")
+        XCTAssertEqual(rec.counter.luma, streamBefore, accuracy: 20, "the stream still shows the real screen")
+
+        s.send(Channel.privacyScreen(.off))
+        try waitFor(5, "uncovered") { rec.hostStatus?.privacyScreen == .off }
+        try waitFor(3, "cover windows gone") { try agent.call(AgentAPI.Path.farhand, as: FarhandState.self).privacyCovers == 0 }
+        pump(1)
+        XCTAssertEqual(try vmScreenBrightness(), screenBefore, accuracy: 25, "the Mac's screen is back")
+
+        s.send(Channel.privacyScreen(.opaque))
+        try waitFor(5, "covered again") { rec.hostStatus?.privacyScreen == .opaque }
+        s.end()
+        try waitFor(3, "the cover goes with the session") { try agent.call(AgentAPI.Path.farhand, as: FarhandState.self).privacyCovers == 0 }
+    }
+
     /// End stops the session and the banner; the emergency shortcut ends one from the Mac.
     func test11_endAndHotkey() throws {
         var (s, rec) = try connect()

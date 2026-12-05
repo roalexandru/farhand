@@ -24,7 +24,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file farhand/v1/datachannel.proto.
  */
 export const file_farhand_v1_datachannel: GenFile = /*@__PURE__*/
-  fileDesc("ChxmYXJoYW5kL3YxL2RhdGFjaGFubmVsLnByb3RvEgpmYXJoYW5kLnYxIpMLCg5DaGFubmVsTWVzc2FnZRIvCgxwb2ludGVyX21vdmUYASABKAsyFy5mYXJoYW5kLnYxLlBvaW50ZXJNb3ZlSAASMwoOcG9pbnRlcl9idXR0b24YAiABKAsyGS5mYXJoYW5kLnYxLlBvaW50ZXJCdXR0b25IABIkCgZzY3JvbGwYAyABKAsyEi5mYXJoYW5kLnYxLlNjcm9sbEgAEiMKA2tleRgEIAEoCzIULmZhcmhhbmQudjEuS2V5RXZlbnRIABIlCgR0ZXh0GAUgASgLMhUuZmFyaGFuZC52MS5UZXh0SW5wdXRIABItCgtyZWxlYXNlX2FsbBgGIAEoCzIWLmZhcmhhbmQudjEuUmVsZWFzZUFsbEgAEiQKBnVubG9jaxgHIAEoCzISLmZhcmhhbmQudjEuVW5sb2NrSAASKgoJY2xpcGJvYXJkGAogASgLMhUuZmFyaGFuZC52MS5DbGlwYm9hcmRIABInCgRwaW5nGAsgASgLMhcuZmFyaGFuZC52MS5MYXRlbmN5UGluZ0gAEicKBHBvbmcYDCABKAsyFy5mYXJoYW5kLnYxLkxhdGVuY3lQb25nSAASJQoDZW5kGA0gASgLMhYuZmFyaGFuZC52MS5TZXNzaW9uRW5kSAASNwoQa2V5ZnJhbWVfcmVxdWVzdBgUIAEoCzIbLmZhcmhhbmQudjEuS2V5ZnJhbWVSZXF1ZXN0SAASKwoHcXVhbGl0eRgVIAEoCzIYLmZhcmhhbmQudjEuVmlkZW9RdWFsaXR5SAASMwoOc2VsZWN0X2Rpc3BsYXkYFiABKAsyGS5mYXJoYW5kLnYxLlNlbGVjdERpc3BsYXlIABIzCg5zZXRfcmVzb2x1dGlvbhgXIAEoCzIZLmZhcmhhbmQudjEuU2V0UmVzb2x1dGlvbkgAEioKB2Rpc3BsYXkYHiABKAsyFy5mYXJoYW5kLnYxLkRpc3BsYXlJbmZvSAASLAoGY3Vyc29yGB8gASgLMhouZmFyaGFuZC52MS5DdXJzb3JQb3NpdGlvbkgAEi0KC2hvc3Rfc3RhdHVzGCAgASgLMhYuZmFyaGFuZC52MS5Ib3N0U3RhdHVzSAASLwoMZGlzcGxheV9saXN0GCEgASgLMhcuZmFyaGFuZC52MS5EaXNwbGF5TGlzdEgAEjEKDWhvc3RfZmVhdHVyZXMYIiABKAsyGC5mYXJoYW5kLnYxLkhvc3RGZWF0dXJlc0gAEjEKDXRlcm1pbmFsX29wZW4YKCABKAsyGC5mYXJoYW5kLnYxLlRlcm1pbmFsT3BlbkgAEjMKDnRlcm1pbmFsX2lucHV0GCkgASgLMhkuZmFyaGFuZC52MS5UZXJtaW5hbElucHV0SAASNQoPdGVybWluYWxfcmVzaXplGCogASgLMhouZmFyaGFuZC52MS5UZXJtaW5hbFJlc2l6ZUgAEjUKD3Rlcm1pbmFsX291dHB1dBgrIAEoCzIaLmZhcmhhbmQudjEuVGVybWluYWxPdXRwdXRIABIxCg10ZXJtaW5hbF9leGl0GCwgASgLMhguZmFyaGFuZC52MS5UZXJtaW5hbEV4aXRIABIrCgpmaWxlX29mZmVyGDIgASgLMhUuZmFyaGFuZC52MS5GaWxlT2ZmZXJIABIrCgpmaWxlX2NodW5rGDMgASgLMhUuZmFyaGFuZC52MS5GaWxlQ2h1bmtIABInCghmaWxlX2VuZBg0IAEoCzITLmZhcmhhbmQudjEuRmlsZUVuZEgAEi0KC2ZpbGVfY2FuY2VsGDUgASgLMhYuZmFyaGFuZC52MS5GaWxlQ2FuY2VsSAASLwoMZmlsZV9yZXF1ZXN0GDYgASgLMhcuZmFyaGFuZC52MS5GaWxlUmVxdWVzdEgAQgYKBGtpbmQiMAoLUG9pbnRlck1vdmUSCwoDc2VxGAEgASgNEgkKAXgYAiABKAISCQoBeRgDIAEoAiJxCg1Qb2ludGVyQnV0dG9uEicKBmJ1dHRvbhgBIAEoDjIXLmZhcmhhbmQudjEuTW91c2VCdXR0b24SDAoEZG93bhgCIAEoCBIJCgF4GAMgASgCEgkKAXkYBCABKAISEwoLY2xpY2tfY291bnQYBSABKA0iSAoGU2Nyb2xsEgoKAmR4GAEgASgCEgoKAmR5GAIgASgCEiYKBXBoYXNlGAMgASgOMhcuZmFyaGFuZC52MS5TY3JvbGxQaGFzZSJKCghLZXlFdmVudBINCgV1c2FnZRgBIAEoDRIMCgRkb3duGAIgASgIEhEKCW1vZGlmaWVycxgDIAEoDRIOCgZyZXBlYXQYBCABKAgiGQoJVGV4dElucHV0EgwKBHRleHQYASABKAkiDAoKUmVsZWFzZUFsbCIaCgZVbmxvY2sSEAoIcGFzc3dvcmQYASABKAkiGQoJQ2xpcGJvYXJkEgwKBHRleHQYASABKAkiKgoLTGF0ZW5jeVBpbmcSCgoCaWQYASABKAQSDwoHc2VudF91cxgCIAEoBCJSCgtMYXRlbmN5UG9uZxIKCgJpZBgBIAEoBBIWCg5lY2hvZWRfc2VudF91cxgCIAEoBBIfChdob3N0X2NhcHR1cmVfdG9fc2VuZF91cxgDIAEoBCIRCg9LZXlmcmFtZVJlcXVlc3QiNwoOQ3Vyc29yUG9zaXRpb24SCQoBeBgBIAEoAhIJCgF5GAIgASgCEg8KB3Zpc2libGUYAyABKAgiUgoKSG9zdFN0YXR1cxIOCgZwYXVzZWQYASABKAgSFQoNc2NyZWVuX2xvY2tlZBgCIAEoCBIdChVhY2Nlc3NpYmlsaXR5X21pc3NpbmcYAyABKAgiOAoMVGVybWluYWxPcGVuEgwKBGNvbHMYASABKA0SDAoEcm93cxgCIAEoDRIMCgR0ZXJtGAMgASgJIh0KDVRlcm1pbmFsSW5wdXQSDAoEZGF0YRgBIAEoDCIsCg5UZXJtaW5hbFJlc2l6ZRIMCgRjb2xzGAEgASgNEgwKBHJvd3MYAiABKA0iHgoOVGVybWluYWxPdXRwdXQSDAoEZGF0YRgBIAEoDCIuCgxUZXJtaW5hbEV4aXQSDgoGc3RhdHVzGAEgASgFEg4KBnJlYXNvbhgCIAEoCSJxCgxIb3N0RmVhdHVyZXMSDQoFZmlsZXMYASABKAgSFgoOZGlzcGxheV9zZWxlY3QYAiABKAgSEgoKcmVzb2x1dGlvbhgDIAEoCBIWCg5jbGlwYm9hcmRfc3luYxgEIAEoCBIOCgZ1bmxvY2sYBSABKAgimAEKC0Rpc3BsYXlMaXN0EikKCGRpc3BsYXlzGAEgAygLMhcuZmFyaGFuZC52MS5EaXNwbGF5SW5mbxIaChJjdXJyZW50X2Rpc3BsYXlfaWQYAiABKA0SJgoFbW9kZXMYAyADKAsyFy5mYXJoYW5kLnYxLkRpc3BsYXlNb2RlEhoKEnJlc29sdXRpb25fY2hhbmdlZBgEIAEoCCJBCgtEaXNwbGF5TW9kZRIQCgh3aWR0aF9wdBgBIAEoDRIRCgloZWlnaHRfcHQYAiABKA0SDQoFaGlkcGkYAyABKAgiIwoNU2VsZWN0RGlzcGxheRISCgpkaXNwbGF5X2lkGAEgASgNIjYKDVNldFJlc29sdXRpb24SJQoEbW9kZRgBIAEoCzIXLmZhcmhhbmQudjEuRGlzcGxheU1vZGUijgEKCUZpbGVPZmZlchIKCgJpZBgBIAEoDRIMCgRuYW1lGAIgASgJEgwKBHNpemUYAyABKAQSEQoJbWltZV90eXBlGAQgASgJEigKB3B1cnBvc2UYBSABKA4yFy5mYXJoYW5kLnYxLkZpbGVQdXJwb3NlEg0KBWluZGV4GAYgASgNEg0KBWNvdW50GAcgASgNIjUKCUZpbGVDaHVuaxIKCgJpZBgBIAEoDRIOCgZvZmZzZXQYAiABKAQSDAoEZGF0YRgDIAEoDCIlCgdGaWxlRW5kEgoKAmlkGAEgASgNEg4KBnNoYTI1NhgCIAEoDCIoCgpGaWxlQ2FuY2VsEgoKAmlkGAEgASgNEg4KBnJlYXNvbhgCIAEoCSINCgtGaWxlUmVxdWVzdCqGAQoLTW91c2VCdXR0b24SFQoRTU9VU0VfQlVUVE9OX0xFRlQQABIWChJNT1VTRV9CVVRUT05fUklHSFQQARIXChNNT1VTRV9CVVRUT05fTUlERExFEAISFQoRTU9VU0VfQlVUVE9OX0JBQ0sQAxIYChRNT1VTRV9CVVRUT05fRk9SV0FSRBAEKokBCgtTY3JvbGxQaGFzZRIVChFTQ1JPTExfUEhBU0VfTk9ORRAAEhYKElNDUk9MTF9QSEFTRV9CRUdBThABEhgKFFNDUk9MTF9QSEFTRV9DSEFOR0VEEAISFgoSU0NST0xMX1BIQVNFX0VOREVEEAMSGQoVU0NST0xMX1BIQVNFX01PTUVOVFVNEAQqQAoLRmlsZVB1cnBvc2USFQoRRklMRV9QVVJQT1NFX1NBVkUQABIaChZGSUxFX1BVUlBPU0VfQ0xJUEJPQVJEEAFCBboCAkZIYgZwcm90bzM", [file_farhand_v1_peer]);
+  fileDesc("ChxmYXJoYW5kL3YxL2RhdGFjaGFubmVsLnByb3RvEgpmYXJoYW5kLnYxIs8LCg5DaGFubmVsTWVzc2FnZRIvCgxwb2ludGVyX21vdmUYASABKAsyFy5mYXJoYW5kLnYxLlBvaW50ZXJNb3ZlSAASMwoOcG9pbnRlcl9idXR0b24YAiABKAsyGS5mYXJoYW5kLnYxLlBvaW50ZXJCdXR0b25IABIkCgZzY3JvbGwYAyABKAsyEi5mYXJoYW5kLnYxLlNjcm9sbEgAEiMKA2tleRgEIAEoCzIULmZhcmhhbmQudjEuS2V5RXZlbnRIABIlCgR0ZXh0GAUgASgLMhUuZmFyaGFuZC52MS5UZXh0SW5wdXRIABItCgtyZWxlYXNlX2FsbBgGIAEoCzIWLmZhcmhhbmQudjEuUmVsZWFzZUFsbEgAEiQKBnVubG9jaxgHIAEoCzISLmZhcmhhbmQudjEuVW5sb2NrSAASKgoJY2xpcGJvYXJkGAogASgLMhUuZmFyaGFuZC52MS5DbGlwYm9hcmRIABInCgRwaW5nGAsgASgLMhcuZmFyaGFuZC52MS5MYXRlbmN5UGluZ0gAEicKBHBvbmcYDCABKAsyFy5mYXJoYW5kLnYxLkxhdGVuY3lQb25nSAASJQoDZW5kGA0gASgLMhYuZmFyaGFuZC52MS5TZXNzaW9uRW5kSAASNwoQa2V5ZnJhbWVfcmVxdWVzdBgUIAEoCzIbLmZhcmhhbmQudjEuS2V5ZnJhbWVSZXF1ZXN0SAASKwoHcXVhbGl0eRgVIAEoCzIYLmZhcmhhbmQudjEuVmlkZW9RdWFsaXR5SAASMwoOc2VsZWN0X2Rpc3BsYXkYFiABKAsyGS5mYXJoYW5kLnYxLlNlbGVjdERpc3BsYXlIABIzCg5zZXRfcmVzb2x1dGlvbhgXIAEoCzIZLmZhcmhhbmQudjEuU2V0UmVzb2x1dGlvbkgAEjoKEnNldF9wcml2YWN5X3NjcmVlbhgYIAEoCzIcLmZhcmhhbmQudjEuU2V0UHJpdmFjeVNjcmVlbkgAEioKB2Rpc3BsYXkYHiABKAsyFy5mYXJoYW5kLnYxLkRpc3BsYXlJbmZvSAASLAoGY3Vyc29yGB8gASgLMhouZmFyaGFuZC52MS5DdXJzb3JQb3NpdGlvbkgAEi0KC2hvc3Rfc3RhdHVzGCAgASgLMhYuZmFyaGFuZC52MS5Ib3N0U3RhdHVzSAASLwoMZGlzcGxheV9saXN0GCEgASgLMhcuZmFyaGFuZC52MS5EaXNwbGF5TGlzdEgAEjEKDWhvc3RfZmVhdHVyZXMYIiABKAsyGC5mYXJoYW5kLnYxLkhvc3RGZWF0dXJlc0gAEjEKDXRlcm1pbmFsX29wZW4YKCABKAsyGC5mYXJoYW5kLnYxLlRlcm1pbmFsT3BlbkgAEjMKDnRlcm1pbmFsX2lucHV0GCkgASgLMhkuZmFyaGFuZC52MS5UZXJtaW5hbElucHV0SAASNQoPdGVybWluYWxfcmVzaXplGCogASgLMhouZmFyaGFuZC52MS5UZXJtaW5hbFJlc2l6ZUgAEjUKD3Rlcm1pbmFsX291dHB1dBgrIAEoCzIaLmZhcmhhbmQudjEuVGVybWluYWxPdXRwdXRIABIxCg10ZXJtaW5hbF9leGl0GCwgASgLMhguZmFyaGFuZC52MS5UZXJtaW5hbEV4aXRIABIrCgpmaWxlX29mZmVyGDIgASgLMhUuZmFyaGFuZC52MS5GaWxlT2ZmZXJIABIrCgpmaWxlX2NodW5rGDMgASgLMhUuZmFyaGFuZC52MS5GaWxlQ2h1bmtIABInCghmaWxlX2VuZBg0IAEoCzITLmZhcmhhbmQudjEuRmlsZUVuZEgAEi0KC2ZpbGVfY2FuY2VsGDUgASgLMhYuZmFyaGFuZC52MS5GaWxlQ2FuY2VsSAASLwoMZmlsZV9yZXF1ZXN0GDYgASgLMhcuZmFyaGFuZC52MS5GaWxlUmVxdWVzdEgAQgYKBGtpbmQiMAoLUG9pbnRlck1vdmUSCwoDc2VxGAEgASgNEgkKAXgYAiABKAISCQoBeRgDIAEoAiJxCg1Qb2ludGVyQnV0dG9uEicKBmJ1dHRvbhgBIAEoDjIXLmZhcmhhbmQudjEuTW91c2VCdXR0b24SDAoEZG93bhgCIAEoCBIJCgF4GAMgASgCEgkKAXkYBCABKAISEwoLY2xpY2tfY291bnQYBSABKA0iSAoGU2Nyb2xsEgoKAmR4GAEgASgCEgoKAmR5GAIgASgCEiYKBXBoYXNlGAMgASgOMhcuZmFyaGFuZC52MS5TY3JvbGxQaGFzZSJKCghLZXlFdmVudBINCgV1c2FnZRgBIAEoDRIMCgRkb3duGAIgASgIEhEKCW1vZGlmaWVycxgDIAEoDRIOCgZyZXBlYXQYBCABKAgiGQoJVGV4dElucHV0EgwKBHRleHQYASABKAkiDAoKUmVsZWFzZUFsbCIaCgZVbmxvY2sSEAoIcGFzc3dvcmQYASABKAkiGQoJQ2xpcGJvYXJkEgwKBHRleHQYASABKAkiKgoLTGF0ZW5jeVBpbmcSCgoCaWQYASABKAQSDwoHc2VudF91cxgCIAEoBCJSCgtMYXRlbmN5UG9uZxIKCgJpZBgBIAEoBBIWCg5lY2hvZWRfc2VudF91cxgCIAEoBBIfChdob3N0X2NhcHR1cmVfdG9fc2VuZF91cxgDIAEoBCIRCg9LZXlmcmFtZVJlcXVlc3QiNwoOQ3Vyc29yUG9zaXRpb24SCQoBeBgBIAEoAhIJCgF5GAIgASgCEg8KB3Zpc2libGUYAyABKAgihQEKCkhvc3RTdGF0dXMSDgoGcGF1c2VkGAEgASgIEhUKDXNjcmVlbl9sb2NrZWQYAiABKAgSHQoVYWNjZXNzaWJpbGl0eV9taXNzaW5nGAMgASgIEjEKDnByaXZhY3lfc2NyZWVuGAQgASgOMhkuZmFyaGFuZC52MS5Qcml2YWN5U2NyZWVuIjgKDFRlcm1pbmFsT3BlbhIMCgRjb2xzGAEgASgNEgwKBHJvd3MYAiABKA0SDAoEdGVybRgDIAEoCSIdCg1UZXJtaW5hbElucHV0EgwKBGRhdGEYASABKAwiLAoOVGVybWluYWxSZXNpemUSDAoEY29scxgBIAEoDRIMCgRyb3dzGAIgASgNIh4KDlRlcm1pbmFsT3V0cHV0EgwKBGRhdGEYASABKAwiLgoMVGVybWluYWxFeGl0Eg4KBnN0YXR1cxgBIAEoBRIOCgZyZWFzb24YAiABKAkiiQEKDEhvc3RGZWF0dXJlcxINCgVmaWxlcxgBIAEoCBIWCg5kaXNwbGF5X3NlbGVjdBgCIAEoCBISCgpyZXNvbHV0aW9uGAMgASgIEhYKDmNsaXBib2FyZF9zeW5jGAQgASgIEg4KBnVubG9jaxgFIAEoCBIWCg5wcml2YWN5X3NjcmVlbhgGIAEoCCKYAQoLRGlzcGxheUxpc3QSKQoIZGlzcGxheXMYASADKAsyFy5mYXJoYW5kLnYxLkRpc3BsYXlJbmZvEhoKEmN1cnJlbnRfZGlzcGxheV9pZBgCIAEoDRImCgVtb2RlcxgDIAMoCzIXLmZhcmhhbmQudjEuRGlzcGxheU1vZGUSGgoScmVzb2x1dGlvbl9jaGFuZ2VkGAQgASgIIkEKC0Rpc3BsYXlNb2RlEhAKCHdpZHRoX3B0GAEgASgNEhEKCWhlaWdodF9wdBgCIAEoDRINCgVoaWRwaRgDIAEoCCIjCg1TZWxlY3REaXNwbGF5EhIKCmRpc3BsYXlfaWQYASABKA0iNgoNU2V0UmVzb2x1dGlvbhIlCgRtb2RlGAEgASgLMhcuZmFyaGFuZC52MS5EaXNwbGF5TW9kZSI7ChBTZXRQcml2YWN5U2NyZWVuEicKBG1vZGUYASABKA4yGS5mYXJoYW5kLnYxLlByaXZhY3lTY3JlZW4ijgEKCUZpbGVPZmZlchIKCgJpZBgBIAEoDRIMCgRuYW1lGAIgASgJEgwKBHNpemUYAyABKAQSEQoJbWltZV90eXBlGAQgASgJEigKB3B1cnBvc2UYBSABKA4yFy5mYXJoYW5kLnYxLkZpbGVQdXJwb3NlEg0KBWluZGV4GAYgASgNEg0KBWNvdW50GAcgASgNIjUKCUZpbGVDaHVuaxIKCgJpZBgBIAEoDRIOCgZvZmZzZXQYAiABKAQSDAoEZGF0YRgDIAEoDCIlCgdGaWxlRW5kEgoKAmlkGAEgASgNEg4KBnNoYTI1NhgCIAEoDCIoCgpGaWxlQ2FuY2VsEgoKAmlkGAEgASgNEg4KBnJlYXNvbhgCIAEoCSINCgtGaWxlUmVxdWVzdCqGAQoLTW91c2VCdXR0b24SFQoRTU9VU0VfQlVUVE9OX0xFRlQQABIWChJNT1VTRV9CVVRUT05fUklHSFQQARIXChNNT1VTRV9CVVRUT05fTUlERExFEAISFQoRTU9VU0VfQlVUVE9OX0JBQ0sQAxIYChRNT1VTRV9CVVRUT05fRk9SV0FSRBAEKokBCgtTY3JvbGxQaGFzZRIVChFTQ1JPTExfUEhBU0VfTk9ORRAAEhYKElNDUk9MTF9QSEFTRV9CRUdBThABEhgKFFNDUk9MTF9QSEFTRV9DSEFOR0VEEAISFgoSU0NST0xMX1BIQVNFX0VOREVEEAMSGQoVU0NST0xMX1BIQVNFX01PTUVOVFVNEAQqXgoNUHJpdmFjeVNjcmVlbhIWChJQUklWQUNZX1NDUkVFTl9PRkYQABIaChZQUklWQUNZX1NDUkVFTl9GUk9TVEVEEAESGQoVUFJJVkFDWV9TQ1JFRU5fT1BBUVVFEAIqQAoLRmlsZVB1cnBvc2USFQoRRklMRV9QVVJQT1NFX1NBVkUQABIaChZGSUxFX1BVUlBPU0VfQ0xJUEJPQVJEEAFCBboCAkZIYgZwcm90bzM", [file_farhand_v1_peer]);
 
 /**
  * @generated from message farhand.v1.ChannelMessage
@@ -129,6 +129,12 @@ export type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
      */
     value: SetResolution;
     case: "setResolution";
+  } | {
+    /**
+     * @generated from field: farhand.v1.SetPrivacyScreen set_privacy_screen = 24;
+     */
+    value: SetPrivacyScreen;
+    case: "setPrivacyScreen";
   } | {
     /**
      * host -> client
@@ -577,6 +583,13 @@ export type HostStatus = Message<"farhand.v1.HostStatus"> & {
    * @generated from field: bool accessibility_missing = 3;
    */
   accessibilityMissing: boolean;
+
+  /**
+   * What covers the host's own screen right now (SetPrivacyScreen); OFF when nothing does.
+   *
+   * @generated from field: farhand.v1.PrivacyScreen privacy_screen = 4;
+   */
+  privacyScreen: PrivacyScreen;
 };
 
 /**
@@ -747,6 +760,13 @@ export type HostFeatures = Message<"farhand.v1.HostFeatures"> & {
    * @generated from field: bool unlock = 5;
    */
   unlock: boolean;
+
+  /**
+   * accepts SetPrivacyScreen (the owner allows hiding the screen)
+   *
+   * @generated from field: bool privacy_screen = 6;
+   */
+  privacyScreen: boolean;
 };
 
 /**
@@ -874,6 +894,30 @@ export const SetResolutionSchema: GenMessage<SetResolution> = /*@__PURE__*/
   messageDesc(file_farhand_v1_datachannel, 23);
 
 /**
+ * Client -> host ("fh-r"): cover (or uncover) the host's own screen for the rest of the
+ * session, so people near the host can't watch. Only for a host that says
+ * HostFeatures.privacy_screen, and only in a full-control screen session. The cover
+ * always names the device in control and how to stop it. The host answers with
+ * HostStatus.privacy_screen: the mode it shows, OFF if it couldn't cover the screen.
+ * It uncovers when the session ends, and when its owner turns the setting off.
+ *
+ * @generated from message farhand.v1.SetPrivacyScreen
+ */
+export type SetPrivacyScreen = Message<"farhand.v1.SetPrivacyScreen"> & {
+  /**
+   * @generated from field: farhand.v1.PrivacyScreen mode = 1;
+   */
+  mode: PrivacyScreen;
+};
+
+/**
+ * Describes the message farhand.v1.SetPrivacyScreen.
+ * Use `create(SetPrivacyScreenSchema)` to create a new message.
+ */
+export const SetPrivacyScreenSchema: GenMessage<SetPrivacyScreen> = /*@__PURE__*/
+  messageDesc(file_farhand_v1_datachannel, 24);
+
+/**
  * Starts sending one file. `id` is chosen by the sender and unique for the
  * session: clients use odd ids, hosts even ones, so every FileEnd/FileCancel names
  * exactly one transfer. `name` is a bare file name (the receiver strips any path
@@ -926,7 +970,7 @@ export type FileOffer = Message<"farhand.v1.FileOffer"> & {
  * Use `create(FileOfferSchema)` to create a new message.
  */
 export const FileOfferSchema: GenMessage<FileOffer> = /*@__PURE__*/
-  messageDesc(file_farhand_v1_datachannel, 24);
+  messageDesc(file_farhand_v1_datachannel, 25);
 
 /**
  * Consecutive bytes of file `id`; `offset` must equal the bytes received so far.
@@ -956,7 +1000,7 @@ export type FileChunk = Message<"farhand.v1.FileChunk"> & {
  * Use `create(FileChunkSchema)` to create a new message.
  */
 export const FileChunkSchema: GenMessage<FileChunk> = /*@__PURE__*/
-  messageDesc(file_farhand_v1_datachannel, 25);
+  messageDesc(file_farhand_v1_datachannel, 26);
 
 /**
  * Sender -> receiver: all of file `id` was sent. `sha256` is the digest of the
@@ -982,7 +1026,7 @@ export type FileEnd = Message<"farhand.v1.FileEnd"> & {
  * Use `create(FileEndSchema)` to create a new message.
  */
 export const FileEndSchema: GenMessage<FileEnd> = /*@__PURE__*/
-  messageDesc(file_farhand_v1_datachannel, 26);
+  messageDesc(file_farhand_v1_datachannel, 27);
 
 /**
  * Either side stops file `id` (refused, cancelled, disk full, bad data). id 0
@@ -1007,7 +1051,7 @@ export type FileCancel = Message<"farhand.v1.FileCancel"> & {
  * Use `create(FileCancelSchema)` to create a new message.
  */
 export const FileCancelSchema: GenMessage<FileCancel> = /*@__PURE__*/
-  messageDesc(file_farhand_v1_datachannel, 27);
+  messageDesc(file_farhand_v1_datachannel, 28);
 
 /**
  * Client -> host: send what is copied on the Mac. Copied files arrive as SAVE
@@ -1025,7 +1069,7 @@ export type FileRequest = Message<"farhand.v1.FileRequest"> & {
  * Use `create(FileRequestSchema)` to create a new message.
  */
 export const FileRequestSchema: GenMessage<FileRequest> = /*@__PURE__*/
-  messageDesc(file_farhand_v1_datachannel, 28);
+  messageDesc(file_farhand_v1_datachannel, 29);
 
 /**
  * @generated from enum farhand.v1.MouseButton
@@ -1102,6 +1146,39 @@ export const ScrollPhaseSchema: GenEnum<ScrollPhase> = /*@__PURE__*/
   enumDesc(file_farhand_v1_datachannel, 1);
 
 /**
+ * How the host's own screen is covered while it is controlled. The cover is left out of
+ * the stream, so the client still sees the real screen.
+ *
+ * @generated from enum farhand.v1.PrivacyScreen
+ */
+export enum PrivacyScreen {
+  /**
+   * @generated from enum value: PRIVACY_SCREEN_OFF = 0;
+   */
+  OFF = 0,
+
+  /**
+   * blurred and tinted: movement shows, nothing can be read
+   *
+   * @generated from enum value: PRIVACY_SCREEN_FROSTED = 1;
+   */
+  FROSTED = 1,
+
+  /**
+   * solid: nothing of the session shows
+   *
+   * @generated from enum value: PRIVACY_SCREEN_OPAQUE = 2;
+   */
+  OPAQUE = 2,
+}
+
+/**
+ * Describes the enum farhand.v1.PrivacyScreen.
+ */
+export const PrivacyScreenSchema: GenEnum<PrivacyScreen> = /*@__PURE__*/
+  enumDesc(file_farhand_v1_datachannel, 2);
+
+/**
  * @generated from enum farhand.v1.FilePurpose
  */
 export enum FilePurpose {
@@ -1124,5 +1201,5 @@ export enum FilePurpose {
  * Describes the enum farhand.v1.FilePurpose.
  */
 export const FilePurposeSchema: GenEnum<FilePurpose> = /*@__PURE__*/
-  enumDesc(file_farhand_v1_datachannel, 2);
+  enumDesc(file_farhand_v1_datachannel, 3);
 

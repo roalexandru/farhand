@@ -107,6 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.appearance = NSAppearance(named: a == "dark" ? .darkAqua : .aqua)
             }
             if ControlledOverlayDemo.requested { ControlledOverlayDemo.run(); return }
+            // The privacy screen's cover, without a session: `-FarhandDemoPrivacy frosted|opaque`.
+            if let p = UserDefaults.standard.string(forKey: "FarhandDemoPrivacy") { AppServices.shared.host.showDemoPrivacy(p); return }
             // A terminal window on a pretend local shell, for UI work: no host, no network.
             if ProcessInfo.processInfo.arguments.contains("-FarhandTerminalDemo") { OpenWindowBridge.request("terminal-demo"); return }
             if ProcessInfo.processInfo.arguments.contains("-FarhandMacsDemo") { OpenWindowBridge.request("macs-demo"); return }
