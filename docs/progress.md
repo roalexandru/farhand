@@ -3,7 +3,12 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
-## Privacy screen and putting the Mac back after a session (2026-12-05, branch privacy-glass, not released)
+## Release 0.1.13 (2026-12-05)
+
+- **Released:** Mac 0.1.13 (95) from b942338 (PR #3 merged): notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.13.dmg`. Installed Macs get it through Sparkle once idle. iOS 0.1.13 (95) uploaded to App Store Connect with `scripts/release-ios.sh` (TestFlight Internal after processing; the usual missing WebRTC dSYM warning). Worker and site deployed the same day (version 22613b10; no migration; smoke test passed).
+- **In it:** the privacy screen and putting the Mac back after a session (below).
+
+## Privacy screen and putting the Mac back after a session (2026-12-05)
 
 - **Privacy screen:** the device in control can cover the Mac's own displays with frosted glass or a dark curtain, so people nearby can't watch; the stream still shows the real screen. Protocol: `SetPrivacyScreen{mode}` (ChannelMessage 24), `PrivacyScreen` enum, `HostStatus.privacy_screen = 4`, `HostFeatures.privacy_screen = 6`; 5 new vectors (300). Mac host: `PrivacyCover` (one panel per display at shielding level, never takes clicks, left out of the stream by title, reported only after the exclusion took), the device name and ⌃⌥⌘. on the cover, menu bar left uncovered when the shortcut is unavailable. Settings: "Allow devices to hide this Mac's screen" (on) and "Block keyboard and mouse while hidden" (off; `LocalInputMonitor` event tap, ⌃⌥⌘ always passes). Session history marks "Screen hidden". Clients: iPhone ⋯ › Hide Mac's Screen, Mac toolbar Privacy, kept per Mac. Telemetry feature `privacy_screen` (host).
 - **Back as it was:** `DisplayStateRestorer` notes before a session wakes the display whether it was asleep and the Mac locked; at the end it locks again at once (if the session left it unlocked) and turns the display off after 5 s, unless the Mac's own keyboard or mouse was used meanwhile; a reconnect within 5 s keeps the first "before". Setting "Put this Mac back as it was after a session" (on).
