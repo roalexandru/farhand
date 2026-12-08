@@ -282,6 +282,84 @@ final class FarhandVMTests: VMTestCase {
         }
     }
 
+    /// Zoom detail on the real Mac: an area's frames show exactly that part of the screen
+    /// (checked against the target window's dark/white edge, in pixels), every frame of an
+    /// area carries its marker, a pan switches without a stray frame, and the whole display
+    /// comes back.
+    func test10c_zoomDetail() throws {
+        let (s, rec) = try connect()
+        XCTAssertEqual(rec.features?.viewport, true)
+        let target: TargetState = try agent.call(AgentAPI.Path.targetShow)
+        let size = try displaySize(rec)
+        pump(1.5)
+        let edge = (target.pad.y + target.pad.h) / size.h                 // normalized
+        print("E2E zoom: display \(size.w)x\(size.h) pt, pad/text edge at \(String(format: "%.4f", edge))")
+        func applied() -> [FHViewportApplied] { rec.messages.compactMap { if case .viewportApplied(let a)? = $0.kind { a } else { nil } } }
+
+        // Low quality streams 1280 px wide, so an area can bring real detail on the VM's
+        // 1920-px display (at full quality the stream already has every pixel).
+        s.setQuality(.low)
+        try waitFor(5, "whole frames at Low") { rec.counter.frame(marker: nil).map { $0.width == 1280 } ?? false }
+        pump(0.5)
+        // Reference: the edge in a whole frame, where the method itself must agree.
+        let whole = try wait(5, "a whole frame") { rec.counter.frame(marker: nil) }
+        let wholeH = Int(whole.height)
+        let wholeRow = try XCTUnwrap(FrameCounter.firstBrightRow(whole, x: 0.5, from: Int(Double(wholeH) * (edge - 0.1))))
+        print("E2E zoom: whole \(whole.width)x\(whole.height), edge row \(wholeRow), expected \(String(format: "%.1f", edge * Double(wholeH)))")
+        XCTAssertEqual(Double(wholeRow), edge * Double(wholeH), accuracy: 2)
+
+        // Area 1 across the edge.
+        let r1 = CGRect(x: 0.25, y: edge - 0.2, width: 0.5, height: 0.4)
+        let t0 = Date()
+        s.send(Channel.viewport(generation: 1, rect: r1, size: (1600, 900)))
+        let a1 = try wait(3, "ViewportApplied 1") { applied().last { $0.generation == 1 || $0.refused } }
+        XCTAssertFalse(a1.refused, "the host refused zoom detail (see the VM log)")
+        XCTAssertEqual(a1.generation, 1)
+        let f1 = try wait(5, "a frame of area 1") { rec.counter.frame(marker: 1) }
+        print("METRIC e2e zoom_detail_first_frame_ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+        print("E2E zoom: area 1 applied \(a1.x),\(a1.y) \(a1.width)x\(a1.height) -> \(a1.widthPx)x\(a1.heightPx); frame \(f1.width)x\(f1.height)")
+        XCTAssertEqual(Int(f1.width), Int(a1.widthPx))
+        XCTAssertEqual(Int(f1.height), Int(a1.heightPx) + ViewportMarker.stripRows)
+        let expected1 = (edge - Double(a1.y)) / Double(a1.height) * Double(a1.heightPx)
+        let row1 = try XCTUnwrap(FrameCounter.firstBrightRow(f1, x: 0.5, to: Int(a1.heightPx)))
+        print("E2E zoom: area 1 edge row \(row1), expected \(String(format: "%.1f", expected1))")
+        // Within 1 point of the Mac's screen, in the area's pixels.
+        let pxPerPt1 = Double(a1.heightPx) / (Double(a1.height) * size.h)
+        XCTAssertEqual(Double(row1), expected1, accuracy: max(2, pxPerPt1 + 1))
+        // More detail than the whole frame had there: the display's own pixels (Low caps
+        // the area at 1280 wide, which half the display's 960 px fit in).
+        let native = try XCTUnwrap(rec.displayList?.displays.first { $0.displayID == rec.displayList?.currentDisplayID })
+        XCTAssertEqual(Double(a1.widthPx), Double(a1.width) * Double(native.widthPx), accuracy: 2)
+        XCTAssertGreaterThan(Double(a1.widthPx) / Double(a1.width), Double(whole.width) * 1.4)
+
+        // Pan: the same size, lower. Area frames always carry a marker; the edge moves up.
+        let r2 = CGRect(x: 0.3, y: edge - 0.3, width: Double(a1.width), height: Double(a1.height))
+        s.send(Channel.viewport(generation: 2, rect: r2, size: (Int(a1.widthPx), Int(a1.heightPx))))
+        let a2 = try wait(3, "ViewportApplied 2") { applied().last { $0.generation == 2 } }
+        XCTAssertEqual(a2.widthPx, a1.widthPx); XCTAssertEqual(a2.heightPx, a1.heightPx)
+        let f2 = try wait(5, "a frame of area 2") { rec.counter.frame(marker: 2) }
+        let expected2 = (edge - Double(a2.y)) / Double(a2.height) * Double(a2.heightPx)
+        let row2 = try XCTUnwrap(FrameCounter.firstBrightRow(f2, x: 0.5, to: Int(a2.heightPx)))
+        print("E2E zoom: area 2 edge row \(row2), expected \(String(format: "%.1f", expected2))")
+        XCTAssertEqual(Double(row2), expected2, accuracy: max(2, pxPerPt1 + 1))
+        let areaSized = rec.counter.decoded.filter { $0.width == Int(a1.widthPx) && $0.height == Int(a1.heightPx) + ViewportMarker.stripRows }
+        XCTAssertTrue(areaSized.allSatisfy { $0.marker == 1 || $0.marker == 2 }, "every area frame is marked: \(Set(areaSized.map { $0.marker.map(String.init) ?? "none" }))")
+        XCTAssertTrue(rec.counter.decoded.filter { $0.marker == nil }.allSatisfy { ($0.width == 1920 && $0.height == 1080) || ($0.width == Int(whole.width) && $0.height == Int(whole.height)) },
+                      "unmarked frames are whole frames (Full or Low)")
+
+        // A static screen still gets its area (one frame comes after the switch).
+        pump(2)
+        XCTAssertEqual(rec.phase, .live)
+
+        // Back to the whole display.
+        let before = rec.counter.decoded.count
+        s.send(Channel.wholeDisplay)
+        _ = try wait(3, "ViewportApplied 0") { applied().last { $0.generation == 0 } }
+        try waitFor(5, "whole frames again") { rec.counter.decoded.dropFirst(before).contains { $0.marker == nil && $0.width == Int(whole.width) } }
+        s.setQuality(.auto)
+        s.end()
+    }
+
     /// The privacy screen: the Mac's own screen is covered (opaque, then frosted) while the
     /// stream still shows the real screen; a click from the client goes through the cover;
     /// the cover goes when the client turns it off, and when the session ends.

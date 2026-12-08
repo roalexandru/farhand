@@ -134,6 +134,12 @@ export declare type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
     case: "setPrivacyScreen";
   } | {
     /**
+     * @generated from field: farhand.v1.SetViewport set_viewport = 25;
+     */
+    value: SetViewport;
+    case: "setViewport";
+  } | {
+    /**
      * host -> client
      *
      * @generated from field: farhand.v1.DisplayInfo display = 30;
@@ -164,6 +170,12 @@ export declare type ChannelMessage = Message<"farhand.v1.ChannelMessage"> & {
      */
     value: HostFeatures;
     case: "hostFeatures";
+  } | {
+    /**
+     * @generated from field: farhand.v1.ViewportApplied viewport_applied = 35;
+     */
+    value: ViewportApplied;
+    case: "viewportApplied";
   } | {
     /**
      * Terminal (reliable "fh-r" channel only; README §6, Terminal)
@@ -745,6 +757,13 @@ export declare type HostFeatures = Message<"farhand.v1.HostFeatures"> & {
    * @generated from field: bool privacy_screen = 6;
    */
   privacyScreen: boolean;
+
+  /**
+   * accepts SetViewport (zoom detail), answers with ViewportApplied
+   *
+   * @generated from field: bool viewport = 7;
+   */
+  viewport: boolean;
 };
 
 /**
@@ -752,6 +771,118 @@ export declare type HostFeatures = Message<"farhand.v1.HostFeatures"> & {
  * Use `create(HostFeaturesSchema)` to create a new message.
  */
 export declare const HostFeaturesSchema: GenMessage<HostFeatures>;
+
+/**
+ * Client -> host ("fh-r"), zoom detail (README §6): stream only an area of the captured
+ * display, at more detail than the whole display gets. Only for a host that says
+ * HostFeatures.viewport, in a screen session. `generation` (1...255) names the area;
+ * 0 goes back to the whole display (the other fields are then ignored). x, y, width,
+ * height: the area, normalized to the display (0...1, origin top-left). width_px,
+ * height_px: the picture size the client wants for it; the host may make it smaller.
+ *
+ * @generated from message farhand.v1.SetViewport
+ */
+export declare type SetViewport = Message<"farhand.v1.SetViewport"> & {
+  /**
+   * @generated from field: uint32 generation = 1;
+   */
+  generation: number;
+
+  /**
+   * @generated from field: float x = 2;
+   */
+  x: number;
+
+  /**
+   * @generated from field: float y = 3;
+   */
+  y: number;
+
+  /**
+   * @generated from field: float width = 4;
+   */
+  width: number;
+
+  /**
+   * @generated from field: float height = 5;
+   */
+  height: number;
+
+  /**
+   * @generated from field: uint32 width_px = 6;
+   */
+  widthPx: number;
+
+  /**
+   * @generated from field: uint32 height_px = 7;
+   */
+  heightPx: number;
+};
+
+/**
+ * Describes the message farhand.v1.SetViewport.
+ * Use `create(SetViewportSchema)` to create a new message.
+ */
+export declare const SetViewportSchema: GenMessage<SetViewport>;
+
+/**
+ * Host -> client ("fh-r"): what the host streams from now on, sent for every SetViewport
+ * and when the host goes back to the whole display by itself (capture restarted).
+ * generation 0: the whole display; `refused` then says the host can't do zoom detail
+ * (don't ask again this session). Otherwise frames of this area are width_px x
+ * (height_px + 16): the area fills the top height_px rows and the last 16 rows carry a
+ * marker naming the generation (README §6), so the client knows which area each frame
+ * shows. x, y, width, height: the area really captured (normalized, as in SetViewport).
+ *
+ * @generated from message farhand.v1.ViewportApplied
+ */
+export declare type ViewportApplied = Message<"farhand.v1.ViewportApplied"> & {
+  /**
+   * @generated from field: uint32 generation = 1;
+   */
+  generation: number;
+
+  /**
+   * @generated from field: float x = 2;
+   */
+  x: number;
+
+  /**
+   * @generated from field: float y = 3;
+   */
+  y: number;
+
+  /**
+   * @generated from field: float width = 4;
+   */
+  width: number;
+
+  /**
+   * @generated from field: float height = 5;
+   */
+  height: number;
+
+  /**
+   * @generated from field: uint32 width_px = 6;
+   */
+  widthPx: number;
+
+  /**
+   * @generated from field: uint32 height_px = 7;
+   */
+  heightPx: number;
+
+  /**
+   * @generated from field: bool refused = 8;
+   */
+  refused: boolean;
+};
+
+/**
+ * Describes the message farhand.v1.ViewportApplied.
+ * Use `create(ViewportAppliedSchema)` to create a new message.
+ */
+export declare const ViewportAppliedSchema: GenMessage<ViewportApplied>;
 
 /**
  * Host -> client: the host's active displays, sent when the channels open and

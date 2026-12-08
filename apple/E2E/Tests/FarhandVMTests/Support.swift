@@ -63,12 +63,35 @@ final class FrameCounter: NSObject, RTCVideoRenderer, @unchecked Sendable {
     private var last: RTCVideoFrame?
     var onFirst: (() -> Void)?
     func setSize(_ size: CGSize) {}
+    /// Zoom detail: each frame's size and marker, the newest whole frame and the newest
+    /// frame of each area.
+    private var log: [(width: Int, height: Int, marker: UInt8?)] = []
+    private var byMarker: [UInt8: RTCVideoFrame] = [:]
+    private var lastWhole: RTCVideoFrame?
     func renderFrame(_ frame: RTCVideoFrame?) {
         guard let frame else { return }
-        let first = lock.withLock { count += 1; last = frame; return count == 1 }
+        let marker: UInt8? = (frame.buffer as? RTCCVPixelBuffer).flatMap { ViewportMarker.read($0.pixelBuffer) }
+        let first = lock.withLock { () -> Bool in
+            count += 1; last = frame
+            log.append((Int(frame.width), Int(frame.height), marker))
+            if let marker { byMarker[marker] = frame } else { lastWhole = frame }
+            return count == 1
+        }
         if first { onFirst?() }
     }
     var frames: Int { lock.withLock { count } }
+    var decoded: [(width: Int, height: Int, marker: UInt8?)] { lock.withLock { log } }
+    func frame(marker: UInt8?) -> RTCVideoFrame? { lock.withLock { marker.map { byMarker[$0] } ?? lastWhole } }
+
+    /// The first row (from `from`, going down) at column fraction `x` whose luma is over
+    /// `threshold`: where the dark pad meets the white text area of the target window.
+    static func firstBrightRow(_ frame: RTCVideoFrame, x: Double, from: Int = 0, to: Int? = nil, threshold: UInt8 = 160) -> Int? {
+        let i = frame.buffer.toI420()
+        let w = Int(i.width), h = Int(i.height), stride = Int(i.strideY)
+        let col = min(w - 1, max(0, Int(Double(w) * x)))
+        for row in from..<min(h, to ?? h) where i.dataY[row * stride + col] > threshold { return row }
+        return nil
+    }
 
     /// Mean brightness (Y, 0–255) of the newest frame, sampled on a grid: what the person
     /// at the client sees now. 0 means black (or no frame yet).

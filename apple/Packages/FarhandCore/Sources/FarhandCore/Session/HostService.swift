@@ -30,6 +30,12 @@ public protocol HostMediaProvider: AnyObject {
     /// checks that the lock screen is showing as it types and does nothing otherwise, so
     /// the password can't land in an app (S4). Never logged or kept.
     func typeUnlock(password: String)
+    /// Whether the provider can stream an area of the display (zoom detail,
+    /// HostFeatures.viewport).
+    var supportsViewport: Bool { get }
+    /// A client's SetViewport. The provider answers with ViewportApplied itself, also
+    /// when it goes back to the whole display on its own.
+    func setViewport(_ request: FHSetViewport)
 }
 
 public extension HostMediaProvider {
@@ -40,6 +46,8 @@ public extension HostMediaProvider {
     var screenLocked: Bool { false }
     var canTypeUnlock: Bool { false }
     func typeUnlock(password: String) {}
+    var supportsViewport: Bool { false }
+    func setViewport(_ request: FHSetViewport) {}
 }
 
 /// What the Mac host app plugs in for the privacy screen (README §6, Privacy screen): a
@@ -797,8 +805,9 @@ public final class HostService: NSObject, @unchecked Sendable {
     // MARK: - Sessions
 
     /// Ends the live session immediately (End button, hotkey, pause).
-    public func endSession(reason: FHEndReason) {
-        queue.async { self.endSessionLocked(reason: reason) }
+    /// `message`: why, in words the client shows (for `.error`).
+    public func endSession(reason: FHEndReason, message: String = "") {
+        queue.async { self.endSessionLocked(reason: reason, message: message) }
     }
 
     /// Synchronous variant for the global hotkey: returns once the stream is stopped.
@@ -815,7 +824,7 @@ public final class HostService: NSObject, @unchecked Sendable {
     /// (End, hotkey, Pause, Revoke, stop(), timeouts) comes through here, so it
     /// must work before a PeerSession exists too (security review F-05).
     /// `notify: false` when the peer was already sent a reject for this session.
-    private func endSessionLocked(reason: FHEndReason, notify: Bool = true, telemetry: TelemetryEndReason? = nil) {
+    private func endSessionLocked(reason: FHEndReason, notify: Bool = true, telemetry: TelemetryEndReason? = nil, message: String = "") {
         // Invalidate any setup task still in flight, even if nothing else is set yet.
         generation &+= 1
         if let q = quality {
@@ -845,10 +854,10 @@ public final class HostService: NSObject, @unchecked Sendable {
         clearPrivacyLocked()
         guard peerSession != nil || sessionPeer != nil || !sessionID.isEmpty else { return }
         if let ps = peerSession {
-            if notify { ps.send(Channel.end(reason)) }
+            if notify { ps.send(Channel.end(reason, message: message)) }
             ps.close()
         }
-        if notify, let peer = sessionPeer { sendSigned(to: peer.deviceID, .end(Self.end(reason))) }
+        if notify, let peer = sessionPeer { sendSigned(to: peer.deviceID, .end(Self.end(reason, message: message))) }
         peerSession = nil
         media?.releaseAllInput()
         // Also stops a capture whose start already finished; one still starting
@@ -909,7 +918,7 @@ public final class HostService: NSObject, @unchecked Sendable {
             if case .live = self.sessionPhase { return }
             self.log.error("session not live in time (\(seconds, privacy: .public) s); ending")
             Telemetry.error(.iceFailed)
-            self.endSessionLocked(reason: .error, telemetry: .timeout)
+            self.endSessionLocked(reason: .error, telemetry: .timeout, message: EndMessage.setupTimeout)
         }
         connectTimer = t
         queue.asyncAfter(deadline: .now() + seconds, execute: t)
@@ -933,16 +942,17 @@ public final class HostService: NSObject, @unchecked Sendable {
                 return
             }
             self.log.info("link not recovered within \(Self.recoveryTimeout, privacy: .public) s; ending session")
-            self.endSessionLocked(reason: .error, telemetry: .network)
+            self.endSessionLocked(reason: .error, telemetry: .network, message: EndMessage.linkLost)
         }
         failTimer = t
         let remaining = max(0, started.addingTimeInterval(Self.recoveryTimeout).timeIntervalSince(now))
         queue.asyncAfter(deadline: .now() + remaining, execute: t)
     }
 
-    private static func end(_ r: FHEndReason) -> FHSessionEnd {
+    private static func end(_ r: FHEndReason, message: String = "") -> FHSessionEnd {
         var e = FHSessionEnd()
         e.reason = r
+        e.message = message
         return e
     }
 
@@ -1216,6 +1226,10 @@ public final class HostService: NSObject, @unchecked Sendable {
         case .setPrivacyScreen(let p)?:
             guard screenInput else { return }
             setPrivacyLocked(p.mode)
+        case .setViewport(let v)?:
+            // Only changes what is streamed, never the Mac: allowed while paused too.
+            guard !sessionOptions.terminalOnly else { return }
+            media?.setViewport(v)
         case .fileOffer?, .fileChunk?, .fileEnd?, .fileCancel?:
             // Like the clipboard: never in a terminal-only or paused session.
             guard screenInput, let transfer else { return }
@@ -1353,7 +1367,7 @@ public final class HostService: NSObject, @unchecked Sendable {
             // While the link is recovering the recovery deadline decides, not liveness.
             if self.heartbeatSeen, self.recoveryStartedAt == nil, Date().timeIntervalSince(self.lastInbound) > Self.livenessTimeout {
                 self.log.info("client silent for \(Self.livenessTimeout, privacy: .public) s; ending session")
-                self.endSessionLocked(reason: .error, telemetry: .timeout)
+                self.endSessionLocked(reason: .error, telemetry: .timeout, message: EndMessage.clientSilent)
                 return
             }
             Task {
@@ -1507,6 +1521,7 @@ extension HostService: PeerSessionDelegate {
         f.clipboardSync = clipboardSyncLocked
         f.unlock = !sessionOptions.terminalOnly && media?.canTypeUnlock == true
         f.privacyScreen = !sessionOptions.terminalOnly && privacy?.privacyScreenAllowed == true
+        f.viewport = !sessionOptions.terminalOnly && media?.supportsViewport == true
         var m = FHChannelMessage()
         m.hostFeatures = f
         ps.send(m)
@@ -1710,5 +1725,25 @@ struct OfferThrottle {
         guard recent.count < maxPerWindow else { return false }
         recent.append(now)
         return true
+    }
+}
+
+/// Why the host ended a session with `.error`, sent in `SessionEnd.message` so the client
+/// can say more than "Session ended by an error" (README §6, SessionEnd).
+public enum EndMessage {
+    public static let setupTimeout = "The connection to the Mac couldn't be set up in time."
+    public static var linkLost: String {
+        "The connection to the Mac was lost and didn't come back within \(Int(HostService.recoveryTimeout)) seconds."
+    }
+    public static let clientSilent = "The Mac stopped hearing from this device."
+
+    /// Longest message a client shows (anything longer is cut).
+    public static let maxLength = 240
+
+    /// What a client shows for a received message: one line, printable, bounded.
+    public static func sanitized(_ s: String) -> String {
+        let line = String(String.UnicodeScalarView(s.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? " " : $0 }))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return line.count > maxLength ? String(line.prefix(maxLength - 1)) + "…" : line
     }
 }

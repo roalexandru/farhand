@@ -148,6 +148,13 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     private var source: RTCVideoSource?
     private var capturer: RTCVideoCapturer?
     private var lastBuffer: CVPixelBuffer?
+    /// What `lastBuffer` shows: its area's generation, nil for the whole display (lock).
+    private var lastBufferGeneration: UInt8?
+    /// Zoom detail: the area asked of ScreenCaptureKit and which frames may go out (lock).
+    private var gate = ViewportGate()
+    /// Zoom detail turned itself off for this session (frames didn't say what they show,
+    /// or no frame of an area came) (lock).
+    private var viewportRefused = false
     private var lastFrameTime: CFTimeInterval = 0
     private var repeatTimer: DispatchSourceTimer?
     private var cursorTimer: DispatchSourceTimer?
@@ -162,12 +169,19 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     /// The display the client picked (SelectDisplay); nil = the main display. Kept for
     /// later sessions while that display stays connected (lock).
     private var preferredDisplayID: CGDirectDisplayID?
+    /// `preferredDisplayID`'s UUID, to find it again if it comes back under a new ID (lock).
+    private var preferredDisplayUUID: String?
     /// The display set last sent to the client, to notice plugs and unplugs (lock).
     private var lastListSignature: [UInt32] = []
-    /// The display a client switched to another resolution (SetResolution), to put back (lock).
-    private var changedResolutionDisplay: CGDirectDisplayID?
+    /// The owner's own mode of the display a client switched (SetResolution), to put back.
+    let resolutionKeeper: ResolutionKeeper
     /// Display changes until then are our own resolution switch, not a fault (lock).
     private var ownReconfigUntil: CFTimeInterval = 0
+    /// How long after its own resolution switch the host treats the display stopping or
+    /// changing as expected. It was 6 s: a user's 32:9 monitor kept dropping out for
+    /// longer, three restarts then counted as capture trouble and ended the session with
+    /// "Session ended by an error" (telemetry, 2026-12-08: 8 switches, 5 restarts, 1 end).
+    static let ownSwitchGrace: CFTimeInterval = 20
     private var awakeAssertion: IOPMAssertionID?
     /// Re-declared user activity while a session is live (`DisplayPower.declareActivity`).
     private var activityTimer: DispatchSourceTimer?
@@ -206,6 +220,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         let monitor = LocalInputMonitor()
         localInput = monitor
         restorer = DisplayStateRestorer(env: .system(monitor: monitor))
+        resolutionKeeper = ResolutionKeeper()
         super.init()
     }
 
@@ -231,7 +246,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         DisplayPower.wake()
         debugLog("capture: display wake requested")
         // Up to ~4 s for a sleeping display to come back and be listed.
-        guard let (content, display) = try await Self.findDisplay(preferred: lock.withLock { preferredDisplayID }, attempts: 16) else { throw CaptureError.noDisplay }
+        guard let (content, display) = try await Self.findDisplay(preferred: preferredNow(), attempts: 16) else { throw CaptureError.noDisplay }
         debugLog("capture: display \(display.displayID) listed")
         displayID = display.displayID
         cursorInVideo = clientIsPhone
@@ -239,7 +254,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         clientIsPhone_ = clientIsPhone
         let mode = CGDisplayCopyDisplayMode(display.displayID)
         nativePixels = (mode?.pixelWidth ?? display.width * 2, mode?.pixelHeight ?? display.height * 2)
-        profile = QualityProfile.resolve(quality, nativeWidth: nativePixels.width, clientIsPhone: clientIsPhone)
+        profile = QualityProfile.resolve(quality, nativeWidth: nativePixels.width, nativeHeight: nativePixels.height, clientIsPhone: clientIsPhone)
         let size = profile.outputSize(nativeWidth: nativePixels.width, nativeHeight: nativePixels.height)
 
         let factory = WebRTCEngine.factory
@@ -252,7 +267,11 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         // stream; refreshed every second while capturing (`refreshFilter`).
         let hidden = Self.privateWindows(in: content, pid: ProcessInfo.processInfo.processIdentifier)
         let filter = SCContentFilter(display: display, excludingWindows: hidden)
+        let bounds = CGDisplayBounds(display.displayID)
         lock.withLock {
+            gate.reset(fullFrame: PixelSize(width: size.width, height: size.height), bounds: bounds)
+            viewportRefused = false
+            lastBufferGeneration = nil
             filterDisplay = display
             excludedWindowIDs = Set(hidden.map(\.windowID))
             captureStartedAt = CACurrentMediaTime()
@@ -328,6 +347,22 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         return main
     }
 
+    /// The picked display (nil: the main one). A picked display that dropped off and came
+    /// back under a new ID (some monitors do while switching modes) is found by its UUID.
+    private func preferredNow(active: [CGDirectDisplayID] = ScreenCaptureMedia.activeDisplays()) -> CGDirectDisplayID? {
+        let (id, uuid) = lock.withLock { (preferredDisplayID, preferredDisplayUUID) }
+        guard let id else { return nil }
+        if active.contains(id) { return id }
+        guard let uuid, let now = active.first(where: { DisplayModes.uuid($0) == uuid }) else { return id }
+        let moved = lock.withLock { () -> Bool in
+            guard preferredDisplayUUID == uuid else { return false }
+            preferredDisplayID = now
+            return true
+        }
+        if moved { log.notice("display \(id) is back as \(now)") }
+        return now
+    }
+
     /// The target display, once ScreenCaptureKit lists it (a display that is waking up
     /// takes a moment). nil if no display appears within `attempts` x 250 ms.
     private static func findDisplay(preferred: CGDirectDisplayID?, attempts: Int) async throws -> (SCShareableContent, SCDisplay)? {
@@ -363,9 +398,10 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         list.displays.sort { a, b in
             a.isMain != b.isMain ? a.isMain : CGDisplayBounds(a.displayID).minX < CGDisplayBounds(b.displayID).minX
         }
-        list.currentDisplayID = lock.withLock { stream != nil } ? displayID : Self.target(preferred: lock.withLock { preferredDisplayID }, active: Self.activeDisplays(), main: main)
+        let active = Self.activeDisplays()
+        list.currentDisplayID = lock.withLock { stream != nil } ? displayID : Self.target(preferred: preferredNow(active: active), active: active, main: main)
         if allowResolution() { list.modes = DisplayModes.list(list.currentDisplayID) }
-        list.resolutionChanged = lock.withLock { changedResolutionDisplay } == list.currentDisplayID
+        list.resolutionChanged = resolutionKeeper.isChanged(list.currentDisplayID)
         return list
     }
 
@@ -392,15 +428,17 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         guard restoreOnly || allowResolution() else { return }
         let (id, live) = lock.withLock { (displayID, stream != nil) }
         guard live else { return }
+        if !restoreOnly || resolutionKeeper.hasChanges { leaveArea() }
         if restoreOnly {
             restoreResolution()
         } else {
-            lock.withLock { ownReconfigUntil = CACurrentMediaTime() + 6 }
+            lock.withLock { ownReconfigUntil = CACurrentMediaTime() + Self.ownSwitchGrace }
+            let noted = resolutionKeeper.willChange(id)
             guard DisplayModes.apply(mode, to: id) else {
                 log.error("resolution \(mode.widthPt)x\(mode.heightPt) refused on display \(id)")
+                if noted { resolutionKeeper.forget(id) }
                 return sendDisplayList(force: true)
             }
-            lock.withLock { changedResolutionDisplay = id }
             // Input maps to the new size at once; capture catches up when it restarts.
             injector.displayBounds = CGDisplayBounds(id)
             Telemetry.feature(.resolutionChanged)
@@ -412,17 +450,141 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     }
 
     /// Puts back a resolution a client chose. Safe to call any time.
-    private func restoreResolution() {
-        let had = lock.withLock { () -> Bool in
-            defer { changedResolutionDisplay = nil }
-            guard changedResolutionDisplay != nil else { return false }
-            ownReconfigUntil = CACurrentMediaTime() + 6
-            return true
+    @discardableResult
+    private func restoreResolution() -> ResolutionKeeper.RestoreResult {
+        guard resolutionKeeper.hasChanges else { return .nothing }
+        lock.withLock { ownReconfigUntil = CACurrentMediaTime() + Self.ownSwitchGrace }
+        let result = resolutionKeeper.restore()
+        switch result {
+        case .nothing: return result
+        case .restored: log.notice("resolution restored")
+        case .failed: log.error("resolution not restored: a display is still at the client's mode")
+        case .pending: log.notice("resolution restore waits for a display that is offline")
         }
-        guard had else { return }
-        DisplayModes.restore()
         if lock.withLock({ stream != nil }) { injector.displayBounds = CGDisplayBounds(displayID) }
-        log.notice("resolution restored")
+        return result
+    }
+
+    /// How often and how long the host keeps trying to put the owner's resolution back
+    /// after a session ended with a display still changed (or offline mid-switch).
+    static let restoreRetryInterval: TimeInterval = 3
+    static let restoreRetryAttempts = 40
+    /// Bumped whenever capture starts or a retry loop begins, so an older loop stops (lock).
+    private var restoreRetryGeneration = 0
+
+    /// After the session: retries the restore until it holds, a new session starts, or
+    /// it runs out of attempts. Each try also runs when a display reconfigures.
+    private func scheduleRestoreRetry(attempt: Int = 1, generation: Int? = nil) {
+        let gen = generation ?? lock.withLock { restoreRetryGeneration += 1; return restoreRetryGeneration }
+        captureQueue.asyncAfter(deadline: .now() + Self.restoreRetryInterval) { [weak self] in
+            guard let self else { return }
+            let current = self.lock.withLock { self.stream == nil && self.restoreRetryGeneration == gen }
+            guard current, self.resolutionKeeper.hasChanges else { return }
+            switch self.restoreResolution() {
+            case .nothing, .restored: return
+            case .failed, .pending:
+                if attempt < Self.restoreRetryAttempts {
+                    self.scheduleRestoreRetry(attempt: attempt + 1, generation: gen)
+                } else {
+                    self.log.error("resolution restore gave up after \(attempt) retries")
+                }
+            }
+        }
+    }
+
+    // MARK: zoom detail
+
+    /// ScreenCaptureKit can capture an area (sourceRect). Whether its frames say which
+    /// area they show is checked on the first one; zoom detail turns off if they don't.
+    public var supportsViewport: Bool { true }
+
+    public func setViewport(_ request: FHSetViewport) {
+        let (stream, refused, id, native, profile) = lock.withLock {
+            (self.stream, viewportRefused, displayID, nativePixels, self.profile)
+        }
+        guard let stream else { return }
+        if refused { return sendViewportApplied(nil, refused: true) }
+        // Mid-restart: the whole display for now; the client asks again after.
+        if restartingNow { return sendViewportApplied(nil) }
+        var config: ViewportGate.Config?
+        if request.generation != 0 {
+            let full = lock.withLock { gate.fullFrame }
+            config = ViewportGate.plan(request, displayPt: CGDisplayBounds(id).size,
+                                       nativePx: PixelSize(width: native.width, height: native.height), profile: profile, fullFrame: full)
+            // An area that can't be captured: refused, so the client doesn't keep asking.
+            if config == nil {
+                log.error("viewport \(request.generation) can't be planned: \(request.x),\(request.y) \(request.width)x\(request.height) \(request.widthPx)x\(request.heightPx)")
+                return sendViewportApplied(nil, refused: true)
+            }
+        }
+        let size = lock.withLock { () -> (width: Int, height: Int)? in
+            guard self.stream === stream else { return nil }
+            gate.ask(config, now: CACurrentMediaTime())
+            return (gate.fullFrame.width, gate.fullFrame.height)
+        }
+        guard let size else { return }
+        // Before any frame of it: the client must know the area when the first one lands.
+        sendViewportApplied(config)
+        stream.updateConfiguration(configuration(size, viewport: config)) { [weak self] err in
+            guard let err else { return }
+            self?.viewportFailed("updateConfiguration: \(err.localizedDescription)")
+        }
+    }
+
+    private var restartingNow: Bool { lock.withLock { restarting } }
+
+    /// The whole display at `size` again (quality change, capture restart). On the capture
+    /// queue: a frame already let through goes out with the source still at its size, never
+    /// cropped to the new shape (which would wipe its marker). Returns whether an area was on.
+    private func resetToWhole(_ size: (width: Int, height: Int), bounds: CGRect?) -> Bool {
+        captureQueue.sync {
+            let (had, source, fps) = lock.withLock { () -> (Bool, RTCVideoSource?, Int32) in
+                let had = gate.current != nil
+                gate.reset(fullFrame: PixelSize(width: size.width, height: size.height), bounds: bounds ?? gate.displayBounds)
+                return (had, self.source, Int32(profile.fps))
+            }
+            source?.adaptOutputFormat(toWidth: Int32(size.width), height: Int32(size.height), fps: fps)
+            return had
+        }
+    }
+
+    /// Before the display itself changes (SetResolution): the whole display, so no area's
+    /// frame is drawn at a place measured in the old mode's points.
+    private func leaveArea() {
+        let target: (SCStream, (width: Int, height: Int))? = lock.withLock {
+            guard gate.current != nil, let s = stream else { return nil }
+            gate.ask(nil, now: CACurrentMediaTime())
+            return (s, (gate.fullFrame.width, gate.fullFrame.height))
+        }
+        guard let (stream, size) = target else { return }
+        sendViewportApplied(nil)
+        stream.updateConfiguration(configuration(size)) { [weak self] err in
+            if let err { self?.log.error("updateConfiguration: \(err.localizedDescription)") }
+        }
+    }
+
+    /// Zoom detail can't work here: the whole display for the rest of the session.
+    private func viewportFailed(_ why: String) {
+        let target: (SCStream, (width: Int, height: Int))? = lock.withLock {
+            guard !viewportRefused, let s = stream else { return nil }
+            viewportRefused = true
+            gate.ask(nil, now: CACurrentMediaTime())
+            return (s, (gate.fullFrame.width, gate.fullFrame.height))
+        }
+        guard let (stream, size) = target else { return }
+        log.error("zoom detail off for this session: \(why, privacy: .public)")
+        sendViewportApplied(nil, refused: true)
+        stream.updateConfiguration(configuration(size)) { [weak self] err in
+            if let err { self?.log.error("updateConfiguration: \(err.localizedDescription)") }
+        }
+    }
+
+    private func sendViewportApplied(_ config: ViewportGate.Config?, refused: Bool = false) {
+        var a = config?.applied ?? FHViewportApplied()
+        a.refused = refused
+        var m = FHChannelMessage()
+        m.viewportApplied = a
+        sendToClient?(m)
     }
 
     /// Sends the display list if the set of displays changed since the last one sent.
@@ -441,9 +603,11 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
 
     public func selectDisplay(_ id: UInt32) {
         guard Self.activeDisplays().contains(id) else { return }
+        let uuid = DisplayModes.uuid(id)
         if lock.withLock({ id != displayID }) { restoreResolution() }
         let restart = lock.withLock { () -> Bool in
             preferredDisplayID = id
+            preferredDisplayUUID = uuid
             return stream != nil && id != displayID
         }
         guard restart else { return }
@@ -456,19 +620,30 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
             self.source = source
             self.capturer = capturer
             self.stream = stream
+            restoreRetryGeneration += 1     // a new session: stop retrying the last one's restore
         }
     }
 
-    private func configuration(_ size: (width: Int, height: Int)) -> SCStreamConfiguration {
+    /// `viewport`: capture only that area (zoom detail), into the top of a frame with room
+    /// for the marker strip; nil: the whole display at `size`.
+    private func configuration(_ size: (width: Int, height: Int), viewport: ViewportGate.Config? = nil) -> SCStreamConfiguration {
         let c = SCStreamConfiguration()
         c.width = size.width
         c.height = size.height
+        if let v = viewport {
+            c.width = v.frame.width
+            c.height = v.frame.height
+            c.sourceRect = v.sourcePt
+            c.destinationRect = CGRect(x: 0, y: 0, width: v.content.width, height: v.content.height)
+            // The strip below stays the default black background; the marker goes on it.
+        }
         c.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(profile.fps))
         c.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         c.colorSpaceName = CGColorSpace.sRGB
         c.showsCursor = cursorInVideo
         c.queueDepth = 5
-        c.scalesToFit = true
+        // An area is scaled into its destination rect, which has its shape.
+        c.scalesToFit = viewport == nil
         c.capturesAudio = false
         return c
     }
@@ -480,12 +655,14 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         guard let stream else { return nil }
         quality_ = quality
         clientIsPhone_ = clientIsPhone
-        profile = QualityProfile.resolve(quality, nativeWidth: nativePixels.width, clientIsPhone: clientIsPhone)
+        profile = QualityProfile.resolve(quality, nativeWidth: nativePixels.width, nativeHeight: nativePixels.height, clientIsPhone: clientIsPhone)
         let size = profile.outputSize(nativeWidth: nativePixels.width, nativeHeight: nativePixels.height)
-        source?.adaptOutputFormat(toWidth: Int32(size.width), height: Int32(size.height), fps: Int32(profile.fps))
+        // A new quality: the whole display again; the client asks for its area anew.
+        let hadArea = resetToWhole(size, bounds: nil)
         stream.updateConfiguration(configuration(size)) { [weak self] err in
             if let err { self?.log.error("updateConfiguration: \(err.localizedDescription)") }
         }
+        if hadArea { sendViewportApplied(nil) }
         return profile
     }
 
@@ -518,7 +695,10 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         if let assertion { IOPMAssertionRelease(assertion) }
         if activity != 0 { IOPMAssertionRelease(activity) }
         if let stream { stream.stopCapture { _ in } }
-        restoreResolution()
+        switch restoreResolution() {
+        case .failed, .pending: scheduleRestoreRetry()
+        case .nothing, .restored: break
+        }
     }
 
     public func handle(input: FHChannelMessage, options: FHSessionOptions) {
@@ -534,7 +714,8 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let statusRaw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: statusRaw) == .complete,
               let pb = CMSampleBufferGetImageBuffer(sb) else { return }
-        deliver(pb)
+        let screenRect = (attachments.first?[.screenRect]).flatMap { CGRect(dictionaryRepresentation: $0 as! CFDictionary) }
+        deliver(pb, screenRect: screenRect)
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -579,13 +760,15 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         if !wasStopped { try? await old.stopCapture() }
         DisplayPower.wake()
         // Up to ~10 s: a display coming back from sleep, or a new display arrangement.
-        let found = try? await Self.findDisplay(preferred: lock.withLock { preferredDisplayID }, attempts: 40)
+        // Up to ~20 s after our own resolution switch: some large monitors drop off for a while.
+        let own = lock.withLock { CACurrentMediaTime() < ownReconfigUntil }
+        let found = try? await Self.findDisplay(preferred: preferredNow(), attempts: own ? 80 : 40)
         guard lock.withLock({ stream === old && source != nil }) else { return }   // session ended meanwhile
         guard let (content, display) = found else { return restartFailed(old, "no display") }
 
         let mode = CGDisplayCopyDisplayMode(display.displayID)
         nativePixels = (mode?.pixelWidth ?? display.width * 2, mode?.pixelHeight ?? display.height * 2)
-        profile = QualityProfile.resolve(quality_, nativeWidth: nativePixels.width, clientIsPhone: clientIsPhone_)
+        profile = QualityProfile.resolve(quality_, nativeWidth: nativePixels.width, nativeHeight: nativePixels.height, clientIsPhone: clientIsPhone_)
         let size = profile.outputSize(nativeWidth: nativePixels.width, nativeHeight: nativePixels.height)
         let hidden = Self.privateWindows(in: content, pid: ProcessInfo.processInfo.processIdentifier)
         let next = SCStream(filter: SCContentFilter(display: display, excludingWindows: hidden),
@@ -599,8 +782,8 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
             excludedWindowIDs = Set(hidden.map(\.windowID))
             return s
         }
-        guard let source else { return }
-        source.adaptOutputFormat(toWidth: Int32(size.width), height: Int32(size.height), fps: Int32(profile.fps))
+        guard source != nil else { return }
+        let hadArea = resetToWhole(size, bounds: CGDisplayBounds(display.displayID))
         displayID = display.displayID
         injector.displayBounds = CGDisplayBounds(display.displayID)
         do {
@@ -620,6 +803,7 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         var m = FHChannelMessage()
         m.display = Self.displayInfo(display, size: size)
         sendToClient?(m)
+        if hadArea { sendViewportApplied(nil) }
         sendDisplayList(force: true)
     }
 
@@ -662,7 +846,8 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
 
     private func checkDisplayChange() {
         guard lock.withLock({ stream != nil && !restarting }) else { return }
-        let want = Self.target(preferred: lock.withLock { preferredDisplayID }, active: Self.activeDisplays(), main: CGMainDisplayID())
+        let active = Self.activeDisplays()
+        let want = Self.target(preferred: preferredNow(active: active), active: active, main: CGMainDisplayID())
         let mode = CGDisplayCopyDisplayMode(want)
         let now = DisplayGeometry(id: want, bounds: CGDisplayBounds(want), pixelWidth: mode?.pixelWidth ?? 0)
         let was = DisplayGeometry(id: displayID, bounds: injector.displayBounds, pixelWidth: nativePixels.width)
@@ -672,16 +857,33 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
         restartCapture(reason: own ? "resolution changed" : "display changed", failed: nil, counted: !own)
     }
 
-    private func deliver(_ pb: CVPixelBuffer) {
+    /// Sends a captured frame, if it shows what the client is to see now (`ViewportGate`).
+    /// `screenRect`: what ScreenCaptureKit says the frame shows.
+    private func deliver(_ pb: CVPixelBuffer, screenRect: CGRect?) {
+        let size = PixelSize(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb))
         lock.lock()
         guard let source, let capturer else { lock.unlock(); return }
+        let verdict = gate.classify(size: size, screenRect: screenRect)
+        guard case .deliver(let mark, let adapt) = verdict else {
+            lock.unlock()
+            if verdict == .unsupported { viewportFailed("frames don't say which area they show") }
+            return
+        }
         lastBuffer = pb
+        lastBufferGeneration = mark
         lastFrameTime = CACurrentMediaTime()
         framesCaptured += 1
         let firstAfter: CFTimeInterval? = firstFrameLogged ? nil : lastFrameTime - captureStartedAt
         firstFrameLogged = true
+        let fps = Int32(profile.fps)
         lock.unlock()
         if let firstAfter { debugLog("capture: first frame \(Int(firstAfter * 1000)) ms after start") }
+        if let mark { ViewportMarker.write(mark, into: pb) }
+        if let adapt { source.adaptOutputFormat(toWidth: Int32(adapt.width), height: Int32(adapt.height), fps: fps) }
+        send(pb, source: source, capturer: capturer)
+    }
+
+    private func send(_ pb: CVPixelBuffer, source: RTCVideoSource, capturer: RTCVideoCapturer) {
         let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pb), rotation: ._0, timeStampNs: Int64(CACurrentMediaTime() * 1_000_000_000))
         source.capturer(capturer, didCapture: frame)
     }
@@ -798,11 +1000,17 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     /// Re-send the last frame when the screen is static (5 fps), so a new
     /// client or a keyframe request after loss always gets a picture.
     private func repeatIfIdle() {
+        let now = CACurrentMediaTime()
         lock.lock()
-        let pb = lastBuffer
-        let idle = CACurrentMediaTime() - lastFrameTime > 0.19
+        let timedOut = gate.timedOut(now: now)
+        // Only a frame of what the client is to see now (not of an area it left).
+        let current = lastBufferGeneration == gate.current?.generation
+        let target = (lastBuffer, source, capturer)
+        let idle = now - lastFrameTime > 0.19
+        if idle, current, target.0 != nil { lastFrameTime = now; framesCaptured += 1 }
         lock.unlock()
-        if idle, let pb { deliver(pb) }
+        if timedOut { return viewportFailed("no frame of the area within \(ViewportGate.firstFrameTimeout) s") }
+        if idle, current, let pb = target.0, let source = target.1, let capturer = target.2 { send(pb, source: source, capturer: capturer) }
     }
 
     /// Tell the client when the local user moved the cursor, so trackpad mode stays in sync.

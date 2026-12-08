@@ -72,6 +72,10 @@ struct HomeView: View {
             .fullScreenCover(isPresented: .constant(ProcessInfo.processInfo.arguments.contains("-FarhandDemoUnlock"))) {
                 DemoUnlockView()
             }
+            // `-FarhandDemoSession`: the session bar alone, to try moving it.
+            .fullScreenCover(isPresented: .constant(ProcessInfo.processInfo.arguments.contains("-FarhandDemoSession"))) {
+                DemoSessionView()
+            }
             #endif
             // Keyed on scenePhase: a plain .task captures the launch-time value (often
             // .inactive) and would never poll, leaving hosts on "Checking…".

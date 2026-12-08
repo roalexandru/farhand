@@ -40,6 +40,7 @@ message ChannelMessage {
     SelectDisplay select_display = 22;
     SetResolution set_resolution = 23;
     SetPrivacyScreen set_privacy_screen = 24;
+    SetViewport set_viewport = 25;
 
     // host -> client
     DisplayInfo display = 30;
@@ -47,6 +48,7 @@ message ChannelMessage {
     HostStatus host_status = 32;
     DisplayList display_list = 33;
     HostFeatures host_features = 34;
+    ViewportApplied viewport_applied = 35;
 
     // Terminal (reliable "fh-r" channel only; README §6, Terminal)
     TerminalOpen terminal_open = 40;       // client -> host
@@ -221,6 +223,41 @@ message HostFeatures {
   bool clipboard_sync = 4;   // sends Clipboard when text is copied (SessionOptions.clipboard_sync)
   bool unlock = 5;           // accepts Unlock (types it only into the lock screen)
   bool privacy_screen = 6;   // accepts SetPrivacyScreen (the owner allows hiding the screen)
+  bool viewport = 7;         // accepts SetViewport (zoom detail), answers with ViewportApplied
+}
+
+// Client -> host ("fh-r"), zoom detail (README §6): stream only an area of the captured
+// display, at more detail than the whole display gets. Only for a host that says
+// HostFeatures.viewport, in a screen session. `generation` (1...255) names the area;
+// 0 goes back to the whole display (the other fields are then ignored). x, y, width,
+// height: the area, normalized to the display (0...1, origin top-left). width_px,
+// height_px: the picture size the client wants for it; the host may make it smaller.
+message SetViewport {
+  uint32 generation = 1;
+  float x = 2;
+  float y = 3;
+  float width = 4;
+  float height = 5;
+  uint32 width_px = 6;
+  uint32 height_px = 7;
+}
+
+// Host -> client ("fh-r"): what the host streams from now on, sent for every SetViewport
+// and when the host goes back to the whole display by itself (capture restarted).
+// generation 0: the whole display; `refused` then says the host can't do zoom detail
+// (don't ask again this session). Otherwise frames of this area are width_px x
+// (height_px + 16): the area fills the top height_px rows and the last 16 rows carry a
+// marker naming the generation (README §6), so the client knows which area each frame
+// shows. x, y, width, height: the area really captured (normalized, as in SetViewport).
+message ViewportApplied {
+  uint32 generation = 1;
+  float x = 2;
+  float y = 3;
+  float width = 4;
+  float height = 5;
+  uint32 width_px = 6;
+  uint32 height_px = 7;
+  bool refused = 8;
 }
 
 // Host -> client: the host's active displays, sent when the channels open and

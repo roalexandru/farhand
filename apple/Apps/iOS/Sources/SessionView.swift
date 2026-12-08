@@ -51,15 +51,13 @@ struct SessionView: View {
                 if inputMode == TrackpadInterpreter.Mode.pan.rawValue { panPill }
                 if let modeToast { toast(modeToast) }
                 Spacer()
+                // Above the bar's usual place (it can be moved; this keeps clear of it there).
                 TransferPill(model: model).padding(.horizontal, 12)
-                SessionToolbar(model: model, expanded: $toolbarExpanded, keyboardUp: $keyboardUp,
-                               inputMode: $inputMode, showHUD: $showHUD,
-                               pickFiles: { pickingFiles = true }, pickPhotos: { pickingPhotos = true }) {
-                    model.end()
-                    onClose()
-                }
-                .padding(.bottom, keyboardUp ? 6 : 12)
+                    .padding(.bottom, SessionToolbar.reservedHeight + (keyboardUp ? SessionToolbar.keysHeight + 8 : 0))
             }
+            // The bar floats on its own layer and can be dragged anywhere above the keys strip;
+            // the strip stays on top of the keyboard.
+            SessionBarLayer(keyboardUp: keyboardUp) { toolbar($0) }
             if case .ended(let msg) = model.display { endedCard(msg) }
             if case .failed(let msg) = model.display { endedCard(msg) }
             // The app-switcher snapshot is taken after the app leaves .active; cover the
@@ -120,6 +118,15 @@ struct SessionView: View {
             if p != .active { model.unlocker.cancel() }
             if p == .background { model.saveSnapshot() }
             if p == .active, model.display == .reconnecting { model.reconnect() }
+        }
+    }
+
+    private func toolbar(_ part: SessionToolbar.Part) -> SessionToolbar {
+        SessionToolbar(model: model, part: part, expanded: $toolbarExpanded, keyboardUp: $keyboardUp,
+                       inputMode: $inputMode, showHUD: $showHUD,
+                       pickFiles: { pickingFiles = true }, pickPhotos: { pickingPhotos = true }) {
+            model.end()
+            onClose()
         }
     }
 
@@ -336,7 +343,16 @@ struct SessionToolbar: View {
         }
     }
 
+    /// The floating bar, or the keys strip above the keyboard.
+    enum Part { case bar, keys }
+
+    /// The keys strip's height.
+    static let keysHeight: CGFloat = 38
+    /// What the bar takes at its usual place (bar + margin), for things kept clear of it.
+    static let reservedHeight: CGFloat = 48 + FloatingPlacement.margin
+
     @ObservedObject var model: RemoteSessionModel
+    var part: Part
     @Binding var expanded: Bool
     @Binding var keyboardUp: Bool
     @Binding var inputMode: String
@@ -347,14 +363,23 @@ struct SessionToolbar: View {
     var onEnd: () -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
-            if keyboardUp { specialKeys }
+        switch part {
+        case .keys:
+            specialKeys
+        case .bar:
             if expanded {
-                bar { keyboardButton; clickModifierButton; controls }
+                bar { grip; keyboardButton; clickModifierButton; controls }
             } else {
                 bar { collapseButton }
             }
         }
+    }
+
+    /// A hint that the bar moves (the whole bar drags, not just this).
+    private var grip: some View {
+        Capsule().fill(Theme.textTertiary).frame(width: 4, height: 18)
+            .padding(.leading, 4)
+            .accessibilityHidden(true)
     }
 
     private func bar<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -418,7 +443,7 @@ struct SessionToolbar: View {
             specialKeyScroller
         }
         .padding(.leading, 10)
-        .frame(height: 38)
+        .frame(height: Self.keysHeight)
     }
 
     private var specialKeyScroller: some View {
@@ -545,6 +570,32 @@ struct LockedPill: View {
 #if DEBUG
 /// `-FarhandDemoUnlock`: a made-up Mac whose session never starts, showing the pill and
 /// the prompt.
+/// `-FarhandDemoSession`: the session bar over an empty stage (no connection), to try
+/// moving it and for screenshots.
+struct DemoSessionView: View {
+    @StateObject private var model = RemoteSessionModel(
+        host: TrustedPeer(deviceID: String(repeating: "0", count: 32), ed25519: Data(count: 32), x25519: Data(count: 32),
+                          name: "Studio Mac", platform: FHPlatform.macos.rawValue),
+        makeSession: { fatalError("demo only") })
+    @State private var expanded = true
+    @State private var keyboardUp = false
+    @State private var inputMode = TrackpadInterpreter.Mode.trackpad.rawValue
+    @State private var showHUD = false
+
+    var body: some View {
+        ZStack {
+            Theme.stage.ignoresSafeArea()
+            SessionBarLayer(keyboardUp: keyboardUp) { part in
+                SessionToolbar(model: model, part: part, expanded: $expanded, keyboardUp: $keyboardUp,
+                               inputMode: $inputMode, showHUD: $showHUD, pickFiles: {}, pickPhotos: {}) {}
+            }
+        }
+        .preferredColorScheme(.dark)
+        .statusBarHidden(true)
+        .accessibilityIdentifier("demo-session")
+    }
+}
+
 struct DemoUnlockView: View {
     @StateObject private var model = RemoteSessionModel(
         host: TrustedPeer(deviceID: String(repeating: "0", count: 32), ed25519: Data(count: 32), x25519: Data(count: 32),
@@ -562,3 +613,88 @@ struct DemoUnlockView: View {
     }
 }
 #endif
+
+/// The bar, movable anywhere above the keys strip, and the strip on top of the keyboard.
+struct SessionBarLayer<Bar: View>: View {
+    var keyboardUp: Bool
+    @ViewBuilder var toolbar: (SessionToolbar.Part) -> Bar
+
+    var body: some View {
+        VStack(spacing: 8) {
+            GeometryReader { geo in
+                FloatingBar(container: geo.size) { toolbar(.bar) }
+            }
+            if keyboardUp { toolbar(.keys).padding(.bottom, 6) }
+        }
+    }
+}
+
+/// Lets the session bar be dragged anywhere in `container`, expanded or collapsed.
+///
+/// Light by design: while dragging only this view changes (a local offset, no model or
+/// storage writes); the place is saved once on release, as fractions of the free room
+/// (`FloatingPlacement`), so rotation, the keyboard and the bar changing width keep it on
+/// screen. A release near the centre line or the bottom snaps there. Buttons still take
+/// plain taps: the drag starts only after the finger moves, and then wins over the button
+/// under it, so letting go never presses it.
+struct FloatingBar<Content: View>: View {
+    let container: CGSize
+    @ViewBuilder var content: Content
+
+    @AppStorage("session.toolbarPlacement") private var stored = FloatingPlacement.standard.stored
+    @State private var size: CGSize = .zero
+    @State private var offset: CGSize = .zero
+    @GestureState private var dragging = false
+
+    var body: some View {
+        let base = FloatingPlacement(stored: stored).center(in: container, item: size)
+        let at = FloatingPlacement.clamp(CGPoint(x: base.x + offset.width, y: base.y + offset.height),
+                                         container: container, item: size)
+        // Narrower than the bar (iPad Split View, Slide Over): shrink it to fit.
+        let room = container.width - 2 * FloatingPlacement.margin
+        let fit = size.width > room && room > 0 ? room / size.width : 1
+        content
+            .fixedSize()
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { resized(to: $0) }
+            .scaleEffect(fit * (dragging ? 1.04 : 1))
+            .shadow(color: .black.opacity(dragging ? 0.35 : 0), radius: 12, y: 4)
+            .animation(.easeOut(duration: 0.15), value: dragging)
+            .position(at)
+            // Hidden until measured, so it never flashes in the wrong place.
+            .opacity(size == .zero ? 0 : 1)
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 8)
+                    .updating($dragging) { _, state, _ in state = true }
+                    .onChanged { offset = $0.translation }
+            )
+            // Ended or cancelled alike: settle where it was let go.
+            .onChange(of: dragging) { _, now in
+                if now { UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6) } else { settle(from: at) }
+            }
+            .accessibilityAction(named: "Move Toolbar to Top") { move(to: FloatingPlacement(x: 0.5, y: 0)) }
+            .accessibilityAction(named: "Move Toolbar to Bottom") { move(to: .standard) }
+    }
+
+    /// Collapsing or expanding keeps the chevron under the finger (unless centred).
+    private func resized(to new: CGSize) {
+        let old = size
+        size = new
+        guard old != .zero, old.width != new.width else { return }
+        let kept = FloatingPlacement(stored: stored).keepingTrailingEdge(container: container, from: old, to: new)
+        if kept.stored != stored { stored = kept.stored }
+    }
+
+    private func settle(from point: CGPoint) {
+        let placed = FloatingPlacement.released(at: point, container: container, item: size)
+        if placed.x == 0.5 || placed.y == 1 { UISelectionFeedbackGenerator().selectionChanged() }
+        move(to: placed)
+    }
+
+    private func move(to placed: FloatingPlacement) {
+        withAnimation(.spring(duration: 0.3, bounce: 0.15)) {
+            stored = placed.stored
+            offset = .zero
+        }
+    }
+}
+

@@ -296,6 +296,28 @@ export function signAuthChallenge(device, challenge) {
 }
 
 // ---------- serial number compare for PointerMove.seq ----------
+// Zoom detail frame marker (README §6): the last 16 rows of an area frame hold 20 cells,
+// each 32 px wide from x = 0: sync 1,0,1,0, then the generation's 8 bits (most significant
+// first), then the same 8 bits inverted. 1 = white, 0 = black.
+export const VIEWPORT_MARKER = { stripRows: 16, cellWidth: 32, cells: 20, sync: [1, 0, 1, 0] };
+export function viewportMarkerBits(generation) {
+  if (!Number.isInteger(generation) || generation < 1 || generation > 255) throw new Error("generation 1...255");
+  const bits = [];
+  for (let i = 7; i >= 0; i--) bits.push((generation >> i) & 1);
+  return [...VIEWPORT_MARKER.sync, ...bits, ...bits.map((b) => 1 - b)];
+}
+// Reads a marker from cell values (1/0); the generation, or null if it isn't one.
+export function viewportMarkerRead(cells) {
+  if (cells.length !== VIEWPORT_MARKER.cells) return null;
+  if (VIEWPORT_MARKER.sync.some((b, i) => cells[i] !== b)) return null;
+  let g = 0;
+  for (let i = 0; i < 8; i++) {
+    if (cells[4 + i] === cells[12 + i]) return null;
+    g = (g << 1) | cells[4 + i];
+  }
+  return g === 0 ? null : g;
+}
+
 export function seqNewer(a, b) {
   const d = (a - b) >>> 0;
   return d !== 0 && d < 0x80000000;

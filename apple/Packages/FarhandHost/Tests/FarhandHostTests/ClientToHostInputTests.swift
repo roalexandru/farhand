@@ -42,6 +42,23 @@ final class ClientToHostInputTests: XCTestCase {
             source.capturer(capturer, didCapture: RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pb), rotation: ._0, timeStampNs: Int64(CACurrentMediaTime() * 1e9)))
         }
         func updateVideo(quality: FHVideoQuality, clientIsPhone: Bool) -> QualityProfile? { nil }
+        // Resolution: one display with two modes; records what clients ask for.
+        let resolutionLock = NSLock()
+        private var asked_: [FHDisplayMode] = []
+        var askedResolutions: [FHDisplayMode] { resolutionLock.withLock { asked_ } }
+        var allowsResolutionChange: Bool { true }
+        func displayList() -> FHDisplayList? {
+            var l = FHDisplayList()
+            var d = FHDisplayInfo(); d.displayID = 1; d.widthPt = 1512; d.heightPt = 982
+            l.displays = [d]
+            l.currentDisplayID = 1
+            var a = FHDisplayMode(); a.widthPt = 1512; a.heightPt = 982; a.hidpi = true
+            var b = FHDisplayMode(); b.widthPt = 1024; b.heightPt = 768
+            l.modes = [a, b]
+            l.resolutionChanged = false     // as a host that lost track of the switch reports
+            return l
+        }
+        func setResolution(_ mode: FHDisplayMode) { resolutionLock.withLock { asked_.append(mode) } }
         func stopVideo() { timer?.cancel(); timer = nil; source = nil; capturer = nil }
         func handle(input: FHChannelMessage, options: FHSessionOptions) { injector.handle(input, options: options) }
         func releaseAllInput() { injector.releaseAll() }
@@ -104,6 +121,22 @@ final class ClientToHostInputTests: XCTestCase {
     }
 
     func events(_ type: CGEventType) -> [CGEvent] { sink.events.filter { $0.type == type } }
+
+    // MARK: resolution
+
+    /// Picking "The Mac's Own" always asks the host to restore, even when the host reports
+    /// nothing changed: a host that lost track of a monitor (new display ID after a mode
+    /// switch) left a user's Mac at the client's mode while the menu showed "The Mac's
+    /// Own" (2026-12-08). Without a pick, nothing is sent.
+    func testMacsOwnAlwaysAsksTheHostToRestore() throws {
+        try start(platform: .ios)
+        try waitFor(5, "modes") { !self.model.resolutionModes.isEmpty }
+        pump(0.3)
+        XCTAssertTrue(media.askedResolutions.isEmpty, "the Mac's own by default: nothing to send")
+        model.setResolution(.host)
+        try waitFor(3, "restore sent") { !self.media.askedResolutions.isEmpty }
+        XCTAssertEqual(media.askedResolutions.last?.widthPt, 0, "zero size = the owner's own")
+    }
 
     // MARK: Mac client
 

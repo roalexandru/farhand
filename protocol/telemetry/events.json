@@ -230,7 +230,9 @@
           "files_sent",
           "files_received",
           "resolution_changed",
-          "privacy_screen"
+          "privacy_screen",
+          "zoom_detail",
+          "zoom_detail_fallback"
         ]
       },
       "numbers": {

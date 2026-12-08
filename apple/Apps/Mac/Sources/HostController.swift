@@ -315,7 +315,7 @@ final class HostController: NSObject, ObservableObject {
         media.sendToClient = { [weak service] m in service?.sendToClient(m) }
         media.onError = { [weak self] msg in
             Telemetry.error(.captureFailed)
-            DispatchQueue.main.async { self?.lastError = msg; self?.endSession(.error) }
+            DispatchQueue.main.async { self?.lastError = msg; self?.endSession(.error, message: msg) }
         }
         clients = trust.all
         recentSessions = history.sessions
@@ -398,8 +398,10 @@ final class HostController: NSObject, ObservableObject {
     /// One-time explanation shown in the menu (e.g. the device identity was replaced).
     func showNotice(_ message: String) { lastError = message }
 
-    func endSession(_ reason: FHEndReason = .user, now: Bool = false) {
-        if now { service.endSessionNow(reason: reason) } else { service.endSession(reason: reason) }
+    /// `now` skips the polite goodbye (emergency shortcut, quit), so it carries no message.
+    func endSession(_ reason: FHEndReason = .user, now: Bool = false, message: String = "") {
+        assert(!now || message.isEmpty, "endSessionNow sends no message")
+        if now { service.endSessionNow(reason: reason) } else { service.endSession(reason: reason, message: message) }
         media.releaseAllInput()
     }
 

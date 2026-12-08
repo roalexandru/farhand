@@ -230,6 +230,18 @@ final class VectorTests: XCTestCase {
             let fromJSON = try FHChannelMessage(jsonUTF8Data: json)
             XCTAssertEqual(try fromJSON.serializedBytes() as Data, bytes, name)
         }
+        let marker = v["viewport_marker"] as! [String: Any]
+        XCTAssertEqual(marker["stripRows"] as? Int, ViewportMarker.stripRows)
+        XCTAssertEqual(marker["cellWidth"] as? Int, ViewportMarker.cellWidth)
+        XCTAssertEqual(marker["cells"] as? Int, ViewportMarker.cellCount)
+        for c in marker["cases"] as! [[String: Any]] {
+            let g = UInt8(c["generation"] as! Int), cells = (c["cells"] as! [Int]).map { $0 == 1 }
+            XCTAssertEqual(ViewportMarker.cells(for: g), cells, "marker \(g)")
+            XCTAssertEqual(ViewportMarker.read(cells), g)
+        }
+        for c in marker["invalid"] as! [[String: Any]] {
+            XCTAssertNil(ViewportMarker.read((c["cells"] as! [Int]).map { $0 == 1 }), c["why"] as! String)
+        }
         for s in (v["seq_newer"] as! [String: Any])["cases"] as! [[String: Any]] {
             let a = (s["a"] as! NSNumber).uint32Value, b = (s["b"] as! NSNumber).uint32Value
             XCTAssertEqual(Seq.isNewer(a, than: b), s["newer"] as! Bool, "\(a) vs \(b)")

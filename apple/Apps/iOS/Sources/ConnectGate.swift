@@ -67,7 +67,7 @@ enum ConnectGate {
         #if DEBUG
         let p = ProcessInfo.processInfo
         return p.environment["FARHAND_DEBUG_INVITE"] != nil
-            || p.arguments.contains { $0 == "-FarhandDemoUnlock" || $0 == "-FarhandTerminalDemo" || $0 == "-FarhandOpenSettings" }
+            || p.arguments.contains { $0 == "-FarhandDemoUnlock" || $0 == "-FarhandDemoSession" || $0 == "-FarhandTerminalDemo" || $0 == "-FarhandOpenSettings" }
         #else
         return false
         #endif

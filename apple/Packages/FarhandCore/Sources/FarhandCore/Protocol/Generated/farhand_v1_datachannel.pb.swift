@@ -351,6 +351,14 @@ public nonisolated struct FHChannelMessage: Sendable {
     set {kind = .setPrivacyScreen(newValue)}
   }
 
+  public var setViewport: FHSetViewport {
+    get {
+      if case .setViewport(let v)? = kind {return v}
+      return FHSetViewport()
+    }
+    set {kind = .setViewport(newValue)}
+  }
+
   /// host -> client
   public var display: FHDisplayInfo {
     get {
@@ -390,6 +398,14 @@ public nonisolated struct FHChannelMessage: Sendable {
       return FHHostFeatures()
     }
     set {kind = .hostFeatures(newValue)}
+  }
+
+  public var viewportApplied: FHViewportApplied {
+    get {
+      if case .viewportApplied(let v)? = kind {return v}
+      return FHViewportApplied()
+    }
+    set {kind = .viewportApplied(newValue)}
   }
 
   /// Terminal (reliable "fh-r" channel only; README §6, Terminal)
@@ -501,12 +517,14 @@ public nonisolated struct FHChannelMessage: Sendable {
     case selectDisplay(FHSelectDisplay)
     case setResolution(FHSetResolution)
     case setPrivacyScreen(FHSetPrivacyScreen)
+    case setViewport(FHSetViewport)
     /// host -> client
     case display(FHDisplayInfo)
     case cursor(FHCursorPosition)
     case hostStatus(FHHostStatus)
     case displayList(FHDisplayList)
     case hostFeatures(FHHostFeatures)
+    case viewportApplied(FHViewportApplied)
     /// Terminal (reliable "fh-r" channel only; README §6, Terminal)
     case terminalOpen(FHTerminalOpen)
     /// client -> host
@@ -851,6 +869,72 @@ public nonisolated struct FHHostFeatures: Sendable {
   /// accepts SetPrivacyScreen (the owner allows hiding the screen)
   public var privacyScreen: Bool = false
 
+  /// accepts SetViewport (zoom detail), answers with ViewportApplied
+  public var viewport: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Client -> host ("fh-r"), zoom detail (README §6): stream only an area of the captured
+/// display, at more detail than the whole display gets. Only for a host that says
+/// HostFeatures.viewport, in a screen session. `generation` (1...255) names the area;
+/// 0 goes back to the whole display (the other fields are then ignored). x, y, width,
+/// height: the area, normalized to the display (0...1, origin top-left). width_px,
+/// height_px: the picture size the client wants for it; the host may make it smaller.
+public nonisolated struct FHSetViewport: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var generation: UInt32 = 0
+
+  public var x: Float = 0
+
+  public var y: Float = 0
+
+  public var width: Float = 0
+
+  public var height: Float = 0
+
+  public var widthPx: UInt32 = 0
+
+  public var heightPx: UInt32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Host -> client ("fh-r"): what the host streams from now on, sent for every SetViewport
+/// and when the host goes back to the whole display by itself (capture restarted).
+/// generation 0: the whole display; `refused` then says the host can't do zoom detail
+/// (don't ask again this session). Otherwise frames of this area are width_px x
+/// (height_px + 16): the area fills the top height_px rows and the last 16 rows carry a
+/// marker naming the generation (README §6), so the client knows which area each frame
+/// shows. x, y, width, height: the area really captured (normalized, as in SetViewport).
+public nonisolated struct FHViewportApplied: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var generation: UInt32 = 0
+
+  public var x: Float = 0
+
+  public var y: Float = 0
+
+  public var width: Float = 0
+
+  public var height: Float = 0
+
+  public var widthPx: UInt32 = 0
+
+  public var heightPx: UInt32 = 0
+
+  public var refused: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1077,7 +1161,7 @@ nonisolated extension FHFilePurpose: SwiftProtobuf._ProtoNameProviding {
 
 nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ChannelMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pointer_move\0\u{3}pointer_button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{1}unlock\0\u{2}\u{3}clipboard\0\u{1}ping\0\u{1}pong\0\u{1}end\0\u{4}\u{7}keyframe_request\0\u{1}quality\0\u{3}select_display\0\u{3}set_resolution\0\u{3}set_privacy_screen\0\u{2}\u{6}display\0\u{1}cursor\0\u{3}host_status\0\u{3}display_list\0\u{3}host_features\0\u{4}\u{6}terminal_open\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_output\0\u{3}terminal_exit\0\u{4}\u{6}file_offer\0\u{3}file_chunk\0\u{3}file_end\0\u{3}file_cancel\0\u{3}file_request\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pointer_move\0\u{3}pointer_button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{1}unlock\0\u{2}\u{3}clipboard\0\u{1}ping\0\u{1}pong\0\u{1}end\0\u{4}\u{7}keyframe_request\0\u{1}quality\0\u{3}select_display\0\u{3}set_resolution\0\u{3}set_privacy_screen\0\u{3}set_viewport\0\u{2}\u{5}display\0\u{1}cursor\0\u{3}host_status\0\u{3}display_list\0\u{3}host_features\0\u{3}viewport_applied\0\u{4}\u{5}terminal_open\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_output\0\u{3}terminal_exit\0\u{4}\u{6}file_offer\0\u{3}file_chunk\0\u{3}file_end\0\u{3}file_cancel\0\u{3}file_request\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1293,6 +1377,19 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
           self.kind = .setPrivacyScreen(v)
         }
       }()
+      case 25: try {
+        var v: FHSetViewport?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .setViewport(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .setViewport(v)
+        }
+      }()
       case 30: try {
         var v: FHDisplayInfo?
         var hadOneofValue = false
@@ -1356,6 +1453,19 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
         if let v = v {
           if hadOneofValue {try decoder.handleConflictingOneOf()}
           self.kind = .hostFeatures(v)
+        }
+      }()
+      case 35: try {
+        var v: FHViewportApplied?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .viewportApplied(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .viewportApplied(v)
         }
       }()
       case 40: try {
@@ -1563,6 +1673,10 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
       guard case .setPrivacyScreen(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 24)
     }()
+    case .setViewport?: try {
+      guard case .setViewport(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 25)
+    }()
     case .display?: try {
       guard case .display(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 30)
@@ -1582,6 +1696,10 @@ nonisolated extension FHChannelMessage: SwiftProtobuf.Message, SwiftProtobuf._Me
     case .hostFeatures?: try {
       guard case .hostFeatures(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 34)
+    }()
+    case .viewportApplied?: try {
+      guard case .viewportApplied(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 35)
     }()
     case .terminalOpen?: try {
       guard case .terminalOpen(let v)? = self.kind else { preconditionFailure() }
@@ -2270,7 +2388,7 @@ nonisolated extension FHTerminalExit: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HostFeatures"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0\u{1}resolution\0\u{3}clipboard_sync\0\u{1}unlock\0\u{3}privacy_screen\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0\u{1}resolution\0\u{3}clipboard_sync\0\u{1}unlock\0\u{3}privacy_screen\0\u{1}viewport\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2284,6 +2402,7 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
       case 4: try { try decoder.decodeSingularBoolField(value: &self.clipboardSync) }()
       case 5: try { try decoder.decodeSingularBoolField(value: &self.unlock) }()
       case 6: try { try decoder.decodeSingularBoolField(value: &self.privacyScreen) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.viewport) }()
       default: break
       }
     }
@@ -2308,6 +2427,9 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if self.privacyScreen != false {
       try visitor.visitSingularBoolField(value: self.privacyScreen, fieldNumber: 6)
     }
+    if self.viewport != false {
+      try visitor.visitSingularBoolField(value: self.viewport, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2318,6 +2440,132 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if lhs.clipboardSync != rhs.clipboardSync {return false}
     if lhs.unlock != rhs.unlock {return false}
     if lhs.privacyScreen != rhs.privacyScreen {return false}
+    if lhs.viewport != rhs.viewport {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHSetViewport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SetViewport"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}generation\0\u{1}x\0\u{1}y\0\u{1}width\0\u{1}height\0\u{3}width_px\0\u{3}height_px\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.generation) }()
+      case 2: try { try decoder.decodeSingularFloatField(value: &self.x) }()
+      case 3: try { try decoder.decodeSingularFloatField(value: &self.y) }()
+      case 4: try { try decoder.decodeSingularFloatField(value: &self.width) }()
+      case 5: try { try decoder.decodeSingularFloatField(value: &self.height) }()
+      case 6: try { try decoder.decodeSingularUInt32Field(value: &self.widthPx) }()
+      case 7: try { try decoder.decodeSingularUInt32Field(value: &self.heightPx) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.generation != 0 {
+      try visitor.visitSingularUInt32Field(value: self.generation, fieldNumber: 1)
+    }
+    if self.x.bitPattern != 0 {
+      try visitor.visitSingularFloatField(value: self.x, fieldNumber: 2)
+    }
+    if self.y.bitPattern != 0 {
+      try visitor.visitSingularFloatField(value: self.y, fieldNumber: 3)
+    }
+    if self.width.bitPattern != 0 {
+      try visitor.visitSingularFloatField(value: self.width, fieldNumber: 4)
+    }
+    if self.height.bitPattern != 0 {
+      try visitor.visitSingularFloatField(value: self.height, fieldNumber: 5)
+    }
+    if self.widthPx != 0 {
+      try visitor.visitSingularUInt32Field(value: self.widthPx, fieldNumber: 6)
+    }
+    if self.heightPx != 0 {
+      try visitor.visitSingularUInt32Field(value: self.heightPx, fieldNumber: 7)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHSetViewport, rhs: FHSetViewport) -> Bool {
+    if lhs.generation != rhs.generation {return false}
+    if lhs.x != rhs.x {return false}
+    if lhs.y != rhs.y {return false}
+    if lhs.width != rhs.width {return false}
+    if lhs.height != rhs.height {return false}
+    if lhs.widthPx != rhs.widthPx {return false}
+    if lhs.heightPx != rhs.heightPx {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension FHViewportApplied: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ViewportApplied"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}generation\0\u{1}x\0\u{1}y\0\u{1}width\0\u{1}height\0\u{3}width_px\0\u{3}height_px\0\u{1}refused\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.generation) }()
+      case 2: try { try decoder.decodeSingularFloatField(value: &self.x) }()
+      case 3: try { try decoder.decodeSingularFloatField(value: &self.y) }()
+      case 4: try { try decoder.decodeSingularFloatField(value: &self.width) }()
+      case 5: try { try decoder.decodeSingularFloatField(value: &self.height) }()
+      case 6: try { try decoder.decodeSingularUInt32Field(value: &self.widthPx) }()
+      case 7: try { try decoder.decodeSingularUInt32Field(value: &self.heightPx) }()
+      case 8: try { try decoder.decodeSingularBoolField(value: &self.refused) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.generation != 0 {
+      try visitor.visitSingularUInt32Field(value: self.generation, fieldNumber: 1)
+    }
+    if self.x.bitPattern != 0 {
+      try visitor.visitSingularFloatField(value: self.x, fieldNumber: 2)
+    }
+    if self.y.bitPattern != 0 {
+      try visitor.visitSingularFloatField(value: self.y, fieldNumber: 3)
+    }
+    if self.width.bitPattern != 0 {
+      try visitor.visitSingularFloatField(value: self.width, fieldNumber: 4)
+    }
+    if self.height.bitPattern != 0 {
+      try visitor.visitSingularFloatField(value: self.height, fieldNumber: 5)
+    }
+    if self.widthPx != 0 {
+      try visitor.visitSingularUInt32Field(value: self.widthPx, fieldNumber: 6)
+    }
+    if self.heightPx != 0 {
+      try visitor.visitSingularUInt32Field(value: self.heightPx, fieldNumber: 7)
+    }
+    if self.refused != false {
+      try visitor.visitSingularBoolField(value: self.refused, fieldNumber: 8)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: FHViewportApplied, rhs: FHViewportApplied) -> Bool {
+    if lhs.generation != rhs.generation {return false}
+    if lhs.x != rhs.x {return false}
+    if lhs.y != rhs.y {return false}
+    if lhs.width != rhs.width {return false}
+    if lhs.height != rhs.height {return false}
+    if lhs.widthPx != rhs.widthPx {return false}
+    if lhs.heightPx != rhs.heightPx {return false}
+    if lhs.refused != rhs.refused {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

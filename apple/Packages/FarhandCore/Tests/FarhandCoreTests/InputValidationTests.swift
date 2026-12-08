@@ -149,3 +149,47 @@ final class QualityClampTests: XCTestCase {
         XCTAssertEqual(p.fps, 24)
     }
 }
+
+/// Large displays reach the client at their own pixels, up to what hardware codecs take
+/// (a 5120x1440 monitor reached an iPhone at 1920x540 and zoom showed only blur, 2026-12-08).
+final class QualitySizeTests: XCTestCase {
+    private func resolve(_ preset: FHQualityPreset, _ w: Int, _ h: Int, phone: Bool = true) -> (QualityProfile, (width: Int, height: Int)) {
+        var q = FHVideoQuality()
+        q.preset = preset
+        let p = QualityProfile.resolve(q, nativeWidth: w, nativeHeight: h, clientIsPhone: phone)
+        return (p, p.outputSize(nativeWidth: w, nativeHeight: h))
+    }
+
+    func testUltrawideOnAutoKeepsMostPixels() {
+        let (p, s) = resolve(.auto, 5120, 1440)
+        XCTAssertEqual(s.width, 4096)
+        XCTAssertEqual(s.height, 1152)
+        XCTAssertGreaterThan(p.maxBitrateBps, 8_000_000, "more pixels, more bits")
+        XCTAssertLessThanOrEqual(p.maxBitrateBps, 24_000_000)
+    }
+
+    func testFiveKStaysWithinTheCodecPixelLimit() {
+        for preset in [FHQualityPreset.auto, .high] {
+            let (_, s) = resolve(preset, 5120, 2880, phone: false)
+            XCTAssertLessThanOrEqual(s.width * s.height, QualityProfile.maxStreamPixels)
+            XCTAssertLessThanOrEqual(s.width, QualityProfile.maxStreamWidth)
+            XCTAssertEqual(Double(s.width) / Double(s.height), 16.0 / 9.0, accuracy: 0.01, "shape kept")
+            XCTAssertEqual(s.width % 2, 0); XCTAssertEqual(s.height % 2, 0)
+        }
+    }
+
+    func testSmallDisplaysAreSentAsTheyAre() {
+        let (p1080, s1080) = resolve(.auto, 1920, 1080)
+        XCTAssertEqual([s1080.width, s1080.height], [1920, 1080])
+        XCTAssertEqual(p1080.maxBitrateBps, 8_294_400, "about 4 Mbit/s per million pixels")
+        let (_, sMac) = resolve(.auto, 3024, 1964, phone: false)
+        XCTAssertEqual([sMac.width, sMac.height], [3024, 1964])
+    }
+
+    func testBalancedAndLowStillCap() {
+        XCTAssertEqual(resolve(.balanced, 5120, 1440).1.width, 1920)
+        XCTAssertEqual(resolve(.low, 5120, 1440).1.width, 1280)
+        XCTAssertEqual(resolve(.low, 5120, 1440).0.fps, 30)
+    }
+}
+

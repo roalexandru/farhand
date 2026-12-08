@@ -129,6 +129,10 @@ const pr = load("pairing.json");
     check(`channel/${c.name}/decode`, JSON.stringify(toJson(ChannelMessageSchema, msg)) === JSON.stringify(c.json));
     check(`channel/${c.name}/encode`, fh.hex(toBinary(ChannelMessageSchema, fromJson(ChannelMessageSchema, c.json))) === c.hex);
   }
+  for (const c of cm.viewport_marker.cases) {
+    check(`channel/viewport_marker/${c.generation}`, JSON.stringify(fh.viewportMarkerBits(c.generation)) === JSON.stringify(c.cells) && fh.viewportMarkerRead(c.cells) === c.generation);
+  }
+  for (const [i, c] of cm.viewport_marker.invalid.entries()) check(`channel/viewport_marker/invalid-${i}`, fh.viewportMarkerRead(c.cells) === null);
   for (const s of cm.seq_newer.cases) check(`channel/seq/${s.a}-${s.b}`, fh.seqNewer(s.a, s.b) === s.newer);
 }
 

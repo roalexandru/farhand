@@ -339,7 +339,26 @@ write("channel-messages.json", {
     ch("set_privacy_screen_off", { case: "setPrivacyScreen", value: { mode: PrivacyScreen.OFF } }, "fh-r; uncover it: OFF is 0, so the message body is empty"),
     ch("host_status_privacy", { case: "hostStatus", value: { privacyScreen: PrivacyScreen.FROSTED } }, "host -> client: the screen is covered (frosted)"),
     ch("host_features_privacy", { case: "hostFeatures", value: { files: true, displaySelect: true, resolution: true, clipboardSync: true, unlock: true, privacyScreen: true } }, "host -> client: also accepts SetPrivacyScreen"),
+    ch("set_viewport", { case: "setViewport", value: { generation: 7, x: 0.25, y: 0.5, width: 0.5, height: 0.25, widthPx: 1920, heightPx: 540 } }, "fh-r; zoom detail: stream this area of the display at 1920x540 (HostFeatures.viewport)"),
+    ch("set_viewport_whole", { case: "setViewport", value: { generation: 0 } }, "fh-r; back to the whole display: generation 0, empty body"),
+    ch("viewport_applied", { case: "viewportApplied", value: { generation: 7, x: 0.25, y: 0.5, width: 0.5, height: 0.25, widthPx: 1600, heightPx: 450 } }, "host -> client: frames of generation 7 are 1600x466 (450 rows of the area, then the 16-row marker)"),
+    ch("viewport_applied_refused", { case: "viewportApplied", value: { generation: 0, refused: true } }, "host -> client: whole display, and don't ask again this session"),
+    ch("host_features_viewport", { case: "hostFeatures", value: { files: true, displaySelect: true, resolution: true, clipboardSync: true, unlock: true, privacyScreen: true, viewport: true } }, "host -> client: also accepts SetViewport"),
   ],
+  viewport_marker: {
+    ...fh.VIEWPORT_MARKER,
+    note: "the last stripRows rows of an area frame; cell i spans x = i*cellWidth ..< (i+1)*cellWidth; 1 = white (luma >= 50%), 0 = black; read each cell at its centre",
+    cases: [1, 7, 128, 170, 255].map((generation) => {
+      const cells = fh.viewportMarkerBits(generation);
+      if (fh.viewportMarkerRead(cells) !== generation) throw new Error("marker");
+      return { generation, cells };
+    }),
+    invalid: [
+      { cells: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], why: "no sync (a black strip)" },
+      { cells: [1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1], why: "the last bit equals its inverted copy" },
+      { cells: [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1], why: "generation 0 is never marked" },
+    ],
+  },
   seq_newer: {
     rule: "a is newer than b iff ((a - b) mod 2^32) is in [1, 2^31)",
     cases: [[1, 0, true], [0, 0xffffffff, true], [0xffffffff, 0, false], [5, 5, false], [0x80000000, 0, false], [0x7fffffff, 0, true]]

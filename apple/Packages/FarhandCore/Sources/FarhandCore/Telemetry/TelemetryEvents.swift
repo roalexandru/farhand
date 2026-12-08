@@ -160,6 +160,8 @@ public enum TelemetryFeature: String, CaseIterable, Codable, Sendable {
     case filesReceived = "files_received"
     case resolutionChanged = "resolution_changed"
     case privacyScreen = "privacy_screen"
+    case zoomDetail = "zoom_detail"
+    case zoomDetailFallback = "zoom_detail_fallback"
 }
 
 public enum TelemetryErrorCode: String, CaseIterable, Codable, Sendable {

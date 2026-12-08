@@ -73,6 +73,7 @@ extension LoopbackTests {
         waitUntil(3, "deadline") { rig.host.sessionPhase == .idle }
         XCTAssertLessThan(Date().timeIntervalSince(t0), 2.5)
         waitUntil(2, "client told") { rig.clientRec.phase == .ended(.error) }
+        XCTAssertEqual(rig.client.endMessage, EndMessage.setupTimeout, "and why")
         XCTAssertFalse(rig.media.capturing)
     }
 

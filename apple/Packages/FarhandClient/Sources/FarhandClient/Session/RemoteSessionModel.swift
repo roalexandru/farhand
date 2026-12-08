@@ -78,6 +78,18 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     private var sentResolution: (key: String, at: Date)?
     /// The privacy screen last asked of the host in this session.
     private var sentPrivacy: FHPrivacyScreen?
+    /// Zoom detail: the host streams the zoomed-in area at more detail.
+    private(set) lazy var zoomDetail: ZoomDetailController = {
+        let z = ZoomDetailController(renderer: videoView) { [weak self] m in self?.session?.send(m) }
+        z.onFirstShown = { [weak self] in
+            guard let self, !self.zoomDetailReported else { return }
+            self.zoomDetailReported = true
+            Telemetry.feature(.zoomDetail)
+        }
+        z.onFallback = { Telemetry.feature(.zoomDetailFallback) }
+        return z
+    }()
+    private var zoomDetailReported = false
 
     public init(host: TrustedPeer, makeSession: @escaping () -> ClientSession) {
         self.host = host
@@ -88,6 +100,8 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         super.init()
         videoView.onFrame = { [weak self] in self?.frameDrawn() }
         videoView.onVideoSize = { [weak self] size in self?.videoSizeChanged(size) }
+        videoView.onAreaFrame = { [weak self] g in self?.zoomDetail.areaDrawn(g) }
+        videoView.onWholeFrame = { [weak self] in self?.zoomDetail.wholeDrawn() }
     }
 
     /// A real session over the Worker for a paired host.
@@ -114,6 +128,8 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         s.incomingDirectory = incomingDirectory
         session = s
         zoomReported = false
+        zoomDetailReported = false
+        zoomDetail.reset()
         quality = s.options.quality.preset
         display = .connecting("Finding your Mac…")
         SessionMetricsLog.record("connect", ["host_id": host.deviceID, "force_relay": s.options.forceRelay])
@@ -150,18 +166,21 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         resolution = choice
         choice.save(hostID: host.deviceID)
         sentResolution = nil
-        applyResolution()
+        applyResolution(userChose: true)
     }
 
     /// The mode "Fit" would pick right now, for the menu.
     public var fitMode: FHDisplayMode? { ResolutionChoice.bestFit(resolutionModes, for: viewSize) }
 
-    private func applyResolution() {
+    /// `userChose`: the person just picked it. "The Mac's Own" is then always sent, even
+    /// if the host says nothing is changed: the host may have lost track of a display that
+    /// came back under a new ID, and the restore does nothing on a host with nothing to undo.
+    private func applyResolution(userChose: Bool = false) {
         guard hostFeatures.resolution, !resolutionModes.isEmpty, let session else { return }
         let want = resolution.wanted(from: resolutionModes, fit: viewSize)
         let key = "\(currentDisplayID):\(want.map { ResolutionChoice($0).stored } ?? "host")"
         // Nothing to undo when the host already shows its own resolution.
-        if want == nil && !resolutionChanged { sentResolution = (key, Date()); return }
+        if want == nil && !resolutionChanged && !userChose { sentResolution = (key, Date()); return }
         // Already asked: again only if the host lost it (it restarted) and not too often.
         if let sent = sentResolution, sent.key == key {
             if want != nil && resolutionChanged { return }
@@ -332,6 +351,17 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             Telemetry.feature(.zoomUsed)
         }
         videoView.setTransform(viewport.ndcTransform)
+        updateZoomDetail()
+    }
+
+    /// The current display's own pixels (DisplayList), for zoom detail.
+    private var nativePixels: CGSize {
+        guard let d = displays.first(where: { $0.displayID == currentDisplayID }) else { return .zero }
+        return CGSize(width: CGFloat(d.widthPx), height: CGFloat(d.heightPx))
+    }
+
+    private func updateZoomDetail() {
+        zoomDetail.update(viewport, native: nativePixels)
     }
 
     private func videoSizeChanged(_ size: CGSize) {
@@ -481,7 +511,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         case .ended(let r):
             saveSnapshot()
             SessionMetricsLog.record("end", ["reason": "\(r)", "host_id": host.deviceID])
-            display = .ended(Self.describe(r))
+            display = .ended(Self.describe(r, message: session?.endMessage ?? ""))
             onEnded?()
         case .failed(let s):
             saveSnapshot()
@@ -508,14 +538,19 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             applyResolution()
             if !f.privacyScreen { sentPrivacy = nil }
             applyPrivacy()
+            zoomDetail.available = f.viewport
+            updateZoomDetail()
         case .displayList(let l)?:
             displays = l.displays
             currentDisplayID = l.currentDisplayID
             resolutionModes = l.modes
             resolutionChanged = l.resolutionChanged
             applyResolution()
+            updateZoomDetail()
         case .display(let d)?:
             currentDisplayID = d.displayID
+        case .viewportApplied(let a)?:
+            zoomDetail.applied(a)
         case .clipboard(let c)?:
             // The answer to "Get from Mac", or text just copied on the Mac (shared clipboard,
             // which this device asked for when the session started and may have turned off since).
@@ -529,8 +564,10 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         }
     }
 
-    static func describe(_ r: FHEndReason) -> String {
-        switch r {
+    /// `message`: the host's own words for an error end (`SessionEnd.message`).
+    static func describe(_ r: FHEndReason, message: String = "") -> String {
+        if r == .error, !message.isEmpty { return "Session ended: \(message)" }
+        return switch r {
         case .user: "Session ended"
         case .hotkey: "Ended on the Mac (hotkey)"
         case .revoked: "This device was removed from the Mac"

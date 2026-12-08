@@ -53,10 +53,32 @@ final class FakeMedia: HostMediaProvider, @unchecked Sendable {
         return HostVideo(track: track, display: d, profile: QualityProfile(maxWidth: width, fps: 60, maxBitrateBps: 8_000_000))
     }
 
+    /// Zoom detail: frames of this area (generation, content size) instead of the whole display.
+    var area: (generation: UInt8, width: Int, height: Int)?
+    var supportsViewport: Bool { true }
+    /// Where ViewportApplied goes (the test wires it to the host service).
+    var sendToClient: ((FHChannelMessage) -> Void)?
+    func setViewport(_ request: FHSetViewport) {
+        var a = FHViewportApplied()
+        if request.generation != 0 {
+            let w = Int(request.widthPx) & ~1, h = Int(request.heightPx) & ~1
+            lock.withLock { area = (UInt8(request.generation), w, h) }
+            a = request.applied(width: w, height: h)
+        } else {
+            lock.withLock { area = nil }
+        }
+        var m = FHChannelMessage()
+        m.viewportApplied = a
+        sendToClient?(m)
+    }
+
     private func push() {
         guard let source, let capturer else { return }
         var pb: CVPixelBuffer?
         let attrs = [kCVPixelBufferIOSurfacePropertiesKey as String: [:] as CFDictionary] as CFDictionary
+        let area = lock.withLock { self.area }
+        let width = area?.width ?? self.width
+        let height = area.map { $0.height + ViewportMarker.stripRows } ?? self.height
         CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, attrs, &pb)
         guard let pb else { return }
         CVPixelBufferLockBaseAddress(pb, [])
@@ -69,6 +91,7 @@ final class FakeMedia: HostMediaProvider, @unchecked Sendable {
             memset(uv, 128, CVPixelBufferGetBytesPerRowOfPlane(pb, 1) * height / 2)
         }
         CVPixelBufferUnlockBaseAddress(pb, [])
+        if let area { ViewportMarker.write(area.generation, into: pb) }
         let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pb), rotation: ._0, timeStampNs: Int64(CACurrentMediaTime() * 1e9))
         source.capturer(capturer, didCapture: frame)
         framesPushed += 1
@@ -113,9 +136,20 @@ final class FakeMedia: HostMediaProvider, @unchecked Sendable {
     var inputCount: Int { lock.lock(); defer { lock.unlock() }; return inputs.count }
 }
 
+private extension FHSetViewport {
+    func applied(width: Int, height: Int) -> FHViewportApplied {
+        var a = FHViewportApplied()
+        a.generation = generation; a.x = x; a.y = y; a.width = self.width; a.height = self.height
+        a.widthPx = UInt32(width); a.heightPx = UInt32(height)
+        return a
+    }
+}
+
 final class FrameCounter: NSObject, RTCVideoRenderer, @unchecked Sendable {
     let lock = NSLock()
     var count = 0
+    /// Size and zoom-detail marker of each decoded frame.
+    var decoded: [(width: Int, height: Int, marker: UInt8?)] = []
     var lastFrameAt: Date?
     var size = CGSize.zero
     var onFirst: (() -> Void)?
@@ -123,8 +157,14 @@ final class FrameCounter: NSObject, RTCVideoRenderer, @unchecked Sendable {
     func setSize(_ size: CGSize) { lock.lock(); self.size = size; lock.unlock() }
 
     func renderFrame(_ frame: RTCVideoFrame?) {
-        guard frame != nil else { return }
+        guard let frame else { return }
+        let marker: UInt8?
+        if let cv = frame.buffer as? RTCCVPixelBuffer { marker = ViewportMarker.read(cv.pixelBuffer) } else {
+            let b = frame.buffer.toI420()
+            marker = ViewportMarker.read(luma: b.dataY, stride: Int(b.strideY), width: Int(b.width), height: Int(b.height))
+        }
         lock.lock()
+        decoded.append((Int(frame.width), Int(frame.height), marker))
         count += 1
         lastFrameAt = Date()
         let first = count == 1
@@ -405,6 +445,60 @@ final class LoopbackTests: LoopbackHarness {
         waitUntil(6, "host idle after silence") { rig.host.sessionPhase == .idle }
         print("METRIC loopback silent_client_release_s=\(String(format: "%.1f", Date().timeIntervalSince(t0)))")
         XCTAssertEqual(rig.clientRec.phase, .ended(.error), "client is told why")
+        XCTAssertEqual(rig.client.endMessage, EndMessage.clientSilent)
+    }
+
+    /// An error end carries the host's reason (a capture failure, say) to the client, as
+    /// one bounded line: "Session ended by an error" alone told the user nothing.
+    func testErrorEndCarriesTheReason() throws {
+        let rig = makeRig()
+        Thread.sleep(forTimeInterval: 0.2)
+        rig.client.connect()
+        waitUntil(5, "live") { rig.clientRec.phase == .live && rig.clientRec.counter.frames > 0 }
+        rig.host.endSession(reason: .error, message: "Screen capture\nstopped\u{7}" + String(repeating: "x", count: 500))
+        waitUntil(3, "client told") { rig.clientRec.phase == .ended(.error) }
+        let m = rig.client.endMessage
+        XCTAssertTrue(m.hasPrefix("Screen capture stopped x"), m)
+        XCTAssertEqual(m.count, EndMessage.maxLength)
+        XCTAssertFalse(m.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) })
+    }
+
+    /// Zoom detail end to end through the real encoder and decoder: SetViewport reaches the
+    /// host, ViewportApplied comes back, and every frame of the area arrives with its
+    /// marker readable; going back to the whole display drops the marker.
+    func testZoomDetailMarkerSurvivesTheCodec() throws {
+        let rig = makeRig()
+        rig.media.sendToClient = { [weak host = rig.host] m in host?.sendToClient(m) }
+        rig.client.connect()
+        waitUntil(5, "live") { rig.clientRec.phase == .live && rig.clientRec.counter.frames > 5 }
+        func features() -> FHHostFeatures? {
+            rig.clientRec.lock.withLock { rig.clientRec.messages.compactMap { if case .hostFeatures(let f)? = $0.kind { f } else { nil } }.last }
+        }
+        waitUntil(2, "features") { features() != nil }
+        XCTAssertTrue(features()!.viewport)
+
+        rig.client.send(Channel.viewport(generation: 9, rect: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), size: (960, 540)))
+        func applied() -> [FHViewportApplied] {
+            rig.clientRec.lock.withLock { rig.clientRec.messages.compactMap { if case .viewportApplied(let a)? = $0.kind { a } else { nil } } }
+        }
+        waitUntil(3, "applied") { applied().last?.generation == 9 }
+        XCTAssertEqual(applied().last?.widthPx, 960)
+        waitUntil(5, "area frames") { rig.clientRec.counter.lock.withLock { rig.clientRec.counter.decoded.filter { $0.marker == 9 }.count } >= 20 }
+        let frames = rig.clientRec.counter.lock.withLock { rig.clientRec.counter.decoded }
+        let areaSized = frames.filter { $0.width == 960 && $0.height == 540 + ViewportMarker.stripRows }
+        XCTAssertGreaterThanOrEqual(areaSized.count, 20)
+        XCTAssertTrue(areaSized.allSatisfy { $0.marker == 9 }, "every frame of the area carries its marker: \(areaSized.map(\.marker))")
+        XCTAssertTrue(frames.filter { $0.width == 1920 }.allSatisfy { $0.marker == nil }, "whole frames carry none")
+
+        rig.client.send(Channel.wholeDisplay)
+        waitUntil(3, "whole applied") { applied().last?.generation == 0 }
+        let before = rig.clientRec.counter.lock.withLock { rig.clientRec.counter.decoded.count }
+        waitUntil(5, "whole frames") {
+            rig.clientRec.counter.lock.withLock { rig.clientRec.counter.decoded.dropFirst(before).filter { $0.width == 1920 }.count } >= 10
+        }
+        let after = rig.clientRec.counter.lock.withLock { Array(rig.clientRec.counter.decoded.dropFirst(before)) }
+        XCTAssertTrue(after.filter { $0.width == 1920 }.allSatisfy { $0.marker == nil })
+        rig.client.end()
     }
 
     /// The lock screen: HostStatus follows it during a session, and the Unlock button's

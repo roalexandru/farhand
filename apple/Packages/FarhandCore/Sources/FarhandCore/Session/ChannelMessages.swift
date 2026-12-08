@@ -118,9 +118,10 @@ public enum Channel {
         return c
     }
 
-    public static func end(_ reason: FHEndReason) -> FHChannelMessage {
+    public static func end(_ reason: FHEndReason, message: String = "") -> FHChannelMessage {
         var e = FHSessionEnd()
         e.reason = reason
+        e.message = message
         var c = FHChannelMessage()
         c.end = e
         return c
@@ -342,6 +343,11 @@ public enum ChannelValidator {
             guard !u.password.isEmpty, u.password.utf16.count <= ChannelLimits.maxUnlockUTF16 else { return nil }
         case .setPrivacyScreen(let p)?:
             guard isKnown(p.mode) else { return nil }
+        case .setViewport(let v)?:
+            guard v.generation <= 255 else { return nil }
+            if v.generation == 0 { var c = FHChannelMessage(); c.setViewport = FHSetViewport(); out = c; break }
+            guard ViewportGeometry.isValidArea(x: v.x, y: v.y, width: v.width, height: v.height),
+                  (64...8192).contains(v.widthPx), (64...8192).contains(v.heightPx) else { return nil }
         case .clipboard(let c)?:
             // A truncated clipboard would paste something the user never copied: drop it.
             guard ChannelLimits.clipboardFits(c.text) else { return nil }

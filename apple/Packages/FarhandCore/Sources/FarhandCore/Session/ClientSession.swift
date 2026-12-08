@@ -152,6 +152,17 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         queue.async { self.teardown(sendEnd: true, phase: .ended(.user), end: .user) }
     }
 
+    /// Why the host ended the session, in its words (`SessionEnd.message`, sanitized);
+    /// empty if it didn't say. Set before the `.ended` phase is reported.
+    public var endMessage: String { endMessageLock.withLock { endMessage_ } }
+    private var endMessage_ = ""
+    private let endMessageLock = NSLock()
+
+    private func noteEndMessage(_ e: FHSessionEnd) {
+        let m = EndMessage.sanitized(e.message)
+        endMessageLock.withLock { endMessage_ = m }
+    }
+
     private func teardown(sendEnd: Bool, phase newPhase: ClientPhase, end: TelemetryEndReason) {
         reportQuality(end)
         answerTimer?.cancel()
@@ -566,6 +577,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
             }
             fail(Self.describe(r), code: Self.errorCode(r), end: r.reason == .notPaired ? .revoked : .error)
         case .end(let e)?:
+            noteEndMessage(e)
             teardown(sendEnd: false, phase: .ended(e.reason), end: TelemetryEndReason(remote: e.reason))
         default:
             break
@@ -729,6 +741,7 @@ extension ClientSession: PeerSessionDelegate {
         guard session === peerSession else { return }
         switch message.kind {
         case .end(let e)?:
+            noteEndMessage(e)
             teardown(sendEnd: false, phase: .ended(e.reason), end: TelemetryEndReason(remote: e.reason))
             return
         case .display(let d)?:

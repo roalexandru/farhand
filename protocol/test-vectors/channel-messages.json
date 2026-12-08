@@ -394,8 +394,290 @@
           "privacyScreen": true
         }
       }
+    },
+    {
+      "name": "set_viewport",
+      "note": "fh-r; zoom detail: stream this area of the display at 1920x540 (HostFeatures.viewport)",
+      "hex": "ca011c0807150000803e1d0000003f250000003f2d0000803e30800f389c04",
+      "json": {
+        "setViewport": {
+          "generation": 7,
+          "x": 0.25,
+          "y": 0.5,
+          "width": 0.5,
+          "height": 0.25,
+          "widthPx": 1920,
+          "heightPx": 540
+        }
+      }
+    },
+    {
+      "name": "set_viewport_whole",
+      "note": "fh-r; back to the whole display: generation 0, empty body",
+      "hex": "ca0100",
+      "json": {
+        "setViewport": {}
+      }
+    },
+    {
+      "name": "viewport_applied",
+      "note": "host -> client: frames of generation 7 are 1600x466 (450 rows of the area, then the 16-row marker)",
+      "hex": "9a021c0807150000803e1d0000003f250000003f2d0000803e30c00c38c203",
+      "json": {
+        "viewportApplied": {
+          "generation": 7,
+          "x": 0.25,
+          "y": 0.5,
+          "width": 0.5,
+          "height": 0.25,
+          "widthPx": 1600,
+          "heightPx": 450
+        }
+      }
+    },
+    {
+      "name": "viewport_applied_refused",
+      "note": "host -> client: whole display, and don't ask again this session",
+      "hex": "9a02024001",
+      "json": {
+        "viewportApplied": {
+          "refused": true
+        }
+      }
+    },
+    {
+      "name": "host_features_viewport",
+      "note": "host -> client: also accepts SetViewport",
+      "hex": "92020e0801100118012001280130013801",
+      "json": {
+        "hostFeatures": {
+          "files": true,
+          "displaySelect": true,
+          "resolution": true,
+          "clipboardSync": true,
+          "unlock": true,
+          "privacyScreen": true,
+          "viewport": true
+        }
+      }
     }
   ],
+  "viewport_marker": {
+    "stripRows": 16,
+    "cellWidth": 32,
+    "cells": 20,
+    "sync": [
+      1,
+      0,
+      1,
+      0
+    ],
+    "note": "the last stripRows rows of an area frame; cell i spans x = i*cellWidth ..< (i+1)*cellWidth; 1 = white (luma >= 50%), 0 = black; read each cell at its centre",
+    "cases": [
+      {
+        "generation": 1,
+        "cells": [
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0
+        ]
+      },
+      {
+        "generation": 7,
+        "cells": [
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "generation": 128,
+        "cells": [
+          1,
+          0,
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "generation": 170,
+        "cells": [
+          1,
+          0,
+          1,
+          0,
+          1,
+          0,
+          1,
+          0,
+          1,
+          0,
+          1,
+          0,
+          0,
+          1,
+          0,
+          1,
+          0,
+          1,
+          0,
+          1
+        ]
+      },
+      {
+        "generation": 255,
+        "cells": [
+          1,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "invalid": [
+      {
+        "cells": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "why": "no sync (a black strip)"
+      },
+      {
+        "cells": [
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          0,
+          1
+        ],
+        "why": "the last bit equals its inverted copy"
+      },
+      {
+        "cells": [
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "why": "generation 0 is never marked"
+      }
+    ]
+  },
   "seq_newer": {
     "rule": "a is newer than b iff ((a - b) mod 2^32) is in [1, 2^31)",
     "cases": [
