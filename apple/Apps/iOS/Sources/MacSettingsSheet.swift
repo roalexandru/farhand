@@ -134,8 +134,9 @@ struct MacSettingsSheet: View {
                 }
 
                 Section {
-                    LabeledContent("Device ID", value: PendingPairing.fingerprint(deviceID: hostID))
-                        .font(.system(.body, design: .monospaced))
+                    LabeledContent("Device ID") {
+                        Text(PendingPairing.fingerprint(deviceID: hostID)).monospaced()
+                    }
                     LabeledContent("Paired", value: row.peer.pairedAt.formatted(date: .abbreviated, time: .omitted))
                     Button("Forget Mac", role: .destructive) { confirmForget = true }
                         .accessibilityIdentifier("forget-mac")
