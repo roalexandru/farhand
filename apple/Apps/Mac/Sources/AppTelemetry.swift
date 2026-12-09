@@ -12,6 +12,8 @@ enum AppTelemetry {
     static let relaunchPendingKey = "telemetry.relaunchPending"
 
     static func start(api: APIClient, existingInstall: Bool) {
+        // Debug builds register as "dev" (AppVersion), so the Worker files what they send
+        // under the dev channel, apart from users' numbers.
         let client = TelemetryClient(app: .current(platform: .mac), transport: api)
         Telemetry.configure(client)
         let launch = TelemetryInstall.registerLaunch(existingInstall: existingInstall)

@@ -3,13 +3,25 @@ import Foundation
 
 /// The version a device reports to the Worker when it registers or pairs.
 public enum AppVersion {
-    /// The app's marketing version, or "test" outside a Farhand app bundle (`swift test`, xctest),
-    /// so test runs against a real Worker never count as users (the Worker leaves "test"
-    /// devices out of product analytics).
+    /// The app's marketing version; "test" outside a Farhand app bundle (`swift test`, xctest)
+    /// and "dev" in a Debug build, so neither counts as a user: the Worker leaves both out
+    /// of product analytics, like any version that was never published, and files their
+    /// telemetry under its dev channel.
     public static var current: String { forBundle(.main) }
 
-    static func forBundle(_ bundle: Bundle) -> String {
+    /// Compiled as a Debug build (simulator and device installs from Xcode). Published
+    /// builds (Developer ID, TestFlight, App Store) are Release.
+    public static let isDebugBuild: Bool = {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }()
+
+    static func forBundle(_ bundle: Bundle, debugBuild: Bool = isDebugBuild) -> String {
         guard bundle.bundleIdentifier?.hasPrefix("ai.pmnotes.farhand.") == true else { return "test" }
+        if debugBuild { return "dev" }
         return bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 }

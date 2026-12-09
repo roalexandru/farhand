@@ -18,7 +18,7 @@ import { MAX_SESSION_MARKS, MIN_WINDOW_TOKEN_BYTES, OFFER_COUNT_BURST, WINDOW_HE
 import { PeerMessageBodySchema, SignedPeerMessageSchema } from "../src/gen/farhand/v1/peer_pb";
 import { KickReason, SignalingFrameSchema } from "../src/gen/farhand/v1/signaling_pb";
 import { b64url } from "../src/crypto";
-import { api, connect, loggedIn, mustConnect, pairDevices, randomIp, raw, type TestDevice } from "./helpers";
+import { api, connect, loggedIn, login, mustConnect, newDevice, pairDevices, randomIp, raw, type TestDevice } from "./helpers";
 
 const E = env as unknown as Env;
 const DB = E.DB;
@@ -430,25 +430,25 @@ describe("W9 and W3: telemetry a device can't backdate, inflate or use to mint r
   });
 
   it("keeps versions in error and diagnostic keys to released ones once a release list exists", async () => {
-    const d = await loggedIn("Mac", "PLATFORM_MACOS");
     const day = utcDay(Date.now());
     const tag = Math.floor(Math.random() * 1000);
     const released = `6.${tag}.0`;
     await E.UPDATES!.put("downloads/releases.json", JSON.stringify({ releases: [{ version: released, dmg: "Farhand.dmg" }] }));
     resetAnalyticsCaches();
+    const d = await login(Object.assign(await newDevice("Mac", "PLATFORM_MACOS"), { appVersion: released }));
     const send = (version: string) => api("/telemetry", { method: "POST", body: JSON.stringify({ app: { ...APP, version }, events: [{ name: "error", ts: Date.now(), s: { code: "ice_failed" }, n: {} }] }) }, d.token);
-    const other0 = await value("error", "ice_failed|mac|other", day);
     const rows = async () => (await DB.prepare(`SELECT COUNT(*) AS n FROM daily_counters WHERE metric IN ('error', 'diagnostic')`).first<{ n: number }>())!.n;
     expect((await send(released)).status).toBe(202);
     const rows0 = await rows();
-    for (let i = 0; i < 12; i++) expect((await send(`5.${tag}.${i}`)).status).toBe(202); // still accepted, as before
+    // Never published (a local build) or not a version at all: accepted, and dropped
+    // entirely, so neither development nor junk mints rows.
+    for (let i = 0; i < 12; i++) expect((await send(`5.${tag}.${i}`)).status).toBe(202);
     expect((await send(`${"9".repeat(40)}.0.0`)).status).toBe(202);
     expect(await value("error", `ice_failed|mac|${released}`, day)).toBe(1);
-    expect((await value("error", "ice_failed|mac|other", day)) - other0).toBe(13);
     const diag = await api("/telemetry/diagnostics", { method: "POST", body: JSON.stringify({ app: { ...APP, version: `5.${tag}.77` }, kind: "crash" }) }, d.token);
     expect(diag.status).toBe(202);
     expect(await value("diagnostic", `crash|mac|5.${tag}.77`, day)).toBe(0);
-    expect((await rows()) - rows0).toBeLessThanOrEqual(2); // error|other and diagnostic|other, at most
+    expect((await rows()) - rows0).toBe(0);
     await E.UPDATES!.delete("downloads/releases.json");
     resetAnalyticsCaches();
   });

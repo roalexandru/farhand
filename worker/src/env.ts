@@ -25,6 +25,9 @@ export interface Env {
   // ---- Telemetry (docs/telemetry.md). All optional: without them the Worker still works. ----
   /** Analytics Engine dataset farhand_events (product analytics). Layout: src/analytics.ts. */
   EVENTS?: AnalyticsEngineDataset;
+  /** Telemetry from builds that aren't users' (Debug, test runs, never published): kept
+   * apart so telemetry can be tested without touching product numbers. */
+  EVENTS_DEV?: AnalyticsEngineDataset;
   /** HMAC key for the pseudonymous analytics id (wrangler secret). Without it no per-device product data is written. */
   TELEMETRY_SALT?: string;
   /** Cloudflare Access team domain (e.g. "farhand.cloudflareaccess.com") and the /admin application's AUD tag. Both empty = /admin is a 404. */

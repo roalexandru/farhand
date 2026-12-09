@@ -7,7 +7,7 @@ import spec from "../../protocol/telemetry/events.json";
 import type { Env } from "./env";
 import { HttpError, json, readJsonValue } from "./http";
 import {
-  BASE_BLOBS, aidFor, baseBlobs, bumpCounters, invalidateCtx, releasedVersion, utcDay, writePoint,
+  BASE_BLOBS, aidFor, baseBlobs, bumpCounters, invalidateCtx, isUserBuild, productCtx, releasedVersion, utcDay, writePoint,
   type CounterInc, type GeoMeta, type ReqMeta,
 } from "./analytics";
 
@@ -220,6 +220,19 @@ async function setOptOut(db: D1Database, deviceId: string, out: boolean) {
   invalidateCtx(deviceId);
 }
 
+/** Dev-channel daily counters: the same rows under "dev:<metric>", which no product
+ * number reads. */
+function devCounters(incs: CounterInc[]): CounterInc[] {
+  return incs.map((i) => ({ ...i, metric: `dev:${i.metric}` }));
+}
+
+/** The batch says a user's build and the device registered as one (isUserBuild). */
+async function fromUserBuild(env: Env, me: string, version: string, now: number): Promise<boolean> {
+  if (!(await isUserBuild(env, version, now))) return false;
+  const ctx = await productCtx(env, me, now);
+  return !ctx?.test;
+}
+
 /** POST /api/v1/telemetry */
 export async function handleBatch(env: Env, req: Request, me: string, meta: ReqMeta, now = Date.now()): Promise<Response> {
   const body = await readJsonValue(req, LIMITS.max_body_bytes);
@@ -244,10 +257,19 @@ export async function handleBatch(env: Env, req: Request, me: string, meta: ReqM
     return json({ accepted: optOutEvents.length, rejected: 0 }, 202);
   }
 
-  const keyed = { ...app, version: await releasedVersion(env, app.version, now) };
-  const counters = valid.flatMap((e) => countersFor(e, keyed, now));
   const aid = await aidFor(env, me);
   const geo: GeoMeta = { country: meta.country, region: meta.region, asn: meta.asn, asOrg: meta.asOrg, colo: meta.colo };
+
+  // A test run, Debug build or never-published version: the dev channel, so telemetry can
+  // be tried without development showing up as users.
+  if (!(await fromUserBuild(env, me, app.version, now))) {
+    if (aid) for (const e of valid) if (e.name !== "telemetry_opt_out") writePoint(env, clientPoint(e, app, aid, geo), "dev");
+    await bumpCounters(env.DB, devCounters(valid.flatMap((e) => countersFor(e, { ...app, version: "dev" }, now))));
+    return json({ accepted: valid.length, rejected }, 202);
+  }
+
+  const keyed = { ...app, version: await releasedVersion(env, app.version, now) };
+  const counters = valid.flatMap((e) => countersFor(e, keyed, now));
   if (aid) for (const e of valid) if (e.name !== "telemetry_opt_out") writePoint(env, clientPoint(e, app, aid, geo));
   await bumpCounters(env.DB, counters);
   try {
@@ -298,6 +320,11 @@ export async function handleDiagnostics(env: Env, req: Request, me: string, now 
     f[k] = stripUserPaths(v);
   }
   if (await optedOut(env.DB, me)) return new Response(null, { status: 202 });
+  if (!(await fromUserBuild(env, me, app.version, now))) {
+    // Dev channel: counted, not kept with users' crash reports.
+    await bumpCounters(env.DB, devCounters([{ day: utcDay(now), metric: "diagnostic", key: `${body.kind}|${app.platform}|dev`, value: 1 }]));
+    return new Response(null, { status: 202 });
+  }
   const aid = (await aidFor(env, me)) ?? "";
   await env.DB.prepare(
     `INSERT INTO crash_reports (ts, aid, platform, version, build, os, kind, exception_type, exception_code, signal, termination_reason, frames)

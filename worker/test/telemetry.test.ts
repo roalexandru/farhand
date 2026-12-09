@@ -342,9 +342,9 @@ describe("device_days", () => {
     expect((await DB.prepare(`SELECT country FROM devices WHERE id = ?1`).bind(d.id).first<{ country: string }>())?.country).toBe("DE");
   });
 
-  it("leaves test-run devices (app_version \"test\") out of every product number", async () => {
+  it.each(["test", "dev"])("leaves %s devices (test runs, Debug builds) out of every product number", async (version) => {
     const pts = tapPoints();
-    const host = await login(Object.assign(await newDevice("xctest Mac", "PLATFORM_MACOS"), { appVersion: "test" }));
+    const host = await login(Object.assign(await newDevice("xctest Mac", "PLATFORM_MACOS"), { appVersion: version }));
     const regBefore = await counterValue("device_registered", "mac");
     const call = () => worker.fetch(new Request("https://farhand.test/api/v1/hosts", {
       headers: { Authorization: `Bearer ${host.token}`, "CF-Connecting-IP": randomIp() }, cf: { country: "DE" },
@@ -472,5 +472,45 @@ describe("server-side product events", () => {
     expect(pts.find((p) => p.blobs?.[0] === "auth")?.blobs?.slice(9)).toEqual(["ok", "token"]);
     await api("/ice", {}, d.token);
     expect(pts.find((p) => p.blobs?.[0] === "ice_request")?.blobs?.slice(9)).toEqual(["stun", "0"]);
+  });
+
+  it("leaves builds of a version never published out, once a release list exists", async () => {
+    const tag = Math.floor(Math.random() * 1000);
+    const released = `7.${tag}.0`;
+    await E.UPDATES!.put("downloads/releases.json", JSON.stringify({ releases: [{ version: released, dmg: "Farhand.dmg" }] }));
+    resetAnalyticsCaches();
+    try {
+      const regBefore = await counterValue("device_registered", "mac");
+      const launches = await counterValue("launch", "mac");
+      const local = await login(Object.assign(await newDevice("Local build", "PLATFORM_MACOS"), { appVersion: `7.${tag}.1` }));
+      const user = await login(Object.assign(await newDevice("Released", "PLATFORM_MACOS"), { appVersion: released }));
+      expect(await counterValue("device_registered", "mac")).toBe(regBefore + 1);
+      for (const d of [local, user]) expect((await api("/hosts", {}, d.token)).status).toBe(200);
+      expect(await DB.prepare(`SELECT 1 FROM device_days WHERE aid = ?1`).bind(await aidFor(E, local.id)).first()).toBeNull();
+      expect(await DB.prepare(`SELECT 1 FROM device_days WHERE aid = ?1`).bind(await aidFor(E, user.id)).first()).not.toBeNull();
+      // Telemetry: the local build's goes to the dev channel (dataset farhand_events_dev,
+      // "dev:" counters), even claiming a released version; users' numbers don't move.
+      const channels: string[] = [];
+      setEventTap((_p, channel) => channels.push(channel));
+      const devLaunches = await counterValue("dev:launch", "mac");
+      const res = await post(local, { app: { ...APP, version: `7.${tag}.1` }, events: [sampleOf("app_launch")] });
+      expect(res.status).toBe(202);
+      expect(await res.json()).toEqual({ accepted: 1, rejected: 0 });
+      await post(local, { app: { ...APP, version: released }, events: [sampleOf("app_launch")] });
+      expect(await counterValue("launch", "mac")).toBe(launches);
+      expect(await counterValue("dev:launch", "mac")).toBe(devLaunches + 2);
+      expect(channels).toEqual(["dev", "dev"]);
+      setEventTap(null);
+      await post(user, { app: { ...APP, version: released }, events: [sampleOf("app_launch")] });
+      expect(await counterValue("launch", "mac")).toBe(launches + 1);
+      const marker = `local-${crypto.randomUUID()}`.slice(0, 60);
+      expect((await post(local, { app: { ...APP, version: `7.${tag}.1` }, kind: "crash", exception_type: marker }, "/telemetry/diagnostics")).status).toBe(202);
+      expect(await DB.prepare(`SELECT 1 FROM crash_reports WHERE exception_type = ?1`).bind(marker).first()).toBeNull();
+      expect(await counterValue("dev:diagnostic", "crash|mac|dev")).toBeGreaterThan(0);
+    } finally {
+      setEventTap(null);
+      await E.UPDATES!.delete("downloads/releases.json");
+      resetAnalyticsCaches();
+    }
   });
 });

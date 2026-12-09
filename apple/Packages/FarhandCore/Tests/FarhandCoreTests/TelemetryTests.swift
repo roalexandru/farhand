@@ -460,4 +460,17 @@ final class AppVersionTests: XCTestCase {
         XCTAssertEqual(AppVersion.current, "test")
         XCTAssertEqual(AppVersion.forBundle(Bundle(for: AppVersionTests.self)), "test")
     }
+
+    /// A Farhand app reports its version when published (Release) and "dev" when built for
+    /// development (Debug), so Xcode installs never count as users.
+    func testDebugBuildsReportDev() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AppVersion-\(UUID().uuidString).bundle")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let info: [String: Any] = ["CFBundleIdentifier": "ai.pmnotes.farhand.ios", "CFBundleShortVersionString": "0.1.17", "CFBundlePackageType": "BNDL"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: dir.appendingPathComponent("Contents/Info.plist"))
+        let bundle = try XCTUnwrap(Bundle(url: dir))
+        XCTAssertEqual(AppVersion.forBundle(bundle, debugBuild: false), "0.1.17")
+        XCTAssertEqual(AppVersion.forBundle(bundle, debugBuild: true), "dev")
+    }
 }

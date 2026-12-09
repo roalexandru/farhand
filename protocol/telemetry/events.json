@@ -256,7 +256,8 @@
           "terminal_failed",
           "update_failed",
           "other",
-          "capture_restarted"
+          "capture_restarted",
+          "host_busy"
         ]
       },
       "numbers": {}

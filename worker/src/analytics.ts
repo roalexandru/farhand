@@ -4,7 +4,9 @@
 //
 // Devices that opted out (devices.telemetry_opt_out = 1) get no Analytics Engine points and
 // no device_days rows. Anonymous daily_counters (no ids) are still bumped for them.
-// Test-run devices (app_version "test") get neither: they are not users.
+// Devices that aren't users' builds get neither: test runs (app_version "test"), Debug
+// builds ("dev") and any version that was never published (isUserBuild). Their telemetry
+// goes to the dev channel instead: dataset farhand_events_dev and "dev:" counters.
 import type { Env } from "./env";
 import { hex, utf8 } from "./crypto";
 import { Platform } from "./gen/farhand/v1/common_pb";
@@ -83,7 +85,8 @@ export interface ProductCtx {
   aid: string;
   /** No identified product analytics: the device opted out, or it's a test run (see `test`). */
   optOut: boolean;
-  /** Registered by a test run (app_version "test"): left out of every product number. */
+  /** Not a user's build (a test run, a Debug build, a version never published; see
+   * isUserBuild): left out of every product number. */
   test?: boolean;
   platform: string;
   version: string;
@@ -141,7 +144,7 @@ export async function productCtx(env: Env, deviceId: string, now = Date.now()): 
     const row = await env.DB.prepare(`SELECT platform, app_version, os, telemetry_opt_out FROM devices WHERE id = ?1`)
       .bind(deviceId).first<CtxRow>();
     if (row) {
-      const test = isTestVersion(row.app_version);
+      const test = !(await isUserBuild(env, row.app_version, now));
       ctx = { aid, optOut: !!row.telemetry_opt_out || test, test, platform: platformName(row.platform), version: row.app_version, os: row.os };
     }
   }
@@ -150,9 +153,22 @@ export async function productCtx(env: Env, deviceId: string, now = Date.now()): 
   return ctx;
 }
 
-/** Test runs (`swift test`, xctest) register with app_version "test" (AppVersion.swift). */
+/** Test runs (`swift test`, xctest) register with app_version "test", Debug builds with
+ * "dev" (AppVersion.swift). */
 export function isTestVersion(v: string): boolean {
-  return v === "test";
+  return v === "test" || v === "dev";
+}
+
+/**
+ * Whether `version` is a build people use: a plausible version that is in the published
+ * release list (downloads/releases.json; iPhone releases share the Mac's version numbers).
+ * Test runs, Debug builds, local builds of a version never published and anything
+ * malformed are not. Without a readable list every plausible version counts.
+ */
+export async function isUserBuild(env: Env, version: string, now = Date.now()): Promise<boolean> {
+  if (isTestVersion(version) || !APP_VERSION_RE.test(version)) return false;
+  const set = await releasedSet(env, now);
+  return !set || set.has(version);
 }
 
 /** Forget a device's cached context (after a preference change). */
@@ -161,17 +177,19 @@ export function invalidateCtx(deviceId: string) {
 }
 
 // ---- Analytics Engine ----
-type Tap = (p: AnalyticsEngineDataPoint) => void;
+/** Which dataset a point goes to: users' builds, or the dev channel (isUserBuild). */
+export type Channel = "user" | "dev";
+type Tap = (p: AnalyticsEngineDataPoint, channel: Channel) => void;
 let tap: Tap | null = null;
 /** Test hook: observe every data point written in this isolate. */
 export function setEventTap(t: Tap | null) {
   tap = t;
 }
 
-export function writePoint(env: Env, point: AnalyticsEngineDataPoint) {
+export function writePoint(env: Env, point: AnalyticsEngineDataPoint, channel: Channel = "user") {
   try {
-    tap?.(point);
-    env.EVENTS?.writeDataPoint(point);
+    tap?.(point, channel);
+    (channel === "dev" ? env.EVENTS_DEV : env.EVENTS)?.writeDataPoint(point);
   } catch (e) {
     console.error("analytics write failed", e);
   }
@@ -252,6 +270,12 @@ let releases: { at: number; versions: Set<string> | null } | null = null;
  */
 export async function releasedVersion(env: Env, version: string, now = Date.now()): Promise<string> {
   if (!APP_VERSION_RE.test(version)) return "other";
+  const set = await releasedSet(env, now);
+  return !set || set.has(version) ? version : "other";
+}
+
+/** The published versions (cached 10 minutes), or null when no list is readable. */
+async function releasedSet(env: Env, now: number): Promise<Set<string> | null> {
   if (!releases || now - releases.at > RELEASES_TTL_MS) {
     let versions: Set<string> | null = null;
     try {
@@ -263,7 +287,7 @@ export async function releasedVersion(env: Env, version: string, now = Date.now(
     }
     releases = { at: now, versions };
   }
-  return !releases.versions || releases.versions.has(version) ? version : "other";
+  return releases.versions;
 }
 
 // ---- device_days ----

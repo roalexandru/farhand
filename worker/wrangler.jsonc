@@ -29,7 +29,12 @@
   // Product analytics events (docs/telemetry.md; layout in src/analytics.ts). Created on first write.
   // Analytics Engine: raw events for SQL (layout in src/analytics.ts). Enabled on the account
   // 2026-11-27; the dataset is created on first write.
-  "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "farhand_events" }],
+  // EVENTS_DEV: the same layout for Debug, test-run and never-published builds (the dev
+  // channel, isUserBuild), so telemetry can be tried without touching product numbers.
+  "analytics_engine_datasets": [
+    { "binding": "EVENTS", "dataset": "farhand_events" },
+    { "binding": "EVENTS_DEV", "dataset": "farhand_events_dev" }
+  ],
   // Alert emails from the cron (src/alerts.ts). Needs Email Routing on the zone with a verified
   // destination address (a one-time dashboard step, docs/setup.md). Then uncomment and set the
   // ALERT_FROM / ALERT_TO vars below. Without the binding alerts are a no-op.

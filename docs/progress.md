@@ -3,6 +3,16 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Telemetry: published builds only, a dev channel, and "That Mac is busy" (2026-12-09)
+
+User request after the telemetry review (28 install IDs but 2–3 people: 22 iPhone IDs were Debug or simulator builds reporting 0.1.0, 26 Macs were "test" runs from 27 Nov): builds that weren't published or sent to TestFlight shouldn't pollute the numbers, but dev builds may report on a separate channel to test telemetry. Then: find bugs that are still active.
+
+- **Apps:** Debug builds report `app_version` "dev" (`AppVersion.isDebugBuild`). Published builds (Developer ID, TestFlight) are Release and unchanged.
+- **Worker:** `isUserBuild` (analytics.ts): "test", "dev", malformed versions and versions not in the published `releases.json` aren't users. Their devices get no device_days, no product Analytics Engine points and no product counters (device_registered, pair, sessions). Their telemetry goes to the **dev channel**: dataset `farhand_events_dev` (binding `EVENTS_DEV`, same layout) and `dev:<metric>` daily counters with the version as `dev`; their crash reports are counted (`dev:diagnostic`), not stored. Before, unpublished versions were counted under `other`. Devices still register, pair and connect; the security log still records them. Without a readable release list every plausible version counts, as before. Rows already stored are unchanged.
+- **Bug: "That Mac is busy."** The iPhone's metrics showed 9 failures with that text since 27 Nov, the last at 18:54 today, each right after the app came back from the background, followed by a successful automatic retry 2 s later. The only "busy" a host sends is its offer throttle (at least 1 s apart, 6 a minute): the restart and the new connection landed too close together. The client now waits 1.5 s and tries again (twice at most) before failing, shows the host's reason if it still fails ("Too many connection attempts…"), and reports it as `host_busy` (new error code, appended to events.json) instead of `other`, which is where the unexplained iOS `other` errors came from.
+- **Checked, not a bug:** capture stopping on every lock, unlock and display wake (`-3815`, 5 times today on this Mac) restarts in 0.3–0.6 s and keeps zoom detail (the client asks for its area again). Still counted as `capture_restarted`.
+- **Tests:** Worker 173/173 (dev and test devices left out; a never-published build's telemetry lands on the dev channel and its crash report isn't stored; the version-key test expects unpublished versions off the user rows). `AppVersionTests.testDebugBuildsReportDev`, `LoopbackTests.testBusyHostIsRetried` (a second connection inside the host's 1 s goes live after one retry), `testBusyRejectSaysWhy`.
+
 ## Release 0.1.17 (2026-12-09)
 
 - **Released:** Mac 0.1.17 (104) from cf64836: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.17.dmg`. iOS 0.1.17 uploaded with `scripts/release-ios.sh` (TestFlight Internal after processing). Worker deployed earlier the same day from c93d9f4 (version 72cf545a, 171/171 tests, smoke test passed; only regenerated protobuf code changed).

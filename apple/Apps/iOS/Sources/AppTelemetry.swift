@@ -11,6 +11,8 @@ enum AppTelemetry {
     private static var diagnostics: TelemetryDiagnosticsSubscriber?
 
     static func start(api: APIClient, existingInstall: Bool) {
+        // Debug builds register as "dev" (AppVersion), so the Worker files what they send
+        // under the dev channel, apart from users' numbers.
         let platform: TelemetryPlatform = UIDevice.current.userInterfaceIdiom == .pad ? .ipados : .ios
         let client = TelemetryClient(app: .current(platform: platform), transport: api)
         Telemetry.configure(client)

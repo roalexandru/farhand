@@ -82,6 +82,11 @@ public final class ClientSession: NSObject, @unchecked Sendable {
     /// When the last offer (new or restart) went out: the host refuses offers from one
     /// peer closer than 1 s apart (F-29).
     private var lastOfferSentAt: Date?
+    /// "Busy" rejects retried since the last answer (`retryAfterBusy`).
+    private var busyRetries = 0
+    /// Retries of a "busy" reject before it fails, and the wait before each.
+    static let busyRetryLimit = 2
+    static var busyRetryDelay: TimeInterval = 1.5
     /// When the host answered the current ICE restart; nil until it does.
     private var restartAnsweredAt: Date?
     private var linkFailed = false
@@ -342,6 +347,21 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         return old != new
     }
 
+    /// The Mac refused this offer as too soon: a new connection after `busyRetryDelay`,
+    /// keeping the phase (and the frozen frame while reconnecting) (queue).
+    private func retryAfterBusy(_ message: String) {
+        log.info("host busy (\(message, privacy: .public)); trying again")
+        answerTimer?.cancel()
+        restarting = false
+        peerSession?.close()
+        peerSession = nil
+        transfer?.close()
+        transfer = nil
+        pendingLocalCandidates.removeAll()
+        sessionID = Data.random(16).hex
+        queue.asyncAfter(deadline: .now() + Self.busyRetryDelay) { [weak self] in self?.tryOffer() }
+    }
+
     /// Starts over on a new connection while staying in `.reconnecting` (the frozen frame
     /// stays up). A new session id keeps the host's end of its half-made session from ending
     /// this one (queue).
@@ -546,6 +566,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         switch body.kind {
         case .answer(let a)?:
             guard let ps = peerSession else { return }
+            busyRetries = 0
             if timings.answerReceived == nil {
                 timings.answerReceived = Date()
                 answerTimer?.cancel()
@@ -574,6 +595,13 @@ public final class ClientSession: NSObject, @unchecked Sendable {
             // The paired-Macs list marks it "No longer paired" (F-34).
             if r.reason == .notPaired {
                 NotificationCenter.default.post(name: Self.hostSaidNotPaired, object: nil, userInfo: [Self.hostIDKey: host.deviceID])
+            }
+            // "Busy" is the Mac's offer throttle (at least 1 s apart, 6 a minute): coming
+            // back from the background, a restart and a new connection can land too close
+            // together. Try again shortly instead of failing (2026-12-09: 9 such failures).
+            if r.reason == .busy, busyRetries < Self.busyRetryLimit {
+                busyRetries += 1
+                return retryAfterBusy(r.message)
             }
             fail(Self.describe(r), code: Self.errorCode(r), end: r.reason == .notPaired ? .revoked : .error)
         case .end(let e)?:
@@ -604,6 +632,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         switch r.reason {
         case .notPaired: .authFailed
         case .permissionsMissing: .permissionMissing
+        case .busy: .hostBusy
         default: .other
         }
     }
@@ -613,7 +642,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         case .notPaired: "This device is no longer paired. Pair again from the Mac."
         case .hostPaused: "Hosting is paused on that Mac."
         case .permissionsMissing: "That Mac needs Screen Recording and Accessibility permission."
-        case .busy: "That Mac is busy."
+        case .busy: r.message.isEmpty ? "That Mac is busy." : r.message
         default: r.message.isEmpty ? "The Mac refused the connection." : r.message
         }
     }

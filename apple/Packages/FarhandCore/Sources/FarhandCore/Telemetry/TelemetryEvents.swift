@@ -178,6 +178,9 @@ public enum TelemetryErrorCode: String, CaseIterable, Codable, Sendable {
     case other
     /// Capture stopped mid-session (display slept, locked or changed) and was restarted.
     case captureRestarted = "capture_restarted"
+    /// The Mac refused a connection attempt as too soon after the last (its offer throttle),
+    /// after the client's own retries.
+    case hostBusy = "host_busy"
 }
 
 public enum TelemetryDiagnosticKind: String, CaseIterable, Codable, Sendable {

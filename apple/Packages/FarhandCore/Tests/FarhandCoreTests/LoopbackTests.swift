@@ -238,6 +238,8 @@ class LoopbackHarness: XCTestCase {
         let clientRec: ClientRecorder
         let hostTrust: TrustStore
         var hostIdentity: DeviceIdentity?
+        var clientIdentity: DeviceIdentity?
+        var hostPeer: TrustedPeer?
     }
 
     func tempTrust() -> TrustStore {
@@ -267,7 +269,8 @@ class LoopbackHarness: XCTestCase {
         clientRec.session = client
         client.delegate = clientRec
         client.delegateQueue = DispatchQueue(label: "client.delegate")
-        let rig = Rig(room: room, host: host, client: client, media: media, hostRec: hostRec, clientRec: clientRec, hostTrust: hostTrust, hostIdentity: hostID)
+        let rig = Rig(room: room, host: host, client: client, media: media, hostRec: hostRec, clientRec: clientRec, hostTrust: hostTrust,
+                      hostIdentity: hostID, clientIdentity: clientID, hostPeer: hostPeer)
         lastRig = rig
         return rig
     }
@@ -527,6 +530,36 @@ final class LoopbackTests: LoopbackHarness {
         waitUntil(3, "unlocked status") { statuses().last?.screenLocked == false }
         XCTAssertEqual(statuses().count, 3, "a status goes out only when it changes")
         rig.client.end()
+    }
+
+    /// Two connection attempts closer than the host's 1 s minimum (coming back from the
+    /// background did this): the host refuses the second as busy, and the client tries
+    /// again instead of failing with "That Mac is busy." (9 such failures, 2026-12-09).
+    func testBusyHostIsRetried() throws {
+        let rig = makeRig()
+        Thread.sleep(forTimeInterval: 0.2)
+        rig.client.connect()
+        waitUntil(3, "first live") { rig.clientRec.phase == .live }
+        let second = ClientSession(host: rig.hostPeer!, identity: rig.clientIdentity!,
+                                   transport: rig.room.endpoint(deviceID: rig.clientIdentity!.deviceID, name: "Client"),
+                                   iceProvider: { IceConfig(servers: [], forceRelay: false) })
+        let rec = ClientRecorder()
+        rec.session = second
+        second.delegate = rec
+        second.delegateQueue = DispatchQueue(label: "second.delegate")
+        second.connect()
+        waitUntil(8, "second live after the busy retry") { rec.phase == .live }
+        XCTAssertFalse(rec.phases.contains { if case .failed = $0 { return true }; return false }, "\(rec.phases)")
+        second.end()
+    }
+
+    func testBusyRejectSaysWhy() {
+        var r = FHSessionReject()
+        r.reason = .busy
+        XCTAssertEqual(ClientSession.describe(r), "That Mac is busy.")
+        r.message = "Too many connection attempts. Try again in a minute."
+        XCTAssertEqual(ClientSession.describe(r), r.message)
+        XCTAssertEqual(ClientSession.errorCode(r), .hostBusy)
     }
 
     func testPausedHostRejects() throws {
