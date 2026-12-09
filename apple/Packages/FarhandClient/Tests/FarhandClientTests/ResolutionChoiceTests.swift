@@ -55,20 +55,22 @@ final class ResolutionChoiceTests: XCTestCase {
                                m(1280, 720), m(1024, 576)]
 
     func testFitOnALargeThreeTimesScreenMatchesItsPixels() {
-        // An open iPhone Duo (3x): its width in points with 2 pixels per point would be
-        // enlarged 1.5 times on the phone. Fit aims for 1.5 times the width instead.
-        let duo = CGSize(width: 1100, height: 860)
-        XCTAssertEqual(ResolutionChoice.fitTargetWidth(for: duo, scale: 3), 1650)
-        XCTAssertEqual(ResolutionChoice.bestFit(studio, for: duo, scale: 3), m(1600, 900))
-        XCTAssertEqual(ResolutionChoice.bestFit(studio, for: CGSize(width: 860, height: 1100), scale: 3), m(1600, 900), "held upright")
-        XCTAssertEqual(ResolutionChoice.fit.wanted(from: studio, fit: duo, scale: 3), m(1600, 900))
+        // An open iPhone Duo: 951×669 pt at 3x (the iOS 27.3 simulator's 2853×2007 px).
+        // Its width in points with 2 pixels per point would be enlarged 1.5 times; Fit
+        // aims for 1.5 times the width instead: 1280×720 = 2560 px on 2853.
+        let duo = CGSize(width: 951, height: 669)
+        XCTAssertEqual(ResolutionChoice.fitTargetWidth(for: duo, scale: 3), 1426.5)
+        XCTAssertEqual(ResolutionChoice.bestFit(studio, for: duo, scale: 3), m(1280, 720))
+        XCTAssertEqual(ResolutionChoice.bestFit(studio, for: CGSize(width: 669, height: 951), scale: 3), m(1280, 720), "held upright")
+        XCTAssertEqual(ResolutionChoice.bestFit(studio, for: CGSize(width: 951, height: 620), scale: 3), m(1280, 720), "less the safe areas")
+        XCTAssertEqual(ResolutionChoice.fit.wanted(from: studio, fit: duo, scale: 3), m(1280, 720))
         // The same size at 2x (an iPad) keeps its width in points.
         XCTAssertEqual(ResolutionChoice.bestFit(studio, for: duo, scale: 2), m(1024, 576))
         // A phone at 3x is unchanged: Mac text stays near the phone's own size.
-        XCTAssertEqual(ResolutionChoice.fitTargetWidth(for: CGSize(width: 874, height: 402), scale: 3), 1024)
+        XCTAssertEqual(ResolutionChoice.fitTargetWidth(for: CGSize(width: 956, height: 440), scale: 3), 1024)
         XCTAssertEqual(ResolutionChoice.bestFit(studio, for: CGSize(width: 874, height: 402), scale: 3), m(1024, 576))
-        // The Duo closed (outer screen, phone-sized) is a phone.
-        XCTAssertEqual(ResolutionChoice.bestFit(studio, for: CGSize(width: 932, height: 430), scale: 3), m(1024, 576))
+        // The Duo closed (outer screen, 678×466 pt) is a phone.
+        XCTAssertEqual(ResolutionChoice.bestFit(studio, for: CGSize(width: 678, height: 466), scale: 3), m(1024, 576))
     }
 
     func testExactModeOrSameSize() {

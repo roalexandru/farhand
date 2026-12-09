@@ -64,8 +64,9 @@ public enum ResolutionChoice: Equatable, Hashable, Sendable {
     public static let minFitWidth: CGFloat = 1024
 
     /// A screen at least this tall (short side, points) has room for a desktop drawn at
-    /// its own pixels: an iPad, an open iPhone Duo. Phones (at most ~440 pt) don't.
-    public static let largeScreenShortSide: CGFloat = 600
+    /// its own pixels: an iPad, an open iPhone Duo (951×669 pt at 3x; closed, 678×466).
+    /// Phones (at most ~440 pt) don't.
+    public static let largeScreenShortSide: CGFloat = 520
 
     /// The Mac width (points) Fit aims for. A phone gets a desktop as wide as its screen
     /// in points (never under `minFitWidth`), so Mac text is about the size of its own.

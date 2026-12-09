@@ -138,21 +138,21 @@ final class ClientToHostInputTests: XCTestCase {
         XCTAssertEqual(media.askedResolutions.last?.widthPt, 0, "zero size = the owner's own")
     }
 
-    /// Fit follows the screen: opening an iPhone Duo mid-session (phone-sized outer screen
-    /// to the large inner one) asks for the mode that fits the inner screen, once the size
-    /// has settled, not on every step (2026-12-09).
+    /// Fit follows the screen: when the view changes size mid-session (an iPhone Duo
+    /// opened or closed, a rotation, an iPad window resized) it asks for the mode that fits
+    /// the new size, once the size has settled, not on every step (2026-12-09).
     func testFitFollowsTheScreenWhenItChangesSize() throws {
         try start(platform: .ios)
-        model.layout(viewSize: CGSize(width: 874, height: 402), backingScale: 3)
+        model.layout(viewSize: CGSize(width: 1024, height: 768), backingScale: 2)   // 4:3 window
         try waitFor(5, "modes") { !self.model.resolutionModes.isEmpty }
         model.setResolution(.fit)
-        try waitFor(3, "phone fit") { self.media.askedResolutions.last?.widthPt == 1512 }
+        try waitFor(3, "first fit") { self.media.askedResolutions.last?.widthPt == 1024 }
         let asked = media.askedResolutions.count
-        model.layout(viewSize: CGSize(width: 1100, height: 860), backingScale: 3)   // opened
+        model.layout(viewSize: CGSize(width: 951, height: 669), backingScale: 3)    // open Duo
         pump(0.3)
         XCTAssertEqual(media.askedResolutions.count, asked, "waits for the size to settle")
-        try waitFor(3, "inner-screen fit") { self.media.askedResolutions.last?.widthPt == 1024 }
-        XCTAssertEqual(model.fitMode?.widthPt, 1024)
+        try waitFor(3, "new fit") { self.media.askedResolutions.last?.widthPt == 1512 }
+        XCTAssertEqual(model.fitMode?.widthPt, 1512, "1.5 x 951 pt is nearest the 1512 mode")
     }
 
     // MARK: Mac client
