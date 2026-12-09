@@ -3,6 +3,15 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Fit This Screen on an iPhone Duo (2026-12-09)
+
+User feedback from an open iPhone Duo controlling this Mac mini (5K Studio Display): still blurry, and "Fit This Screen" should do the math for the Duo.
+
+- **Why it was blurry:** this Mac's host was still 0.1.13 (Sparkle's daily check hadn't come round since 0.1.14 shipped that morning). Its log shows `capture started 1920x1080`: 0.1.13 capped Auto at 1920 px wide for phones, so the 5K screen reached the Duo at 37.5%. 0.1.14 removed the cap and added zoom detail.
+- **Fit on a large 3x screen:** Fit aimed for a Mac desktop as wide as the device in points, which a HiDPI mode draws with 2 pixels per point; a 3x screen then enlarged it 1.5 times. On a screen at least 600 pt on its short side with more than 2 pixels per point (an open Duo), Fit now aims for 1.5 times the width, so the Mac's HiDPI pixels match the screen's (`ResolutionChoice.fitTargetWidth`). Phones (including the closed Duo) and iPads (2x) pick as before.
+- **Fit follows the screen:** opening or closing the Duo, rotating, or resizing an iPad window mid-session asks for the new fit 1 s after the size settles (it only fitted when the display list arrived).
+- **Tests:** `ResolutionChoiceTests.testFitOnALargeThreeTimesScreenMatchesItsPixels` (Duo open 1100×860 @3x → 1600×900 on a Studio Display list; same size @2x, phones and the closed Duo unchanged), `ClientToHostInputTests.testFitFollowsTheScreenWhenItChangesSize` (phone → opened: waits, then asks for the inner screen's mode). No Duo simulator here (the iOS 27.2 runtime refuses the device type), so not yet checked on the device.
+
 ## The iPhone chooses what the Mac does after a session (2026-12-09)
 
 User feedback on 0.1.15: what happens when a session ends should be set on the iPhone, not the Mac. The user chose to keep the Mac owner's veto on leaving it unlocked.

@@ -78,8 +78,12 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     private var zoomReported = false
     private let makeSession: () -> ClientSession
     private var track: RTCVideoTrack?
-    /// The view's size in points: what "Fit" targets.
+    /// The view's size in points and its pixels per point: what "Fit" targets.
     private var viewSize: CGSize = .zero
+    private var viewScale: CGFloat = 2
+    /// Fits again once the view has kept a new size for a moment (an iPhone Duo opened
+    /// or closed, a rotation, an iPad window resized), not on every step of a resize.
+    private var refitTask: Task<Void, Never>?
     /// The last SetResolution sent ("display:choice") and when, so a host that refuses
     /// it isn't asked again on every DisplayList.
     private var sentResolution: (key: String, at: Date)?
@@ -220,14 +224,14 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     }
 
     /// The mode "Fit" would pick right now, for the menu.
-    public var fitMode: FHDisplayMode? { ResolutionChoice.bestFit(resolutionModes, for: viewSize) }
+    public var fitMode: FHDisplayMode? { ResolutionChoice.bestFit(resolutionModes, for: viewSize, scale: viewScale) }
 
     /// `userChose`: the person just picked it. "The Mac's Own" is then always sent, even
     /// if the host says nothing is changed: the host may have lost track of a display that
     /// came back under a new ID, and the restore does nothing on a host with nothing to undo.
     private func applyResolution(userChose: Bool = false) {
         guard hostFeatures.resolution, !resolutionModes.isEmpty, let session else { return }
-        let want = resolution.wanted(from: resolutionModes, fit: viewSize)
+        let want = resolution.wanted(from: resolutionModes, fit: viewSize, scale: viewScale)
         let key = "\(currentDisplayID):\(want.map { ResolutionChoice($0).stored } ?? "host")"
         // Nothing to undo when the host already shows its own resolution.
         if want == nil && !resolutionChanged && !userChose { sentResolution = (key, Date()); return }
@@ -373,7 +377,17 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     // MARK: viewport
 
     public func layout(viewSize: CGSize, backingScale: CGFloat) {
+        let fitBefore = fitMode
         self.viewSize = viewSize
+        if backingScale > 0 { viewScale = backingScale }
+        if resolution == .fit, fitMode != fitBefore {
+            refitTask?.cancel()
+            refitTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.refitDelay))
+                guard !Task.isCancelled else { return }
+                self?.applyResolution()
+            }
+        }
         interpreter.viewport.viewSize = viewSize
         interpreter.viewport.viewScale = backingScale
         interpreter.viewport.clampCenter()
@@ -393,6 +407,9 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         interpreter.viewport.clampCenter()
         applyViewport()
     }
+
+    /// How long the view keeps a new size before Fit asks for another resolution.
+    nonisolated static let refitDelay: Double = 1
 
     func applyViewport() {
         viewport = interpreter.viewport

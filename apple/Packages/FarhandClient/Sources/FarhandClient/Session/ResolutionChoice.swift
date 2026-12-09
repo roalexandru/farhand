@@ -47,13 +47,13 @@ public enum ResolutionChoice: Equatable, Hashable, Sendable {
     }
 
     /// The mode to ask for: nil means the host's own resolution. `fit` is the client's
-    /// screen or window size in points.
-    public func wanted(from modes: [FHDisplayMode], fit: CGSize) -> FHDisplayMode? {
+    /// screen or window size in points, `scale` its pixels per point.
+    public func wanted(from modes: [FHDisplayMode], fit: CGSize, scale: CGFloat = 2) -> FHDisplayMode? {
         switch self {
         case .host:
             return nil
         case .fit:
-            return Self.bestFit(modes, for: fit)
+            return Self.bestFit(modes, for: fit, scale: scale)
         case let .mode(w, h, hidpi):
             return modes.first { Int($0.widthPt) == w && Int($0.heightPt) == h && $0.hidpi == hidpi }
                 ?? modes.first { Int($0.widthPt) == w && Int($0.heightPt) == h }
@@ -63,14 +63,32 @@ public enum ResolutionChoice: Equatable, Hashable, Sendable {
     /// Below this width a Mac desktop gets cramped, however small the device is.
     public static let minFitWidth: CGFloat = 1024
 
-    /// The mode closest to the device's shape, then closest to its size (never narrower
-    /// than `minFitWidth`), HiDPI on a tie. Mac displays are landscape, so a portrait
-    /// device is matched as if turned sideways (people turn the phone for the Mac screen).
-    public static func bestFit(_ modes: [FHDisplayMode], for size: CGSize) -> FHDisplayMode? {
+    /// A screen at least this tall (short side, points) has room for a desktop drawn at
+    /// its own pixels: an iPad, an open iPhone Duo. Phones (at most ~440 pt) don't.
+    public static let largeScreenShortSide: CGFloat = 600
+
+    /// The Mac width (points) Fit aims for. A phone gets a desktop as wide as its screen
+    /// in points (never under `minFitWidth`), so Mac text is about the size of its own.
+    /// A large screen gets one whose HiDPI pixels match its own: an open iPhone Duo (3x)
+    /// drew a desktop of its width in points with 2 pixels per point, enlarged 1.5 times,
+    /// which blurred it (2026-12-09). An iPad (2x) gets the same as before.
+    public static func fitTargetWidth(for size: CGSize, scale: CGFloat) -> CGFloat {
+        let long = max(size.width, size.height), short = min(size.width, size.height)
+        var target = max(long, minFitWidth)
+        if short >= largeScreenShortSide, scale > 2 {
+            target = max(target, long * min(scale, 3) / 2)
+        }
+        return target
+    }
+
+    /// The mode closest to the device's shape, then closest to `fitTargetWidth`, HiDPI on
+    /// a tie. Mac displays are landscape, so a portrait device is matched as if turned
+    /// sideways (people turn the phone for the Mac screen).
+    public static func bestFit(_ modes: [FHDisplayMode], for size: CGSize, scale: CGFloat = 2) -> FHDisplayMode? {
         guard size.width > 0, size.height > 0, !modes.isEmpty else { return nil }
         let long = max(size.width, size.height), short = min(size.width, size.height)
         let aspect = long / short
-        let targetWidth = max(long, minFitWidth)
+        let targetWidth = fitTargetWidth(for: size, scale: scale)
         func shapeError(_ m: FHDisplayMode) -> CGFloat {
             guard m.heightPt > 0 else { return .infinity }
             return abs(log(CGFloat(m.widthPt) / CGFloat(m.heightPt) / aspect))
