@@ -3,6 +3,12 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Release 0.1.15 (2026-12-09)
+
+- **Released:** Mac 0.1.15 (100) from 84ffe30: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.15.dmg`. Installed Macs get it through Sparkle once idle. iOS 0.1.15 (100) uploaded to App Store Connect with `scripts/release-ios.sh` (TestFlight Internal after processing; the usual missing WebRTC dSYM warning). No Worker change.
+- **First attempt:** the Mac locked itself during the build, so notarization couldn't read `farhand-notary`; nothing was published. The second run kept the display awake with `caffeinate -d -i -u` for the duration.
+- **In it:** the iPhone's ⋯ menu with Edit… and per-Mac client behaviour, Reconnect on the ended card, and Paired Macs gone from Settings (below).
+
 ## iPhone home: a ⋯ menu with Edit… per Mac (2026-12-09)
 
 User feedback: the chevron on each Mac's card was confusing; they expected a "more" button with the Mac's options.
