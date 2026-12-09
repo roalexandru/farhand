@@ -295,6 +295,14 @@ export declare type SessionOptions = Message<"farhand.v1.SessionOptions"> & {
    * @generated from field: farhand.v1.AfterSession after_session = 6;
    */
   afterSession: AfterSession;
+
+  /**
+   * The client's own name, as its owner set it. Hosts that know the client update the
+   * name they keep for it (sanitized like a pairing name); empty means unchanged.
+   *
+   * @generated from field: string client_name = 7;
+   */
+  clientName: string;
 };
 
 /**

@@ -468,6 +468,10 @@ public nonisolated struct FHSessionOptions: Sendable {
   /// host restores. Someone using the host's own keyboard or mouse always wins.
   public var afterSession: FHAfterSession = .restore
 
+  /// The client's own name, as its owner set it. Hosts that know the client update the
+  /// name they keep for it (sanitized like a pairing name); empty means unchanged.
+  public var clientName: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -913,7 +917,7 @@ nonisolated extension FHSessionReject: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionOptions"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}swap_ctrl_cmd\0\u{3}force_relay\0\u{1}quality\0\u{3}terminal_only\0\u{3}clipboard_sync\0\u{3}after_session\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}swap_ctrl_cmd\0\u{3}force_relay\0\u{1}quality\0\u{3}terminal_only\0\u{3}clipboard_sync\0\u{3}after_session\0\u{3}client_name\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -927,6 +931,7 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
       case 4: try { try decoder.decodeSingularBoolField(value: &self.terminalOnly) }()
       case 5: try { try decoder.decodeSingularBoolField(value: &self.clipboardSync) }()
       case 6: try { try decoder.decodeSingularEnumField(value: &self.afterSession) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.clientName) }()
       default: break
       }
     }
@@ -955,6 +960,9 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
     if self.afterSession != .restore {
       try visitor.visitSingularEnumField(value: self.afterSession, fieldNumber: 6)
     }
+    if !self.clientName.isEmpty {
+      try visitor.visitSingularStringField(value: self.clientName, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -965,6 +973,7 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
     if lhs.terminalOnly != rhs.terminalOnly {return false}
     if lhs.clipboardSync != rhs.clipboardSync {return false}
     if lhs.afterSession != rhs.afterSession {return false}
+    if lhs.clientName != rhs.clientName {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

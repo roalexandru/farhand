@@ -553,6 +553,33 @@ final class LoopbackTests: LoopbackHarness {
         second.end()
     }
 
+    /// iOS names every iPhone "iPhone": the owner names it in Settings, and the Mac
+    /// takes the new name from the next session's signed offer.
+    func testHostTakesTheClientsNewName() throws {
+        defer { UserDefaults.standard.removeObject(forKey: DeviceName.key) }
+        DeviceName.set("Alex's  iPhone\u{202E}")
+        let rig = makeRig()
+        let id = rig.clientIdentity!.deviceID
+        XCTAssertNotEqual(rig.host.trust.peer(id)?.name, "Alex's iPhone")
+        Thread.sleep(forTimeInterval: 0.2)
+        rig.client.connect()
+        waitUntil(3, "live") { rig.clientRec.phase == .live }
+        XCTAssertEqual(rig.host.trust.peer(id)?.name, "Alex's iPhone", "sanitized and saved")
+        rig.client.end()
+    }
+
+    func testDeviceNameFallsBackToTheSystemName() {
+        let d = UserDefaults(suiteName: "DeviceNameTests-\(UUID().uuidString)")!
+        DeviceName.registerSystemName("iPhone", defaults: d)
+        XCTAssertEqual(DeviceName.current(d), "iPhone")
+        DeviceName.set("  Work Phone ", defaults: d)
+        XCTAssertEqual(DeviceName.current(d), "Work Phone")
+        XCTAssertEqual(DeviceName.chosen(d), "Work Phone")
+        DeviceName.set("   ", defaults: d)
+        XCTAssertEqual(DeviceName.current(d), "iPhone")
+        XCTAssertNil(DeviceName.chosen(d), "never sent: the Mac keeps the name it paired with")
+    }
+
     func testBusyRejectSaysWhy() {
         var r = FHSessionReject()
         r.reason = .busy

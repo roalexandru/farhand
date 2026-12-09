@@ -69,7 +69,8 @@ public final class ClientDirectory: NSObject, ObservableObject {
 
     public let identity: DeviceIdentity
     public let trust: TrustStore
-    public let deviceName: String
+    /// This device's name as Macs see it (`DeviceName`: the owner's, else the system's).
+    public var deviceName: String { DeviceName.current() }
     private var apis: [String: APIClient] = [:]
     private var activePairing: ClientPairing?
     private var online: [String: (Bool, Date?)] = [:]
@@ -85,7 +86,7 @@ public final class ClientDirectory: NSObject, ObservableObject {
     public init(identity: DeviceIdentity, trust: TrustStore = .hosts(), deviceName: String) {
         self.identity = identity
         self.trust = trust
-        self.deviceName = deviceName
+        DeviceName.registerSystemName(deviceName)
         super.init()
         rebuild()
         observer = NotificationCenter.default.addObserver(forName: TrustStore.didChange, object: trust, queue: .main) { [weak self] _ in
@@ -110,8 +111,7 @@ public final class ClientDirectory: NSObject, ObservableObject {
     public func api(for apiBase: String = "") -> APIClient {
         let base = APIClient.base(from: Self.allowedAPIBase(apiBase))
         if let a = apis[base.absoluteString] { return a }
-        let name = deviceName
-        let a = APIClient(baseURL: base, identity: identity, deviceName: { name })
+        let a = APIClient(baseURL: base, identity: identity, deviceName: { DeviceName.current() })
         apis[base.absoluteString] = a
         return a
     }

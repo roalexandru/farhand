@@ -408,7 +408,8 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         transfer = makeTransfer(ps)
         offerSent = false
         if case .reconnecting = phase {} else { phase = .connecting("Starting secure session…") }
-        let opts = options
+        var opts = options
+        opts.clientName = DeviceName.chosen() ?? ""
         Task {
             do {
                 let sdp = try await ps.makeOffer()

@@ -106,6 +106,9 @@ message SessionOptions {
   // HostFeatures.after_session_leave (the owner lets devices leave it unlocked), else the
   // host restores. Someone using the host's own keyboard or mouse always wins.
   AfterSession after_session = 6;
+  // The client's own name, as its owner set it. Hosts that know the client update the
+  // name they keep for it (sanitized like a pairing name); empty means unchanged.
+  string client_name = 7;
 }
 
 enum AfterSession {

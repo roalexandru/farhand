@@ -16,10 +16,12 @@ struct SettingsView: View {
     @AppStorage(ConnectGate.preferenceKey) private var requireAuth = false
     /// "Face ID", "Touch ID", "Passcode"; nil if this device has no passcode.
     @State private var authMethod = ConnectGate.method
+    @State private var name = DeviceName.current()
 
     var body: some View {
         NavigationStack {
             Form {
+                nameSection
                 keyboard
                 clipboard
                 security
@@ -40,6 +42,20 @@ struct SettingsView: View {
     }
 
     // MARK: sections
+
+    private var nameSection: some View {
+        Section {
+            TextField(UIDevice.current.name, text: $name)
+                .submitLabel(.done)
+                .autocorrectionDisabled()
+                .onChange(of: name) { _, n in DeviceName.set(n) }
+                .accessibilityIdentifier("device-name")
+        } header: {
+            Text("Name")
+        } footer: {
+            Text("How your Macs see this \(deviceKind).")
+        }
+    }
 
     private var keyboard: some View {
         Section {
@@ -147,18 +163,6 @@ struct SettingsView: View {
     private var about: some View {
         Section {
             LabeledContent("Version", value: Self.version)
-            LabeledContent("Device Name", value: directory.deviceName)
-            LabeledContent("Device ID") {
-                Text(directory.ownFingerprint).font(Theme.mono(13)).textSelection(.enabled)
-            }
-            Link(destination: URL(string: "https://farhand.pmnotes.ai")!) {
-                HStack {
-                    Text("Website")
-                    Spacer()
-                    Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.textTertiary)
-                }
-            }
-            .foregroundStyle(Theme.textPrimary)
             NavigationLink("Third-Party Notices") { ThirdPartyNotices() }
                 .foregroundStyle(Theme.textPrimary)
         } header: {
@@ -172,9 +176,7 @@ struct SettingsView: View {
 
     static var version: String {
         let info = Bundle.main.infoDictionary
-        let v = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let b = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(v) (\(b))"
+        return info?["CFBundleShortVersionString"] as? String ?? "?"
     }
 }
 

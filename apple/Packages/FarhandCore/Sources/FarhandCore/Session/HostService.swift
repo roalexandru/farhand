@@ -1048,7 +1048,21 @@ public final class HostService: NSObject, @unchecked Sendable {
     /// Seconds after the restart answer; ICE on a new path typically connects in 0.2–2 s.
     static let restartKeyframeDelays: [TimeInterval] = [0.3, 1, 2, 3.5]
 
-    private func handleOffer(_ offer: FHSessionOffer, body: FHPeerMessageBody, peer: TrustedPeer) {
+    /// The device renamed itself (`SessionOptions.client_name`, in its signed offer, so it
+    /// can only rename itself): keep the new name. Unchanged if empty, the same, or unsaved.
+    private func renamedLocked(_ peer: TrustedPeer, to raw: String) -> TrustedPeer {
+        guard !raw.isEmpty else { return peer }
+        let name = PeerName.sanitize(raw)
+        guard name != peer.name else { return peer }
+        var renamed = peer
+        renamed.name = name
+        guard trust.add(renamed) else { return peer }
+        log.info("device \(peer.deviceID.prefix(8), privacy: .public) renamed itself")
+        return renamed
+    }
+
+    private func handleOffer(_ offer: FHSessionOffer, body: FHPeerMessageBody, peer offeringPeer: TrustedPeer) {
+        var peer = offeringPeer
         // ICE restart for the current session: renegotiate on the same connection.
         if offer.iceRestart, body.sessionID == sessionID, sessionPeer?.deviceID == peer.deviceID, let ps = peerSession {
             // Rate-limited per peer (F-29); an excess restart is simply ignored.
@@ -1088,6 +1102,7 @@ public final class HostService: NSObject, @unchecked Sendable {
             return reject(peer.deviceID, session: body.sessionID, .busy, "Too many connection attempts. Try again in a minute.")
         }
         if peerSession != nil || sessionPeer != nil || !sessionID.isEmpty { endSessionLocked(reason: .replaced) }
+        peer = renamedLocked(peer, to: offer.options.clientName)
 
         generation &+= 1
         let gen = generation
