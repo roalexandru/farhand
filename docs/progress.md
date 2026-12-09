@@ -3,6 +3,14 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Release 0.1.18 (2026-12-09)
+
+- **Mac 0.1.18 (build 113)** published with `release-mac.sh` (notarized, stapled, Sparkle-signed); `/downloads/latest.dmg` redirects to Farhand-0.1.18.dmg.
+- **iOS 0.1.18** uploaded with `release-ios.sh` (TestFlight Internal after processing).
+- **Worker + site** deployed (version 591ff18f, 173 tests): the site names Sharing › "Open a terminal".
+- **In it:** "That Mac is busy" retried instead of failing; Debug builds report on the dev channel; short labels and no explanations on the iPhone (Edit sheet, Settings) and the Mac (Settings: one fixed size, new Sharing tab); the iPhone's own name (Settings › Name, sent to Macs in each session); About shows only the version.
+- **Before release:** test-all passed; VM end to end all suites passed; UX tour reviewed (see the entries below).
+
 ## Telemetry: published builds only, a dev channel, and "That Mac is busy" (2026-12-09)
 
 User request after the telemetry review (28 install IDs but 2–3 people: 22 iPhone IDs were Debug or simulator builds reporting 0.1.0, 26 Macs were "test" runs from 27 Nov): builds that weren't published or sent to TestFlight shouldn't pollute the numbers, but dev builds may report on a separate channel to test telemetry. Then: find bugs that are still active.
