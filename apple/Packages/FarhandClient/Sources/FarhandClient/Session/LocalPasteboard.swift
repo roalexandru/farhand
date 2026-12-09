@@ -13,6 +13,10 @@ import AppKit
 public enum ClipboardSharing {
     public static let preferenceKey = "client.shareClipboard"
     public static var enabled: Bool { UserDefaults.standard.object(forKey: preferenceKey) as? Bool ?? true }
+    /// For one Mac: its own choice (`MacPreferences`), else the global setting.
+    public static func enabled(for hostID: String) -> Bool {
+        MacPreferences.resolved(.shareClipboard, hostID: hostID, global: enabled)
+    }
     /// Pasteboard types that password managers and clipboard tools mark as private
     /// (nspasteboard.org); never sent on their own.
     public static let privateTypes: Set<String> = [

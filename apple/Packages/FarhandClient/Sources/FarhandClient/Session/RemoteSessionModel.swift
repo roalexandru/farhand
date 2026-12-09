@@ -65,6 +65,13 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
     /// Light haptic hook fired when the first live frame lands.
     public var onFirstFrame: (() -> Void)?
     public var onEnded: (() -> Void)?
+    /// What an unexpected disconnect does (set from `MacPreferences.onDisconnect`).
+    public var onDisconnect: DisconnectBehavior = .ask
+    /// Set when `onDisconnect` is `.close` and the connection was lost: the screen should go.
+    @Published public private(set) var wantsClose = false
+    /// Automatic attempts since the session was last live.
+    private var reconnectAttempt = 0
+    private var reconnectTask: Task<Void, Never>?
 
     public private(set) var session: ClientSession?
     /// zoom_used goes out once per session.
@@ -112,8 +119,10 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
                 try await api.iceConfig(forceRelay: options.forceRelay)
             }
             var options = options
+            // The quality chosen for this Mac, unless the caller set one.
+            if options.quality.preset == .auto { options.quality.preset = MacPreferences.quality(hostID: host.deviceID) }
             // Shared clipboard: the Mac sends text copied on it, if its owner allows that.
-            options.clipboardSync = !options.terminalOnly && ClipboardSharing.enabled
+            options.clipboardSync = !options.terminalOnly && ClipboardSharing.enabled(for: host.deviceID)
             s.options = options
             return s
         }
@@ -136,15 +145,55 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         s.connect()
     }
 
+    /// A new session after this one ended or failed (Reconnect, or automatically).
+    public func restart() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        switch display {
+        case .ended, .failed: break
+        default: return
+        }
+        session?.delegate = nil
+        session = nil
+        track?.remove(videoView)
+        track = nil
+        start()
+    }
+
+    /// After an unexpected end: tries again, closes, or leaves the message up.
+    private func handleUnexpectedEnd() {
+        switch onDisconnect {
+        case .ask:
+            break
+        case .close:
+            wantsClose = true
+        case .reconnect:
+            guard let wait = ReconnectPolicy.delay(attempt: reconnectAttempt) else { return }
+            reconnectAttempt += 1
+            reconnectTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: wait)
+                guard !Task.isCancelled, let self else { return }
+                self.restart()
+            }
+        }
+    }
+
+    /// An automatic reconnect is waiting.
+    public var reconnectPending: Bool { reconnectTask != nil }
+
     public func end() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
         saveSnapshot()
         session?.end()
     }
 
     public func reconnect() { session?.reconnect() }
 
+    /// Streams at `p` (and remembers it for this host).
     public func setQuality(_ p: FHQualityPreset) {
         quality = p
+        MacPreferences.setQuality(p, hostID: host.deviceID)
         session?.setQuality(p)
     }
 
@@ -298,7 +347,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             // Clipboard on. Never because the Mac decided to replace this clipboard (S3).
             let requested = awaitingHostClipboard
             awaitingHostClipboard = false
-            guard Self.acceptsHostClipboard(requested: requested, sharing: ClipboardSharing.enabled) else { return }
+            guard Self.acceptsHostClipboard(requested: requested, sharing: ClipboardSharing.enabled(for: host.deviceID)) else { return }
             show(LocalPasteboard.write(image: data)
                  ? TransferStatus(text: "Image from the Mac copied to this device")
                  : TransferStatus(text: "The Mac sent an image this device can't read.", isError: true))
@@ -506,6 +555,8 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         case .connecting(let s): display = .connecting(s)
         case .live:
             display = .live
+            reconnectAttempt = 0
+            reconnectTask = nil
             refreshTimings()
         case .reconnecting: display = .reconnecting
         case .ended(let r):
@@ -513,10 +564,12 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             SessionMetricsLog.record("end", ["reason": "\(r)", "host_id": host.deviceID])
             display = .ended(Self.describe(r, message: session?.endMessage ?? ""))
             onEnded?()
+            if ReconnectPolicy.isUnexpected(r) { handleUnexpectedEnd() }
         case .failed(let s):
             saveSnapshot()
             SessionMetricsLog.record("failed", ["message": SessionMetricsLog.withoutName(s, of: host.name), "host_id": host.deviceID])
             display = .failed(s)
+            handleUnexpectedEnd()
         }
     }
 
@@ -556,7 +609,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             // which this device asked for when the session started and may have turned off since).
             let requested = awaitingHostClipboard
             awaitingHostClipboard = false
-            guard Self.acceptsHostClipboard(requested: requested, sharing: ClipboardSharing.enabled) else { return }
+            guard Self.acceptsHostClipboard(requested: requested, sharing: ClipboardSharing.enabled(for: host.deviceID)) else { return }
             LocalPasteboard.write(text: c.text)
             show(TransferStatus(text: requested ? "Text from the Mac copied to this device" : "Copied on the Mac: paste it here too"))
         default:

@@ -16,14 +16,12 @@ struct SettingsView: View {
     @AppStorage(ConnectGate.preferenceKey) private var requireAuth = false
     /// "Face ID", "Touch ID", "Passcode"; nil if this device has no passcode.
     @State private var authMethod = ConnectGate.method
-    @State private var forgetting: TrustedPeer?
 
     var body: some View {
         NavigationStack {
             Form {
                 keyboard
                 clipboard
-                pairedMacs
                 security
                 privacy
                 advanced
@@ -38,16 +36,6 @@ struct SettingsView: View {
             }
             .onChange(of: swapCtrlCmd) { _, on in if on { Telemetry.feature(.ctrlCmdSwapOn) } }
             .onChange(of: forceRelay) { _, on in if on { Telemetry.feature(.alwaysRelayOn) } }
-            .confirmationDialog(
-                forgetting.map { "Forget \($0.name)?" } ?? "",
-                isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
-                titleVisibility: .visible,
-                presenting: forgetting
-            ) { peer in
-                Button("Forget Mac", role: .destructive) { directory.forget(peer) }
-            } message: { _ in
-                Text("To connect again, pair it again.")
-            }
         }
     }
 
@@ -76,32 +64,6 @@ struct SettingsView: View {
             Text("Clipboard")
         } footer: {
             Text("Text you copy on the Mac during a session is ready to paste on this iPhone. To send text to the Mac, tap the paste key above the keyboard; touch and hold it to put the text on the Mac's clipboard instead.")
-        }
-    }
-
-    private var pairedMacs: some View {
-        Section {
-            if directory.hosts.isEmpty {
-                Text("None").foregroundStyle(Theme.textSecondary)
-            } else {
-                ForEach(directory.hosts) { row in
-                    LabeledContent {
-                        Text(macStatus(row))
-                    } label: {
-                        SettingLabel(row.peer.name, symbol: "desktopcomputer", color: row.online == true ? Theme.accent : .gray)
-                    }
-                    .swipeActions {
-                        Button("Forget", role: .destructive) { forgetting = row.peer }
-                    }
-                    .contextMenu {
-                        Button("Forget", systemImage: "trash", role: .destructive) { forgetting = row.peer }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAction(named: "Forget") { forgetting = row.peer }
-                }
-            }
-        } header: {
-            Text("Paired Macs")
         }
     }
 
@@ -213,15 +175,6 @@ struct SettingsView: View {
     // MARK: helpers
 
     private var deviceKind: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
-
-    private func macStatus(_ row: ClientDirectory.HostRow) -> String {
-        if row.unpaired { return ClientDirectory.HostRow.unpairedLabel }
-        switch row.online {
-        case true?: return "Online"
-        case false?: return "Offline"
-        case nil: return ""
-        }
-    }
 
     static var version: String {
         let info = Bundle.main.infoDictionary

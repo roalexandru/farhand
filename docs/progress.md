@@ -3,6 +3,17 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## iPhone home: a ⋯ menu with Edit… per Mac (2026-12-09)
+
+User feedback: the chevron on each Mac's card was confusing; they expected a "more" button with the Mac's options.
+
+- **Card:** the chevron is now a ⋯ menu: Connect, Open Terminal, Edit…, Forget… (asks first; it used to forget at once from the long-press menu, which now shows the same items). Tapping the card still connects; the terminal button stays.
+- **Edit… (sheet, titled with the Mac's name):** a name for the Mac on this iPhone only (`MacPreferences`, `client.name.<hostID>`, trimmed, 60 characters; empty goes back to the Mac's own, which the footer shows); the quality, resolution and privacy screen each session starts with (quality is now remembered per Mac, also when changed in a session, `client.quality.<hostID>`); the saved unlock password with Forget; the Mac's device ID and pairing date; Forget This Mac. What the Mac does after a session (lock again, display off, notifications) stays the Mac owner's setting and is only explained here. Forget now also clears the name, quality and resolution kept for that Mac.
+- **Per-Mac client behaviour (Edit…):** Connecting: what tapping the card does (screen or Terminal; the card says which) and what an unexpected disconnect does (Show Reconnect, the default; Reconnect Automatically, 3 tries after 1, 3 and 8 s; Go Back to Your Macs). Only errors and failures count: a session ended on purpose (either side, the Mac's hotkey, revoke, pause, another session) never reconnects by itself. The ended card now always has Reconnect next to Close (`RemoteSessionModel.restart()`). This Mac Only: Share Clipboard, Use Ctrl as ⌘, Always Use Relay and Require Face ID to Connect can each be Same as Settings, On or Off for one Mac (`MacPreferences.Option`); changing Face ID either way asks for Face ID first, like the global switch.
+- **Settings:** the Paired Macs section is gone from the iPhone's Settings (user feedback: it doesn't belong there); each Mac's card and its ⋯ menu are where Macs are managed.
+- **Evidence:** Simulator (iPhone 18 Pro, Debug `-FarhandDemoMacs`): the ⋯ menu, the sheet, Settings without Paired Macs, renaming a card ("Work MacBook" shown right away), Forget's confirmation. FarhandClient 132 tests (9 new: names, quality and Forget; per-Mac options; only unexpected ends reconnect and attempts stop; a reconnect builds a fresh session; Go Back asks the screen to close; restart only from an ended session); the card switching to "Tap to open Terminal". Mac and iOS apps build with 0 warnings.
+- **Not exercised:** on an iPhone; names are per device, and the Mac client's Your Macs window has no way to set one yet.
+
 ## Release 0.1.14 (2026-12-09)
 
 - **Released:** Mac 0.1.14 (97) from 86424da: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.14.dmg`. Installed Macs get it through Sparkle once idle. iOS 0.1.14 (97) uploaded to App Store Connect with `scripts/release-ios.sh` (TestFlight Internal after processing; the usual missing WebRTC dSYM warning). Worker and site deployed the same day (version 3276404f; no migration; smoke test passed).

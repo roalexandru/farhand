@@ -12,6 +12,10 @@ struct HomeView: View {
     @State private var showSettings = Self.settingsRequested
     /// A Mac that removed this device was tapped: offer Forget instead of connecting.
     @State private var unpaired: TrustedPeer?
+    /// The Mac whose settings sheet is open (card ⋯ menu).
+    @State private var macSettings: ClientDirectory.HostRow?
+    /// Forget… picked in a card's menu: asks first.
+    @State private var forgetting: TrustedPeer?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -23,19 +27,18 @@ struct HomeView: View {
                     // (landscape, the open iPhone Duo, iPad).
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 14)], spacing: 14) {
                         ForEach(directory.hosts) { row in
-                            Button { open(row) } label: { HostCard(row: row) }
+                            Button { open(row) } label: { HostCard(row: row, opensTerminal: MacPreferences.tapOpensTerminal(hostID: row.peer.deviceID)) }
                                 .buttonStyle(.plain)
                                 .overlay(alignment: .bottomTrailing) {
-                                    TerminalCardButton { open(row, terminal: true) }
-                                        .padding(.trailing, HostCard.inset + HostCard.chevronSize + 8)
-                                        .padding(.bottom, HostCard.inset)
-                                }
-                                .contextMenu {
-                                    if !row.unpaired {
-                                        Button { open(row, terminal: true) } label: { Label("Open Terminal", systemImage: "terminal") }
+                                    HStack(spacing: 8) {
+                                        if !row.unpaired { TerminalCardButton { open(row, terminal: true) } }
+                                        Menu { actions(row) } label: { MoreCardButton() }
+                                            .accessibilityLabel("More for \(row.peer.name)")
+                                            .accessibilityIdentifier("mac-more")
                                     }
-                                    Button("Forget", role: .destructive) { directory.forget(row.peer) }
+                                    .padding(HostCard.inset)
                                 }
+                                .contextMenu { actions(row) }
                         }
                     }
                     if let p = directory.trustProblem {
@@ -89,6 +92,17 @@ struct HomeView: View {
             .onChange(of: directory.hosts.map(\.peer.deviceID)) { Task { await directory.refresh() } }
         }
         .sheet(isPresented: $scanning) { PairSheet(isPresented: $scanning) }
+        .sheet(item: $macSettings, onDismiss: { directory.reloadSnapshots() }) { row in MacSettingsSheet(row: row) }
+        .confirmationDialog(
+            forgetting.map { "Forget \($0.name)?" } ?? "",
+            isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+            titleVisibility: .visible,
+            presenting: forgetting
+        ) { peer in
+            Button("Forget Mac", role: .destructive) { directory.forget(peer) }
+        } message: { _ in
+            Text("To connect again, pair it again.")
+        }
         .confirmationDialog(
             unpaired.map { "\($0.name) is no longer paired" } ?? "",
             isPresented: Binding(get: { unpaired != nil }, set: { if !$0 { unpaired = nil } }),
@@ -103,6 +117,17 @@ struct HomeView: View {
         .fullScreenCover(item: $active, onDismiss: { directory.reloadSnapshots() }) { peer in
             SessionView(model: makeModel(peer)) { active = nil }
         }
+    }
+
+    /// A card's ⋯ menu (and its long-press menu).
+    @ViewBuilder private func actions(_ row: ClientDirectory.HostRow) -> some View {
+        if !row.unpaired {
+            Button { open(row, terminal: false) } label: { Label("Connect", systemImage: "display") }
+            Button { open(row, terminal: true) } label: { Label("Open Terminal", systemImage: "terminal") }
+            Divider()
+            Button { macSettings = row } label: { Label("Edit…", systemImage: "pencil") }
+        }
+        Button(role: .destructive) { forgetting = row.peer } label: { Label("Forget…", systemImage: "trash") }
     }
 
     /// Debug builds: `-FarhandOpenSettings` opens Settings at launch, for screenshots.
@@ -127,26 +152,30 @@ struct HomeView: View {
     }
 
     /// A card or its terminal button was tapped. A Mac that is no longer paired offers
-    /// Forget; otherwise, with "Require Face ID to Connect" on, the owner is asked first.
-    private func open(_ row: ClientDirectory.HostRow, terminal wantsTerminal: Bool = false) {
+    /// Forget; otherwise, with "Require Face ID to Connect" on (globally or for this Mac),
+    /// the owner is asked first. `terminal` nil: what tapping this Mac's card does.
+    private func open(_ row: ClientDirectory.HostRow, terminal: Bool? = nil) {
         guard !row.unpaired else { unpaired = row.peer; return }
         let peer = row.peer
+        let wantsTerminal = terminal ?? MacPreferences.tapOpensTerminal(hostID: peer.deviceID)
         Task {
-            guard await ConnectGate.mayConnect(to: peer.name) else { return }
-            if wantsTerminal { terminal = peer } else { active = peer }
+            guard await ConnectGate.mayConnect(to: peer.name, hostID: peer.deviceID) else { return }
+            if wantsTerminal { self.terminal = peer } else { active = peer }
         }
     }
 
     private func makeModel(_ peer: TrustedPeer) -> RemoteSessionModel {
         var o = FHSessionOptions()
-        o.forceRelay = forceRelay
-        o.swapCtrlCmd = swapCtrlCmd
-        return directory.makeSession(for: peer, options: o)
+        o.forceRelay = MacPreferences.resolved(.forceRelay, hostID: peer.deviceID, global: forceRelay)
+        o.swapCtrlCmd = MacPreferences.resolved(.swapCtrlCmd, hostID: peer.deviceID, global: swapCtrlCmd)
+        let model = directory.makeSession(for: peer, options: o)
+        model.onDisconnect = MacPreferences.onDisconnect(hostID: peer.deviceID)
+        return model
     }
 
     private func makeTerminalModel(_ peer: TrustedPeer) -> TerminalSessionModel {
         var o = FHSessionOptions()
-        o.forceRelay = forceRelay
+        o.forceRelay = MacPreferences.resolved(.forceRelay, hostID: peer.deviceID, global: forceRelay)
         return TerminalSessionModel(host: peer, identity: directory.identity, api: directory.api(for: peer.apiBase), options: o)
     }
 
@@ -170,10 +199,12 @@ struct HomeView: View {
 
 struct HostCard: View {
     let row: ClientDirectory.HostRow
-    /// The card's content inset and its chevron's size; the terminal button laid over
-    /// the card (HomeView) sits just left of the chevron using these.
+    /// Tapping opens a terminal (Edit… › Tapping the Card).
+    var opensTerminal = false
+    /// The card's content inset; the buttons laid over the card (HomeView) use it, and
+    /// the name leaves room for them.
     static let inset: CGFloat = 16
-    static let chevronSize: CGFloat = 30
+    static let buttonsWidth: CGFloat = 30 * 2 + 8
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -188,12 +219,7 @@ struct HostCard: View {
                         Text(detail).font(Theme.body(13)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                     }
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: Self.chevronSize, height: Self.chevronSize)
-                    .background(.white.opacity(0.14), in: Circle())
+                Spacer(minLength: Self.buttonsWidth)
             }
             .padding(Self.inset)
         }
@@ -259,9 +285,22 @@ struct HostCard: View {
     private var detail: String? {
         if row.unpaired { return "Pair it again, or forget it" }
         switch row.online {
-        case true?: return "Tap to connect"
+        case true?: return opensTerminal ? "Tap to open Terminal" : "Tap to connect"
         case false?: return row.lastSeen.map { "Last seen \($0.formatted(.relative(presentation: .named)))" }
         case nil: return nil
         }
+    }
+}
+
+/// The ⋯ button on a host card: Connect, Open Terminal, Edit…, Forget….
+struct MoreCardButton: View {
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(.white.opacity(0.9))
+            .frame(width: TerminalCardButton.size, height: TerminalCardButton.size)
+            .background(.white.opacity(0.14), in: Circle())
+            .contentShape(Circle())
+            .environment(\.colorScheme, .dark)
     }
 }

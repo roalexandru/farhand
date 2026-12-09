@@ -17,10 +17,15 @@ public final class ClientDirectory: NSObject, ObservableObject {
         /// shown as "No longer paired" with Forget, not as a Mac that is merely offline
         /// (F-34). Connecting can't work until it is paired again.
         public var unpaired: Bool
+        /// The name the Mac gave itself; `peer.name` is the one shown (a name chosen on
+        /// this device, `MacPreferences`, or this one).
+        public var macName: String
         public var id: String { peer.deviceID }
 
-        public init(peer: TrustedPeer, online: Bool? = nil, lastSeen: Date? = nil, snapshotDate: Date? = nil, unpaired: Bool = false) {
+        public init(peer: TrustedPeer, online: Bool? = nil, lastSeen: Date? = nil, snapshotDate: Date? = nil, unpaired: Bool = false,
+                    macName: String? = nil) {
             self.peer = peer
+            self.macName = macName ?? peer.name
             self.online = online
             self.lastSeen = lastSeen
             self.snapshotDate = snapshotDate
@@ -119,7 +124,7 @@ public final class ClientDirectory: NSObject, ObservableObject {
 
     private func rebuild() {
         #if DEBUG
-        if let demoRows { hosts = demoRows; return }
+        if let demoRows { hosts = Self.named(demoRows); return }
         #endif
         trustProblem = trust.problem?.message ?? saveProblem
         // Any host that left the trust store (forgotten, revoked elsewhere) loses its snapshot.
@@ -127,12 +132,27 @@ public final class ClientDirectory: NSObject, ObservableObject {
         let all = trust.all
         rejectedBy.formIntersection(all.map(\.deviceID))
         let unpaired = unlistedHosts.values.reduce(into: rejectedBy) { $0.formUnion($1) }
-        hosts = Self.dedupedByName(all.map { p in
+        hosts = Self.named(Self.dedupedByName(all.map { p in
             let o = online[p.deviceID]
             let gone = unpaired.contains(p.deviceID)
             return HostRow(peer: p, online: gone ? false : o?.0, lastSeen: o?.1,
                            snapshotDate: SnapshotStore.modificationDate(hostID: p.deviceID), unpaired: gone)
-        })
+        }))
+    }
+
+    /// Shows names chosen on this device (after de-duplicating by the Macs' own names).
+    nonisolated static func named(_ rows: [HostRow], defaults: UserDefaults = .standard) -> [HostRow] {
+        rows.map { r in
+            var r = r
+            if let n = MacPreferences.name(hostID: r.peer.deviceID, defaults: defaults) { r.peer.name = n }
+            return r
+        }
+    }
+
+    /// Names `host` on this device only; nil or empty goes back to the Mac's own name.
+    public func rename(_ host: HostRow, to name: String?) {
+        MacPreferences.setName(name, macName: host.macName, hostID: host.peer.deviceID)
+        rebuild()
     }
 
     #if DEBUG
@@ -142,7 +162,7 @@ public final class ClientDirectory: NSObject, ObservableObject {
     /// Nothing is stored and nothing touches the network.
     public func showDemo(hosts rows: [HostRow]?, pending: PendingInvite? = nil, phase: ClientPairingPhase? = nil) {
         demoRows = rows
-        if let rows { hosts = rows }
+        if let rows { hosts = Self.named(rows) }
         if let pending { pendingInvite = pending }
         if let phase { pairing = phase }
     }
@@ -228,7 +248,7 @@ public final class ClientDirectory: NSObject, ObservableObject {
         Task { try? await api.removeHost(hostID: host.deviceID) }
         SnapshotStore.remove(hostID: host.deviceID)
         SavedMacPasswords.delete(hostID: host.deviceID)
-        PrivacyChoice.forget(hostID: host.deviceID)
+        MacPreferences.forget(hostID: host.deviceID)
         saveProblem = saved ? nil : "Farhand couldn't save the change to your paired Macs. \(host.name) may reappear after a restart."
         trustProblem = trust.problem?.message ?? saveProblem
         return saved

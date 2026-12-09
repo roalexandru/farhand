@@ -363,7 +363,7 @@ extension TerminalPane.Coordinator: @preconcurrency TerminalViewDelegate {
     func clipboardCopy(source: TerminalView, content: Data) {
         // OSC 52 from a program on the Mac (e.g. tmux, vim "+y): only with Share Clipboard
         // on, capped, and local to this device like any text from the Mac.
-        if let s = LocalPasteboard.terminalCopy(content) { LocalPasteboard.write(text: s) }
+        if let s = LocalPasteboard.terminalCopy(content, sharing: ClipboardSharing.enabled(for: model.hostID)) { LocalPasteboard.write(text: s) }
     }
 
     func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
@@ -629,7 +629,7 @@ struct RepeatKey<Label: View>: View {
 struct TerminalCardButton: View {
     var action: () -> Void
 
-    /// Same size and shape as HostCard's chevron, so the two read as a pair.
+    /// Same size and shape as the card's ⋯ button (MoreCardButton), so the two read as a pair.
     static let size: CGFloat = 30
 
     var body: some View {

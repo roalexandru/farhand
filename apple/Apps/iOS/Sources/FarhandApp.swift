@@ -18,6 +18,16 @@ final class Services {
         directory.requireCodeConfirmation = true
         // A device key from before telemetry means an upgrade, not a first launch.
         AppTelemetry.start(api: directory.api(), existingInstall: !created)
+        #if DEBUG
+        // `-FarhandDemoMacs`: made-up Macs on the home screen, for screenshots and UI work.
+        if ProcessInfo.processInfo.arguments.contains("-FarhandDemoMacs") {
+            func row(_ name: String, _ online: Bool?) -> ClientDirectory.HostRow {
+                ClientDirectory.HostRow(peer: TrustedPeer(deviceID: "0123456789abcdef\(name.count)", ed25519: Data(), x25519: Data(),
+                                                          name: name, platform: FHPlatform.macos.rawValue), online: online)
+            }
+            directory.showDemo(hosts: [row("ALEXANDRU-ROMAN-CQL02FXYZ", true), row("Alexandru's Mac Mini", true), row("Old MacBook", false)])
+        }
+        #endif
     }
 }
 

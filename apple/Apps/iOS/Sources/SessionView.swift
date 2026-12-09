@@ -69,6 +69,8 @@ struct SessionView: View {
             Task { model.sendFiles(await PickedFile.importScoped(urls)) }
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: 20, matching: .any(of: [.images, .videos]))
+        // Edit… › If the Connection Drops › Go Back to Your Macs.
+        .onChange(of: model.wantsClose) { _, close in if close { onClose() } }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
@@ -181,7 +183,17 @@ struct SessionView: View {
     private func endedCard(_ msg: String) -> some View {
         VStack(spacing: 14) {
             Text(msg).font(Theme.body(15)).multilineTextAlignment(.center)
-            Button("Close") { onClose() }.buttonStyle(AccentButtonStyle())
+            if model.reconnectPending {
+                HStack(spacing: 8) {
+                    ProgressView().tint(Theme.textSecondary)
+                    Text("Reconnecting…").font(Theme.body(14)).foregroundStyle(Theme.textSecondary)
+                }
+            }
+            HStack(spacing: 12) {
+                Button("Close") { onClose() }.buttonStyle(.bordered).tint(Theme.textSecondary)
+                Button("Reconnect") { model.restart() }.buttonStyle(AccentButtonStyle())
+                    .accessibilityIdentifier("session-reconnect")
+            }
         }
         .padding(22)
         .farhandSurface(Theme.stageSurface)

@@ -1,3 +1,4 @@
+import FarhandClient
 import FarhandCore
 import LocalAuthentication
 import SwiftUI
@@ -24,6 +25,11 @@ enum ConnectGate {
 
     static var isOn: Bool { UserDefaults.standard.bool(forKey: preferenceKey) }
 
+    /// For one Mac: its own choice (Edit…), else the global setting. Changing either asks first.
+    static func isOn(for hostID: String) -> Bool {
+        MacPreferences.resolved(.requireAuth, hostID: hostID, global: isOn)
+    }
+
     /// What this device can check: "Face ID", "Touch ID", "Optic ID" or "Passcode";
     /// nil when it has no passcode at all (nothing to ask for).
     static var method: String? {
@@ -46,8 +52,8 @@ enum ConnectGate {
     /// True when the session may start: the setting is off, or the owner just proved
     /// it's them. A device whose passcode was removed after the setting was turned on has
     /// nothing to check against and passes (iOS itself is then open to anyone holding it).
-    static func mayConnect(to name: String) async -> Bool {
-        guard isOn, !skippedForTests else { return true }
+    static func mayConnect(to name: String, hostID: String) async -> Bool {
+        guard isOn(for: hostID), !skippedForTests else { return true }
         return await authenticate(reason: "Connect to \(name)")
     }
 
