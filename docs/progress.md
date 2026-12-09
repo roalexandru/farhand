@@ -3,6 +3,12 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Release 0.1.14 (2026-12-09)
+
+- **Released:** Mac 0.1.14 (97) from 86424da: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.14.dmg`. Installed Macs get it through Sparkle once idle. iOS 0.1.14 (97) uploaded to App Store Connect with `scripts/release-ios.sh` (TestFlight Internal after processing; the usual missing WebRTC dSYM warning). Worker and site deployed the same day (version 3276404f; no migration; smoke test passed).
+- **First attempt:** both releases failed while this Mac was locked (`notarytool` couldn't read `farhand-notary`; the iOS upload reported expired account credentials). Nothing was published; both went through unchanged once it was unlocked.
+- **In it:** zoom detail, native-pixel streams up to 4096 wide, the resolution-restore fixes, error-end reasons and the movable iPhone toolbar (below).
+
 ## Zoom detail: the zoomed-in area at the display's own pixels (2026-12-09)
 
 Follow-up to the ultrawide feedback: even at 4096 px wide, a 5120×1440 or 6K display is streamed below its own pixels, so zooming far in still blurred text.
