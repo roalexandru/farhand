@@ -130,10 +130,10 @@ public enum MacPreferences {
 
     public static func title(_ c: FHAfterSession) -> String {
         switch c {
-        case .lock: "Lock the Mac"
-        case .lockDisplayOff: "Lock and Turn Display Off"
-        case .leave: "Leave It as It Is"
-        default: "Put It Back as It Was"
+        case .lock: "Lock"
+        case .lockDisplayOff: "Lock, Screen Off"
+        case .leave: "Leave As Is"
+        default: "As It Was"
         }
     }
 
@@ -187,9 +187,9 @@ public enum DisconnectBehavior: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .ask: "Show Reconnect"
-        case .reconnect: "Reconnect Automatically"
-        case .close: "Go Back to Your Macs"
+        case .ask: "Ask"
+        case .reconnect: "Reconnect"
+        case .close: "Close"
         }
     }
 }

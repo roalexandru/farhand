@@ -115,7 +115,7 @@ Repeat checks 2 to 7 with the second Mac as the client. Use the menu's **Add a M
 
 ## Privacy screen and putting the Mac back (branch privacy-glass)
 
-1. **Frosted and opaque:** in a session from the iPhone, ⋯ › Hide Mac's Screen › Frosted Glass. At the Mac the screen is blurred and dark, says which iPhone is in control and "Press ⌃⌥⌘. to end the session", and covers the menu bar and Dock; the phone still shows the real screen and its clicks and typing work. Switch to Dark Curtain: nothing of the session shows at the Mac. Off: the Mac's screen is back at once.
+1. **Frosted and opaque:** in a session from the iPhone, ⋯ › Hide Mac's Screen › Frosted. At the Mac the screen is blurred and dark, says which iPhone is in control and "Press ⌃⌥⌘. to end the session", and covers the menu bar and Dock; the phone still shows the real screen and its clicks and typing work. Switch to Dark Curtain: nothing of the session shows at the Mac. Off: the Mac's screen is back at once.
 2. **Every display:** with a second display, both are covered; plug or unplug one meanwhile and the cover follows.
 3. **Ends with the session:** End on the phone, or ⌃⌥⌘. at the Mac: the cover is gone within a second. Settings › Devices lists the session with "Screen hidden".
 4. **Owner settings:** untick Settings › Allow devices to hide this Mac's screen during a covered session: the cover goes at once and the phone's menu item disappears. Tick Block keyboard and mouse while hidden, cover again: the Mac's own mouse and keyboard do nothing, ⌃⌥⌘. still ends the session and gives them back.

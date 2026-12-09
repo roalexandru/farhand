@@ -85,7 +85,7 @@ final class FarhandVMDisplaySleepTests: VMTestCase {
         XCTAssertGreaterThan(b, 20, "the display was turned off on someone using the Mac")
     }
 
-    /// The device chose "Leave It as It Is" (the owner allows it by default): a session that
+    /// The device chose "Leave As Is" (the owner allows it by default): a session that
     /// found the display asleep leaves it on when it ends, unlike test05. The host says it
     /// honours the choice in HostFeatures.
     func test07_leaveChoiceKeepsTheDisplayOn() throws {

@@ -199,7 +199,7 @@ struct HomeView: View {
 
 struct HostCard: View {
     let row: ClientDirectory.HostRow
-    /// Tapping opens a terminal (Edit… › Tapping the Card).
+    /// Tapping opens a terminal (Edit… › Tap Opens).
     var opensTerminal = false
     /// The card's content inset; the buttons laid over the card (HomeView) use it, and
     /// the name leaves room for them.

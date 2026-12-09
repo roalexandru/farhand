@@ -172,7 +172,7 @@ public struct ResolutionPicker: View, Equatable {
         // iPhone menus are narrow: "1280 × 720 (low resolution)" wrapped onto two big lines. A
         // Toggle shows the menu's checkmark and puts its second Text on the smaller subtitle line.
         Section {
-            option(.host, "The Mac's Own")
+            option(.host, "Native")
             option(.fit, fitTitle, fitMode.map { "\($0.widthPt) × \($0.heightPt)" })
         }
         Section {
@@ -182,7 +182,7 @@ public struct ResolutionPicker: View, Equatable {
         }
         #else
         Picker("Resolution", selection: Binding(get: { selection }, set: { select($0) })) {
-            Text("The Mac's Own").tag(ResolutionChoice.host)
+            Text("Native").tag(ResolutionChoice.host)
             Text(fitMode.map { "\(fitTitle) (\($0.widthPt) × \($0.heightPt))" } ?? fitTitle).tag(ResolutionChoice.fit)
             Divider()
             ForEach(modes, id: \.self) { m in

@@ -30,8 +30,8 @@ public enum PrivacyChoice {
     /// Menu titles.
     public static func title(_ mode: FHPrivacyScreen) -> String {
         switch mode {
-        case .frosted: "Frosted Glass"
-        case .opaque: "Dark Curtain"
+        case .frosted: "Frosted"
+        case .opaque: "Dark"
         default: "Off"
         }
     }

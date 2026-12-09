@@ -69,7 +69,7 @@ struct SessionView: View {
             Task { model.sendFiles(await PickedFile.importScoped(urls)) }
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: 20, matching: .any(of: [.images, .videos]))
-        // Edit… › If the Connection Drops › Go Back to Your Macs.
+        // Edit… › If Disconnected › Close.
         .onChange(of: model.wantsClose) { _, close in if close { onClose() } }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
@@ -233,7 +233,7 @@ struct SessionOptionsMenu: View, Equatable {
         currentDisplayID = model.currentDisplayID
         quality = model.quality
         // Only HiDPI modes on a phone: the low-resolution ones are blurry here anyway.
-        resolution = model.canChangeResolution ? ResolutionPicker(model: model, fitTitle: "Fit This Screen", includeLowResolution: false) : nil
+        resolution = model.canChangeResolution ? ResolutionPicker(model: model, fitTitle: "Fit Screen", includeLowResolution: false) : nil
         zoomed = model.viewport.zoom > 1
         canHideScreen = model.canHideScreen
         privacyChoice = model.privacyChoice

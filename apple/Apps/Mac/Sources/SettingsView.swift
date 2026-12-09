@@ -306,7 +306,7 @@ private struct RemoteControlSettings: View {
                 Picker(selection: $afterSession) {
                     ForEach(MacPreferences.afterSessionChoices, id: \.self) { Text(MacPreferences.title($0)).tag($0.rawValue) }
                 } label: {
-                    SettingLabel("When a session ends, the other Mac", detail: "“Put It Back as It Was” locks it again if you found it locked, and turns its display off again if it was off. Its owner may refuse “Leave It as It Is”. Nothing happens when someone used that Mac's own keyboard or mouse meanwhile.")
+                    SettingLabel("When a session ends, the other Mac")
                 }
             } header: {
                 Text("After a Session")

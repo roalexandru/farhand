@@ -44,14 +44,13 @@ struct MacSettingsSheet: View {
 
     private var hostID: String { row.peer.deviceID }
 
-    private var afterSessionFooter: String {
-        var t = "“Put It Back as It Was” locks the Mac again if you found it locked, and turns its display off again if it was off. Nothing happens on the Mac when someone used its own keyboard or mouse meanwhile. Reconnecting automatically tries three times; a session ended on purpose never reconnects by itself."
+    /// Only when this Mac won't do what's picked.
+    private var afterSessionFooter: String? {
         switch MacPreferences.hostSupport(hostID: hostID) {
-        case .unsupported: t += " This Mac's Farhand is older: until it's updated, it follows its own setting."
-        case .noLeave: t += " This Mac's owner doesn't let devices leave it unlocked, so “Leave It as It Is” puts it back as it was."
-        default: break
+        case .unsupported: "Update Farhand on this Mac to use this."
+        case .noLeave: "This Mac doesn't allow Leave As Is."
+        default: nil
         }
-        return t
     }
 
     var body: some View {
@@ -67,41 +66,37 @@ struct MacSettingsSheet: View {
                 } header: {
                     Text("Name")
                 } footer: {
-                    Text("Only on this \(deviceWord). The Mac calls itself “\(row.macName)”.")
+                    Text("Only on this \(deviceWord).")
                 }
 
                 Section {
-                    Picker("Tapping the Card", selection: $tapTerminal) {
-                        Text("Shows the Screen").tag(false)
-                        Text("Opens Terminal").tag(true)
+                    Picker("Tap Opens", selection: $tapTerminal) {
+                        Text("Screen").tag(false)
+                        Text("Terminal").tag(true)
                     }
-                } header: {
-                    Text("Connecting")
                 }
 
                 Section {
-                    Picker("The Mac", selection: $afterSession) {
+                    Picker("Mac", selection: $afterSession) {
                         ForEach(MacPreferences.afterSessionChoices, id: \.self) { Text(MacPreferences.title($0)).tag($0) }
                     }
                     .accessibilityIdentifier("mac-after-session")
-                    Picker("If the Connection Drops", selection: $onDisconnect) {
+                    Picker("If Disconnected", selection: $onDisconnect) {
                         ForEach(DisconnectBehavior.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                 } header: {
-                    Text("When a Session Ends")
+                    Text("After a Session")
                 } footer: {
-                    Text(afterSessionFooter)
+                    if let afterSessionFooter { Text(afterSessionFooter) }
                 }
 
                 Section {
-                    optionPicker(.shareClipboard, "Share Clipboard", global: globalClipboard)
-                    optionPicker(.swapCtrlCmd, "Use Ctrl as ⌘", global: globalSwap)
-                    optionPicker(.forceRelay, "Always Use Relay", global: globalRelay)
-                    optionPicker(.requireAuth, ConnectGate.title(method: ConnectGate.method), global: globalAuth)
+                    optionPicker(.shareClipboard, "Clipboard", global: globalClipboard)
+                    optionPicker(.swapCtrlCmd, "Ctrl as ⌘", global: globalSwap)
+                    optionPicker(.forceRelay, "Relay Only", global: globalRelay)
+                    optionPicker(.requireAuth, ConnectGate.method ?? "Passcode", global: globalAuth)
                 } header: {
-                    Text("This Mac Only")
-                } footer: {
-                    Text("“Same as Settings” follows the setting in Farhand's Settings. Changing \(ConnectGate.method ?? "the passcode") here asks first.")
+                    Text("For This Mac")
                 }
 
                 Section {
@@ -109,42 +104,40 @@ struct MacSettingsSheet: View {
                         ForEach(MacPreferences.qualities, id: \.self) { Text(MacPreferences.title($0)).tag($0) }
                     }
                     Picker("Resolution", selection: $resolution) {
-                        Text("The Mac's Own").tag(ResolutionChoice.host)
-                        Text("Fit This Screen").tag(ResolutionChoice.fit)
+                        Text("Native").tag(ResolutionChoice.host)
+                        Text("Fit Screen").tag(ResolutionChoice.fit)
                         if case let .mode(w, h, _) = resolution {
                             Text("\(w) × \(h)").tag(resolution)
                         }
                     }
-                    Picker("Hide Mac's Screen", selection: $privacy) {
+                    Picker("Hide Screen", selection: $privacy) {
                         ForEach(PrivacyChoice.menuModes, id: \.self) { Text(PrivacyChoice.title($0)).tag($0) }
                     }
                 } header: {
-                    Text("Sessions")
-                } footer: {
-                    Text("Used each time you connect, and changed when you pick another in a session. Resolution and hiding the screen work only if the Mac allows them; the Mac goes back to its own resolution when the session ends.")
+                    Text("Start With")
                 }
 
                 Section {
                     if passwordSaved {
-                        LabeledContent("Mac password", value: "Saved")
-                        Button("Forget Saved Password", role: .destructive) {
+                        LabeledContent("Password", value: "Saved")
+                        Button("Forget Password", role: .destructive) {
                             SavedMacPasswords.delete(hostID: hostID)
                             passwordSaved = false
                         }
                     } else {
-                        LabeledContent("Mac password", value: "Not saved")
+                        LabeledContent("Password", value: "None")
                     }
                 } header: {
                     Text("Unlock")
                 } footer: {
-                    Text("When the Mac is locked, Unlock in a session types its password. Tick “Save on This \(deviceWord)” there to keep it, protected by \(SavedMacPasswords.biometryName ?? "your passcode").")
+                    Text("Saved from Unlock in a session.")
                 }
 
                 Section {
                     LabeledContent("Device ID", value: PendingPairing.fingerprint(deviceID: hostID))
                         .font(.system(.body, design: .monospaced))
                     LabeledContent("Paired", value: row.peer.pairedAt.formatted(date: .abbreviated, time: .omitted))
-                    Button("Forget This Mac", role: .destructive) { confirmForget = true }
+                    Button("Forget Mac", role: .destructive) { confirmForget = true }
                         .accessibilityIdentifier("forget-mac")
                 }
             }
@@ -173,10 +166,10 @@ struct MacSettingsSheet: View {
         }
     }
 
-    /// "Same as Settings (On/Off)", On, Off. Face ID / passcode changes ask first.
+    /// "Default (On/Off)", On, Off. Face ID / passcode changes ask first.
     private func optionPicker(_ o: MacPreferences.Option, _ title: String, global: Bool) -> some View {
         Picker(title, selection: Binding(get: { options[o] }, set: { new in setOption(o, new) })) {
-            Text("Same as Settings (\(global ? "On" : "Off"))").tag(Bool?.none)
+            Text("Default (\(global ? "On" : "Off"))").tag(Bool?.none)
             Text("On").tag(Bool?.some(true))
             Text("Off").tag(Bool?.some(false))
         }
