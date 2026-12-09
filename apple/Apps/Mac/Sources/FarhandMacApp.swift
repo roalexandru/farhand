@@ -303,7 +303,11 @@ struct MenuBarLabel: View {
         }
         .onAppear {
             OpenWindowBridge.open = { id in
-                if id == "settings" { openSettings(); NSApp.activate() } else { openWindow(id: id) }
+                switch id {
+                case "settings": openSettings(); NSApp.activate()
+                case "about": AboutPanel.show(); NSApp.activate()
+                default: openWindow(id: id)
+                }
             }
         }
     }

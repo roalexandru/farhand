@@ -131,21 +131,35 @@ struct MenuContent: View {
     }
 }
 
-/// The standard About panel, with the licenses of the software Farhand includes as its
-/// scrolling credits (ThirdPartyNotices.txt in the app bundle).
+/// The standard About panel: icon, name, version and copyright, plus one line linking
+/// to the website and the licenses (ThirdPartyNotices.txt in the app bundle).
 @MainActor
 enum AboutPanel {
-    static var notices: String? {
-        Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-    }
+    static var noticesURL: URL? { Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt") }
 
     static func show() {
-        var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
-        if let notices {
-            options[.credits] = NSAttributedString(string: notices, attributes: [
-                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.labelColor,
-            ])
+        let center = NSMutableParagraphStyle()
+        center.alignment = .center
+        let base: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor,
+            .paragraphStyle: center,
+        ]
+        let credits = NSMutableAttributedString()
+        func link(_ title: String, _ url: URL) {
+            var a = base
+            a[.link] = url
+            credits.append(NSAttributedString(string: title, attributes: a))
         }
-        NSApp.orderFrontStandardAboutPanel(options: options)
+        link("Website", URL(string: "https://farhand.pmnotes.ai")!)
+        if let noticesURL {
+            credits.append(NSAttributedString(string: "  ·  ", attributes: base))
+            link("Acknowledgements", noticesURL)
+        }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: credits,
+            .applicationVersion: version,
+            .version: "",
+        ])
     }
 }

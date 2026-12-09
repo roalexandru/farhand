@@ -129,6 +129,7 @@ for M in light dark; do
     launch "-FarhandDemoMacs YES -FarhandShowWindows settings" 6; shot settings-$T-$M
   done
 
+  launch "-FarhandDemoWindows about"; shot about-$M
   launch "-FarhandTerminalDemo" 6; shot terminal-$M
 done
 

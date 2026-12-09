@@ -3,6 +3,10 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## After 0.1.18 (not released yet)
+
+- **About window (user feedback: "ugly"):** the standard panel showed the whole license file as scrolling credits. Now it's icon, name, "Version 0.1.18" (no build number), copyright, and one centered line: Website · Acknowledgements (opens ThirdPartyNotices.txt). `scripts/ux-tour.sh` shoots it (`-FarhandDemoWindows about`). Built with 0 warnings; not yet seen on screen.
+
 ## Release 0.1.18 (2026-12-09)
 
 - **Mac 0.1.18 (build 113)** published with `release-mac.sh` (notarized, stapled, Sparkle-signed); `/downloads/latest.dmg` redirects to Farhand-0.1.18.dmg.
