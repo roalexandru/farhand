@@ -142,3 +142,38 @@ final class DisconnectBehaviorTests: XCTestCase {
         m.end()
     }
 }
+
+final class AfterSessionPreferenceTests: XCTestCase {
+    private var defaults: UserDefaults!
+    override func setUp() { defaults = UserDefaults(suiteName: "AfterSessionTests-\(UUID().uuidString)") }
+
+    /// Per Mac, else this device's general choice, else put back; Forget drops it.
+    func testChoiceFallsBackAndIsForgotten() {
+        let id = "0123456789abcdef0123456789abcdef"
+        XCTAssertEqual(MacPreferences.afterSession(hostID: id, defaults: defaults), .restore)
+        defaults.set(FHAfterSession.lock.rawValue, forKey: MacPreferences.globalAfterSessionKey)
+        XCTAssertEqual(MacPreferences.afterSession(hostID: id, defaults: defaults), .lock)
+        MacPreferences.setAfterSession(.leave, hostID: id, defaults: defaults)
+        XCTAssertEqual(MacPreferences.afterSession(hostID: id, defaults: defaults), .leave)
+        MacPreferences.forget(hostID: id, defaults: defaults)
+        XCTAssertEqual(MacPreferences.afterSession(hostID: id, defaults: defaults), .lock)
+    }
+
+    /// What the Mac said: honours with or without leave, older, or nothing to go by.
+    func testHostSupportFromFeatures() {
+        let id = "host"
+        XCTAssertEqual(MacPreferences.hostSupport(hostID: id, defaults: defaults), .unknown)
+        var f = FHHostFeatures()
+        MacPreferences.noteHostFeatures(f, hostID: id, defaults: defaults)   // terminal session: says nothing
+        XCTAssertEqual(MacPreferences.hostSupport(hostID: id, defaults: defaults), .unknown)
+        f.unlock = true
+        MacPreferences.noteHostFeatures(f, hostID: id, defaults: defaults)
+        XCTAssertEqual(MacPreferences.hostSupport(hostID: id, defaults: defaults), .unsupported)
+        f.afterSession = true
+        MacPreferences.noteHostFeatures(f, hostID: id, defaults: defaults)
+        XCTAssertEqual(MacPreferences.hostSupport(hostID: id, defaults: defaults), .noLeave)
+        f.afterSessionLeave = true
+        MacPreferences.noteHostFeatures(f, hostID: id, defaults: defaults)
+        XCTAssertEqual(MacPreferences.hostSupport(hostID: id, defaults: defaults), .allowsLeave)
+    }
+}

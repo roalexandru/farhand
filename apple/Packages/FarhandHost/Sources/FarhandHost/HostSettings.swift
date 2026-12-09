@@ -23,9 +23,9 @@ public enum HostSetting: String, CaseIterable, Sendable {
     case privacyScreen
     /// "Block this Mac's keyboard and mouse while its screen is hidden". Off by default.
     case privacyInputLock
-    /// "Put the Mac back as it was when a session ends" (lock again, display off again).
-    /// Not a gate: its "off" is the weaker state, like the notification's.
-    case restoreOnEnd
+    /// "Let devices leave this Mac unlocked after a session": whether a device's "leave it
+    /// as it is" is honoured (else the Mac is put back as the session found it).
+    case leaveAfterSession
 
     /// The trust-store flag: true when the owner turned the feature off.
     public var flag: String {
@@ -37,7 +37,7 @@ public enum HostSetting: String, CaseIterable, Sendable {
         case .sessionNotifications: "host.sessionNotificationsDisabled"
         case .privacyScreen: "host.privacyScreenDisabled"
         case .privacyInputLock: "host.privacyInputLockEnabled"
-        case .restoreOnEnd: "host.restoreOnEndDisabled"
+        case .leaveAfterSession: "host.leaveAfterSessionDisabled"
         }
     }
 
@@ -56,7 +56,7 @@ public enum HostSetting: String, CaseIterable, Sendable {
         case .sessionNotifications: "host.notifyOnConnect"
         case .privacyScreen: "host.allowPrivacyScreen"
         case .privacyInputLock: "host.privacyInputLock"
-        case .restoreOnEnd: "host.restoreOnEnd"
+        case .leaveAfterSession: "host.leaveAfterSession"
         }
     }
 

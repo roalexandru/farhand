@@ -143,8 +143,8 @@ class VMTestCase: XCTestCase {
 
     /// Connects a session and waits for it to be usable (live, channels open, and for a
     /// screen session the first frame and the display list).
-    func connect(terminalOnly: Bool = false) throws -> (ClientSession, SessionRecorder) {
-        let (s, rec) = try startSession(terminalOnly: terminalOnly)
+    func connect(terminalOnly: Bool = false, afterSession: FHAfterSession = .restore) throws -> (ClientSession, SessionRecorder) {
+        let (s, rec) = try startSession(terminalOnly: terminalOnly, afterSession: afterSession)
         sessions.append(s)
         try waitUsable(s, rec, terminalOnly: terminalOnly)
         return (s, rec)
@@ -188,7 +188,7 @@ class VMTestCase: XCTestCase {
         try waitFor(5, "host features") { rec.features != nil }
     }
 
-    func startSession(terminalOnly: Bool) throws -> (ClientSession, SessionRecorder) {
+    func startSession(terminalOnly: Bool, afterSession: FHAfterSession = .restore) throws -> (ClientSession, SessionRecorder) {
         let p = try requirePaired()
         paceSessionStarts()
         let s = ClientSession(host: p.host, identity: p.identity,
@@ -198,6 +198,7 @@ class VMTestCase: XCTestCase {
         s.delegateQueue = DispatchQueue(label: "e2e.client")
         s.options.terminalOnly = terminalOnly
         s.options.clipboardSync = !terminalOnly // like the apps (Share Clipboard on)
+        s.options.afterSession = afterSession
         let incoming = FileManager.default.temporaryDirectory.appendingPathComponent("farhand-e2e-in-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
         s.incomingDirectory = incoming

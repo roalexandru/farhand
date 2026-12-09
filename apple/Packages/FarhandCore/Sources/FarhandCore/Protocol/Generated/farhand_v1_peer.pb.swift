@@ -141,6 +141,56 @@ public nonisolated enum FHRejectReason: SwiftProtobuf.Enum, Swift.CaseIterable {
 
 }
 
+public nonisolated enum FHAfterSession: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+
+  /// lock again if it was locked, display off again if it was off
+  case restore // = 0
+
+  /// lock (if unlocked)
+  case lock // = 1
+
+  /// lock, and turn the display off after a short grace
+  case lockDisplayOff // = 2
+
+  /// leave it as it is
+  case leave // = 3
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .restore
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .restore
+    case 1: self = .lock
+    case 2: self = .lockDisplayOff
+    case 3: self = .leave
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .restore: return 0
+    case .lock: return 1
+    case .lockDisplayOff: return 2
+    case .leave: return 3
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [FHAfterSession] = [
+    .restore,
+    .lock,
+    .lockDisplayOff,
+    .leave,
+  ]
+
+}
+
 public nonisolated enum FHQualityPreset: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case auto // = 0
@@ -412,6 +462,12 @@ public nonisolated struct FHSessionOptions: Sendable {
   /// transient is never sent.
   public var clipboardSync: Bool = false
 
+  /// What the host does with its screen when this screen session ends (README §6, After
+  /// a session). Honoured by hosts that set HostFeatures.after_session; LEAVE only when
+  /// HostFeatures.after_session_leave (the owner lets devices leave it unlocked), else the
+  /// host restores. Someone using the host's own keyboard or mouse always wins.
+  public var afterSession: FHAfterSession = .restore
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -474,6 +530,10 @@ nonisolated extension FHEndReason: SwiftProtobuf._ProtoNameProviding {
 
 nonisolated extension FHRejectReason: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0REJECT_REASON_UNSPECIFIED\0\u{1}REJECT_REASON_NOT_PAIRED\0\u{1}REJECT_REASON_BAD_SIGNATURE\0\u{1}REJECT_REASON_HOST_PAUSED\0\u{1}REJECT_REASON_PERMISSIONS_MISSING\0\u{1}REJECT_REASON_BUSY\0")
+}
+
+nonisolated extension FHAfterSession: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0AFTER_SESSION_RESTORE\0\u{1}AFTER_SESSION_LOCK\0\u{1}AFTER_SESSION_LOCK_DISPLAY_OFF\0\u{1}AFTER_SESSION_LEAVE\0")
 }
 
 nonisolated extension FHQualityPreset: SwiftProtobuf._ProtoNameProviding {
@@ -853,7 +913,7 @@ nonisolated extension FHSessionReject: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionOptions"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}swap_ctrl_cmd\0\u{3}force_relay\0\u{1}quality\0\u{3}terminal_only\0\u{3}clipboard_sync\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}swap_ctrl_cmd\0\u{3}force_relay\0\u{1}quality\0\u{3}terminal_only\0\u{3}clipboard_sync\0\u{3}after_session\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -866,6 +926,7 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
       case 3: try { try decoder.decodeSingularMessageField(value: &self._quality) }()
       case 4: try { try decoder.decodeSingularBoolField(value: &self.terminalOnly) }()
       case 5: try { try decoder.decodeSingularBoolField(value: &self.clipboardSync) }()
+      case 6: try { try decoder.decodeSingularEnumField(value: &self.afterSession) }()
       default: break
       }
     }
@@ -891,6 +952,9 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
     if self.clipboardSync != false {
       try visitor.visitSingularBoolField(value: self.clipboardSync, fieldNumber: 5)
     }
+    if self.afterSession != .restore {
+      try visitor.visitSingularEnumField(value: self.afterSession, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -900,6 +964,7 @@ nonisolated extension FHSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._Me
     if lhs._quality != rhs._quality {return false}
     if lhs.terminalOnly != rhs.terminalOnly {return false}
     if lhs.clipboardSync != rhs.clipboardSync {return false}
+    if lhs.afterSession != rhs.afterSession {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

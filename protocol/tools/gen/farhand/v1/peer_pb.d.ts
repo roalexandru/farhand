@@ -285,6 +285,16 @@ export declare type SessionOptions = Message<"farhand.v1.SessionOptions"> & {
    * @generated from field: bool clipboard_sync = 5;
    */
   clipboardSync: boolean;
+
+  /**
+   * What the host does with its screen when this screen session ends (README §6, After
+   * a session). Honoured by hosts that set HostFeatures.after_session; LEAVE only when
+   * HostFeatures.after_session_leave (the owner lets devices leave it unlocked), else the
+   * host restores. Someone using the host's own keyboard or mouse always wins.
+   *
+   * @generated from field: farhand.v1.AfterSession after_session = 6;
+   */
+  afterSession: AfterSession;
 };
 
 /**
@@ -467,6 +477,44 @@ export enum RejectReason {
  * Describes the enum farhand.v1.RejectReason.
  */
 export declare const RejectReasonSchema: GenEnum<RejectReason>;
+
+/**
+ * @generated from enum farhand.v1.AfterSession
+ */
+export enum AfterSession {
+  /**
+   * lock again if it was locked, display off again if it was off
+   *
+   * @generated from enum value: AFTER_SESSION_RESTORE = 0;
+   */
+  RESTORE = 0,
+
+  /**
+   * lock (if unlocked)
+   *
+   * @generated from enum value: AFTER_SESSION_LOCK = 1;
+   */
+  LOCK = 1,
+
+  /**
+   * lock, and turn the display off after a short grace
+   *
+   * @generated from enum value: AFTER_SESSION_LOCK_DISPLAY_OFF = 2;
+   */
+  LOCK_DISPLAY_OFF = 2,
+
+  /**
+   * leave it as it is
+   *
+   * @generated from enum value: AFTER_SESSION_LEAVE = 3;
+   */
+  LEAVE = 3,
+}
+
+/**
+ * Describes the enum farhand.v1.AfterSession.
+ */
+export declare const AfterSessionSchema: GenEnum<AfterSession>;
 
 /**
  * @generated from enum farhand.v1.QualityPreset

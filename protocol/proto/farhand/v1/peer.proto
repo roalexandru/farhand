@@ -101,6 +101,18 @@ message SessionOptions {
   // terminal-only or paused session; text a password manager marks as concealed or
   // transient is never sent.
   bool clipboard_sync = 5;
+  // What the host does with its screen when this screen session ends (README §6, After
+  // a session). Honoured by hosts that set HostFeatures.after_session; LEAVE only when
+  // HostFeatures.after_session_leave (the owner lets devices leave it unlocked), else the
+  // host restores. Someone using the host's own keyboard or mouse always wins.
+  AfterSession after_session = 6;
+}
+
+enum AfterSession {
+  AFTER_SESSION_RESTORE = 0;           // lock again if it was locked, display off again if it was off
+  AFTER_SESSION_LOCK = 1;              // lock (if unlocked)
+  AFTER_SESSION_LOCK_DISPLAY_OFF = 2;  // lock, and turn the display off after a short grace
+  AFTER_SESSION_LEAVE = 3;             // leave it as it is
 }
 
 enum QualityPreset {

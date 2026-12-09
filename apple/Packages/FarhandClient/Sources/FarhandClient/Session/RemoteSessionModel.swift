@@ -123,6 +123,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             if options.quality.preset == .auto { options.quality.preset = MacPreferences.quality(hostID: host.deviceID) }
             // Shared clipboard: the Mac sends text copied on it, if its owner allows that.
             options.clipboardSync = !options.terminalOnly && ClipboardSharing.enabled(for: host.deviceID)
+            options.afterSession = MacPreferences.afterSession(hostID: host.deviceID)
             s.options = options
             return s
         }
@@ -587,6 +588,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             hostStatus = s
         case .hostFeatures(let f)?:
             hostFeatures = f
+            MacPreferences.noteHostFeatures(f, hostID: host.deviceID)
             if !f.resolution { resolutionModes = []; resolutionChanged = false }
             applyResolution()
             if !f.privacyScreen { sentPrivacy = nil }

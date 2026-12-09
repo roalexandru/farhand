@@ -107,6 +107,59 @@ public enum MacPreferences {
         if b == .ask { defaults.removeObject(forKey: disconnectKey(hostID)) } else { defaults.set(b.rawValue, forKey: disconnectKey(hostID)) }
     }
 
+    // MARK: After a session
+
+    private static func afterKey(_ hostID: String) -> String { "client.afterSession.\(hostID)" }
+    private static func hostAfterKey(_ hostID: String) -> String { "client.hostAfterSession.\(hostID)" }
+    /// The Mac client's one choice for every Mac (Settings ▸ Controlling).
+    public static let globalAfterSessionKey = "client.afterSession"
+
+    /// What the Mac does with its screen when a session from this device ends: this Mac's
+    /// choice, else this device's general one, else put it back as it was.
+    public static func afterSession(hostID: String, defaults: UserDefaults = .standard) -> FHAfterSession {
+        let raw = defaults.object(forKey: afterKey(hostID)) as? Int ?? defaults.object(forKey: globalAfterSessionKey) as? Int ?? 0
+        return FHAfterSession(rawValue: raw) ?? .restore
+    }
+
+    public static func setAfterSession(_ c: FHAfterSession, hostID: String, defaults: UserDefaults = .standard) {
+        defaults.set(c.rawValue, forKey: afterKey(hostID))
+    }
+
+    /// The choices, in the order they're offered.
+    public static let afterSessionChoices: [FHAfterSession] = [.restore, .lock, .lockDisplayOff, .leave]
+
+    public static func title(_ c: FHAfterSession) -> String {
+        switch c {
+        case .lock: "Lock the Mac"
+        case .lockDisplayOff: "Lock and Turn Display Off"
+        case .leave: "Leave It as It Is"
+        default: "Put It Back as It Was"
+        }
+    }
+
+    /// What the Mac said about after-session choices in its last screen session.
+    public enum HostSupport: String, Sendable {
+        /// Never connected since this build, or only terminal sessions.
+        case unknown
+        /// An older Farhand: it puts itself back as it was by its own setting.
+        case unsupported
+        case allowsLeave
+        /// Its owner doesn't let devices leave it unlocked: "Leave" puts it back instead.
+        case noLeave
+    }
+
+    public static func hostSupport(hostID: String, defaults: UserDefaults = .standard) -> HostSupport {
+        defaults.string(forKey: hostAfterKey(hostID)).flatMap(HostSupport.init) ?? .unknown
+    }
+
+    /// Notes what a screen session's HostFeatures say. A host that sends features without
+    /// `after_session` but with `unlock` (every screen session since 0.1.11) is older.
+    public static func noteHostFeatures(_ f: FHHostFeatures, hostID: String, defaults: UserDefaults = .standard) {
+        let s: HostSupport
+        if f.afterSession { s = f.afterSessionLeave ? .allowsLeave : .noLeave } else if f.unlock { s = .unsupported } else { return }
+        defaults.set(s.rawValue, forKey: hostAfterKey(hostID))
+    }
+
     /// Everything kept for `hostID` on this device, for Forget.
     public static func forget(hostID: String, defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: nameKey(hostID))
@@ -114,6 +167,8 @@ public enum MacPreferences {
         for o in Option.allCases { defaults.removeObject(forKey: optionKey(o, hostID)) }
         defaults.removeObject(forKey: tapKey(hostID))
         defaults.removeObject(forKey: disconnectKey(hostID))
+        defaults.removeObject(forKey: afterKey(hostID))
+        defaults.removeObject(forKey: hostAfterKey(hostID))
         defaults.removeObject(forKey: "client.resolution.\(hostID)")
         PrivacyChoice.forget(hostID: hostID, defaults: defaults)
     }

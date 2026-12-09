@@ -1,4 +1,5 @@
 import CoreGraphics
+import FarhandCore
 @testable import FarhandHost
 import Foundation
 import XCTest
@@ -186,5 +187,90 @@ final class DisplayRestoreTests: XCTestCase {
         let m = LocalInputMonitor()
         m.release()                     // more releases than acquires: harmless
         XCTAssertFalse(m.localInput(since: 0))
+    }
+
+    // MARK: The device's choice (SessionOptions.after_session)
+
+    /// Found awake and unlocked; the device chose Lock: locked at once, display left on.
+    func testLockChoiceLocksAnAwakeUnlockedMac() {
+        let mac = FakeMac()
+        let r = restorer(mac)
+        r.setChoice(.lock)
+        r.sessionStarting()
+        mac.set { $0.clock = 160 }
+        r.sessionEnded()
+        XCTAssertEqual(mac.lockCalls, 1)
+        mac.fire()
+        XCTAssertEqual(mac.offCalls, 0)
+        XCTAssertEqual(r.currentState, .idle)
+    }
+
+    /// Lock and display off: locked at once, display off after the grace period.
+    func testLockAndDisplayOffChoice() {
+        let mac = FakeMac()
+        let r = restorer(mac)
+        r.setChoice(.lockDisplayOff)
+        r.sessionStarting()
+        mac.set { $0.clock = 160 }
+        r.sessionEnded()
+        XCTAssertEqual(mac.lockCalls, 1)
+        XCTAssertEqual(mac.offCalls, 0)
+        mac.fire()
+        XCTAssertEqual(mac.offCalls, 1)
+        XCTAssertEqual(mac.watching, 0)
+    }
+
+    /// Leave, allowed by the owner: a Mac found asleep and locked stays awake and unlocked.
+    func testLeaveChoiceLeavesTheMacWhenAllowed() {
+        let mac = FakeMac()
+        mac.set { $0.asleep = true; $0.locked = true }
+        let r = restorer(mac)
+        r.setChoice(.leave)
+        r.sessionStarting()
+        mac.set { $0.asleep = false; $0.locked = false; $0.clock = 160 }
+        r.sessionEnded()
+        mac.fire()
+        XCTAssertEqual(mac.lockCalls, 0)
+        XCTAssertEqual(mac.offCalls, 0)
+        XCTAssertEqual(mac.watching, 0)
+    }
+
+    /// Leave, but the owner turned "Let devices leave this Mac unlocked" off: put back.
+    func testOwnerVetoTurnsLeaveIntoRestore() {
+        let mac = FakeMac()
+        mac.set { $0.asleep = true; $0.locked = true }
+        let r = restorer(mac)
+        r.allowsLeave = { false }
+        r.setChoice(.leave)
+        r.sessionStarting()
+        mac.set { $0.asleep = false; $0.locked = false; $0.clock = 160 }
+        r.sessionEnded()
+        XCTAssertEqual(mac.lockCalls, 1)
+        mac.fire()
+        XCTAssertEqual(mac.offCalls, 1)
+    }
+
+    /// Someone used the Mac's own keyboard: even Lock leaves it to them.
+    func testLocalUseWinsOverLock() {
+        let mac = FakeMac()
+        let r = restorer(mac)
+        r.setChoice(.lockDisplayOff)
+        r.sessionStarting()
+        mac.set { $0.clock = 160; $0.lastLocal = 150 }
+        r.sessionEnded()
+        mac.fire()
+        XCTAssertEqual(mac.lockCalls, 0)
+        XCTAssertEqual(mac.offCalls, 0)
+    }
+
+    /// The plan for every choice, and an unknown value from a newer client restores.
+    func testPlanTable() {
+        let found = DisplayStateRestorer.Snapshot(displayAsleep: true, locked: false)
+        XCTAssertTrue(DisplayStateRestorer.plan(.restore, allowsLeave: true, before: found) == (false, true))
+        XCTAssertTrue(DisplayStateRestorer.plan(.lock, allowsLeave: true, before: found) == (true, false))
+        XCTAssertTrue(DisplayStateRestorer.plan(.lockDisplayOff, allowsLeave: false, before: found) == (true, true))
+        XCTAssertTrue(DisplayStateRestorer.plan(.leave, allowsLeave: true, before: found) == (false, false))
+        XCTAssertTrue(DisplayStateRestorer.plan(.leave, allowsLeave: false, before: found) == (false, true))
+        XCTAssertTrue(DisplayStateRestorer.plan(.UNRECOGNIZED(9), allowsLeave: true, before: found) == (false, true))
     }
 }

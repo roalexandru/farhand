@@ -4,8 +4,8 @@ import SwiftUI
 
 /// One paired Mac's settings on this device, from Edit… in the ⋯ menu on its card: its name here,
 /// how sessions with it start (quality, resolution, privacy screen), the saved unlock
-/// password, and Forget. What happens on the Mac itself after a session is the Mac
-/// owner's to set, so it is only explained here.
+/// password, what the Mac does when a session ends (its owner may refuse "leave it"),
+/// and Forget.
 struct MacSettingsSheet: View {
     let row: ClientDirectory.HostRow
     @EnvironmentObject var directory: ClientDirectory
@@ -17,6 +17,7 @@ struct MacSettingsSheet: View {
     @State private var passwordSaved: Bool
     @State private var tapTerminal: Bool
     @State private var onDisconnect: DisconnectBehavior
+    @State private var afterSession: FHAfterSession
     @State private var options: [MacPreferences.Option: Bool]
     @AppStorage(ClipboardSharing.preferenceKey) private var globalClipboard = true
     @AppStorage("swapCtrlCmd") private var globalSwap = false
@@ -35,12 +36,23 @@ struct MacSettingsSheet: View {
         _passwordSaved = State(initialValue: SavedMacPasswords.isSaved(hostID: id))
         _tapTerminal = State(initialValue: MacPreferences.tapOpensTerminal(hostID: id))
         _onDisconnect = State(initialValue: MacPreferences.onDisconnect(hostID: id))
+        _afterSession = State(initialValue: MacPreferences.afterSession(hostID: id))
         var o: [MacPreferences.Option: Bool] = [:]
         for k in MacPreferences.Option.allCases { o[k] = MacPreferences.option(k, hostID: id) }
         _options = State(initialValue: o)
     }
 
     private var hostID: String { row.peer.deviceID }
+
+    private var afterSessionFooter: String {
+        var t = "“Put It Back as It Was” locks the Mac again if you found it locked, and turns its display off again if it was off. Nothing happens on the Mac when someone used its own keyboard or mouse meanwhile. Reconnecting automatically tries three times; a session ended on purpose never reconnects by itself."
+        switch MacPreferences.hostSupport(hostID: hostID) {
+        case .unsupported: t += " This Mac's Farhand is older: until it's updated, it follows its own setting."
+        case .noLeave: t += " This Mac's owner doesn't let devices leave it unlocked, so “Leave It as It Is” puts it back as it was."
+        default: break
+        }
+        return t
+    }
 
     var body: some View {
         NavigationStack {
@@ -63,13 +75,22 @@ struct MacSettingsSheet: View {
                         Text("Shows the Screen").tag(false)
                         Text("Opens Terminal").tag(true)
                     }
+                } header: {
+                    Text("Connecting")
+                }
+
+                Section {
+                    Picker("The Mac", selection: $afterSession) {
+                        ForEach(MacPreferences.afterSessionChoices, id: \.self) { Text(MacPreferences.title($0)).tag($0) }
+                    }
+                    .accessibilityIdentifier("mac-after-session")
                     Picker("If the Connection Drops", selection: $onDisconnect) {
                         ForEach(DisconnectBehavior.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                 } header: {
-                    Text("Connecting")
+                    Text("When a Session Ends")
                 } footer: {
-                    Text("Reconnecting automatically tries three times. A session ended on purpose, on either side, never reconnects by itself.")
+                    Text(afterSessionFooter)
                 }
 
                 Section {
@@ -120,13 +141,6 @@ struct MacSettingsSheet: View {
                 }
 
                 Section {
-                    Text("Whether the Mac locks again and turns its display off after you disconnect, notifies its owner, or lets you hide its screen is set on that Mac, in Farhand's Settings.")
-                        .font(Theme.body(14)).foregroundStyle(Theme.textSecondary)
-                } header: {
-                    Text("After a Session")
-                }
-
-                Section {
                     LabeledContent("Device ID", value: PendingPairing.fingerprint(deviceID: hostID))
                         .font(.system(.body, design: .monospaced))
                     LabeledContent("Paired", value: row.peer.pairedAt.formatted(date: .abbreviated, time: .omitted))
@@ -145,6 +159,7 @@ struct MacSettingsSheet: View {
             .onChange(of: quality) { _, q in MacPreferences.setQuality(q, hostID: hostID) }
             .onChange(of: tapTerminal) { _, t in MacPreferences.setTapOpensTerminal(t, hostID: hostID) }
             .onChange(of: onDisconnect) { _, b in MacPreferences.setOnDisconnect(b, hostID: hostID) }
+            .onChange(of: afterSession) { _, c in MacPreferences.setAfterSession(c, hostID: hostID) }
             .onChange(of: resolution) { _, r in r.save(hostID: hostID) }
             .onChange(of: privacy) { _, p in PrivacyChoice.save(p, hostID: hostID) }
             .confirmationDialog("Forget \(row.peer.name)?", isPresented: $confirmForget, titleVisibility: .visible) {

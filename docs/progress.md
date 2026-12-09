@@ -3,6 +3,17 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## The iPhone chooses what the Mac does after a session (2026-12-09)
+
+User feedback on 0.1.15: what happens when a session ends should be set on the iPhone, not the Mac. The user chose to keep the Mac owner's veto on leaving it unlocked.
+
+- **Protocol:** `SessionOptions.after_session` (`RESTORE` default, `LOCK`, `LOCK_DISPLAY_OFF`, `LEAVE`); `HostFeatures.after_session` and `after_session_leave` (README §6, After a session). An unknown value restores. Hosts up to 0.1.15 ignore it and follow their own switch.
+- **Host:** `DisplayStateRestorer.plan` follows the device's choice; `LEAVE` only when the owner allows it, else restore. Someone using the Mac's own keyboard or mouse still wins over every choice. The Mac's "Put this Mac back as it was after a session" is replaced by "Let devices leave this Mac unlocked after a session" (General, default on, `HostSetting.leaveAfterSession`, ignores injected clicks; changing it re-sends HostFeatures).
+- **iPhone:** Edit… › When a Session Ends: The Mac (Put It Back as It Was / Lock the Mac / Lock and Turn Display Off / Leave It as It Is) above If the Connection Drops; the explanation-only After a Session section is gone. The footer says when the Mac's Farhand is older or its owner refuses Leave (from the last session's HostFeatures). **Mac client:** Settings › Controlling › After a Session, one choice for every Mac.
+- **Evidence:** FarhandHost 149 tests (6 new: Lock, Lock and display off, Leave allowed, owner veto turns Leave into restore, local use wins over Lock, the plan table incl. an unknown value); FarhandClient 134 (2 new: per-Mac/general fallback and Forget, host support from features); protocol vectors 318/318; both apps 0 warnings. Simulator: the new section and its four choices; picking Lock stores `client.afterSession.<id>` = 1.
+- **VM (real Mac app):** sleep suite 7/7 (run 20261209-162218), new test07: the device chose Leave, HostFeatures said `after_session` and `after_session_leave`, and the display found asleep stayed on after End (VNC brightness 106; test05's default turns it off). Same code, `--suite all` (20261209-161028): Mac client 16/16, probes 11/11, iOS XCUITest passed, loss 2/2; its sleep suite stopped at pairing on the local Worker's token rate limit (HTTP 429 after the long run), then passed alone. `scripts/test-all.sh` green.
+- **Not exercised:** on a real iPhone and Mac; the veto end to end (unit-tested; the switch can't be flipped from the test agent by design).
+
 ## Release 0.1.15 (2026-12-09)
 
 - **Released:** Mac 0.1.15 (100) from 84ffe30: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.15.dmg`. Installed Macs get it through Sparkle once idle. iOS 0.1.15 (100) uploaded to App Store Connect with `scripts/release-ios.sh` (TestFlight Internal after processing; the usual missing WebRTC dSYM warning). No Worker change.

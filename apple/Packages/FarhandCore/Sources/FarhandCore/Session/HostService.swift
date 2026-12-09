@@ -36,6 +36,13 @@ public protocol HostMediaProvider: AnyObject {
     /// A client's SetViewport. The provider answers with ViewportApplied itself, also
     /// when it goes back to the whole display on its own.
     func setViewport(_ request: FHSetViewport)
+    /// Whether the provider honours SessionOptions.after_session (HostFeatures.after_session).
+    var supportsAfterSession: Bool { get }
+    /// Whether the owner lets devices leave this Mac as it is after a session
+    /// (HostFeatures.after_session_leave); without it LEAVE is taken as RESTORE.
+    var allowsLeaveAfterSession: Bool { get }
+    /// The client's choice for the screen session about to start (before `startVideo`).
+    func setAfterSession(_ choice: FHAfterSession)
 }
 
 public extension HostMediaProvider {
@@ -48,6 +55,9 @@ public extension HostMediaProvider {
     func typeUnlock(password: String) {}
     var supportsViewport: Bool { false }
     func setViewport(_ request: FHSetViewport) {}
+    var supportsAfterSession: Bool { false }
+    var allowsLeaveAfterSession: Bool { false }
+    func setAfterSession(_ choice: FHAfterSession) {}
 }
 
 /// What the Mac host app plugs in for the privacy screen (README §6, Privacy screen): a
@@ -1113,6 +1123,7 @@ public final class HostService: NSObject, @unchecked Sendable {
                         self.videoGeneration = gen
                         let start = Task<HostVideo, Error> {
                             await previous?.value
+                            media.setAfterSession(offer.options.afterSession)
                             return try await media.startVideo(quality: offer.options.quality, clientIsPhone: isPhone)
                         }
                         self.videoStartChain = Task { _ = try? await start.value }
@@ -1522,6 +1533,8 @@ extension HostService: PeerSessionDelegate {
         f.unlock = !sessionOptions.terminalOnly && media?.canTypeUnlock == true
         f.privacyScreen = !sessionOptions.terminalOnly && privacy?.privacyScreenAllowed == true
         f.viewport = !sessionOptions.terminalOnly && media?.supportsViewport == true
+        f.afterSession = !sessionOptions.terminalOnly && media?.supportsAfterSession == true
+        f.afterSessionLeave = f.afterSession && media?.allowsLeaveAfterSession == true
         var m = FHChannelMessage()
         m.hostFeatures = f
         ps.send(m)
@@ -1594,6 +1607,12 @@ extension HostService: PeerSessionDelegate {
 
     /// The owner changed "Allow devices to hide this Mac's screen": tells the client, and
     /// takes the cover away when it was turned off.
+    /// The owner changed "Let devices leave this Mac unlocked after a session": tells the
+    /// client (the choice itself is read when the session ends).
+    public func afterSessionSettingChanged() {
+        queue.async { self.sendFeaturesLocked() }
+    }
+
     public func privacySettingChanged() {
         queue.async {
             if self.privacy?.privacyScreenAllowed != true, self.privacyScreen != .off || self.privacyAsked {

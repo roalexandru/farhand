@@ -104,12 +104,14 @@ final class HostController: NSObject, ObservableObject {
             updateInputLock()
         }
     }
-    /// "Put the Mac back as it was when a session ends" (Settings): lock it again if the
-    /// session found it locked, turn the display off again if it was off.
-    @Published var restoreOnEnd = true {
+    /// "Let devices leave this Mac unlocked after a session" (Settings, on by default). The
+    /// device in control chooses what happens when its session ends; off, its "leave it as
+    /// it is" puts this Mac back as the session found it instead.
+    @Published var leaveAfterSession = true {
         didSet {
-            guard restoreOnEnd != oldValue, !loadingSettings else { return }
-            save(.restoreOnEnd, restoreOnEnd)
+            guard leaveAfterSession != oldValue, !loadingSettings else { return }
+            save(.leaveAfterSession, leaveAfterSession)
+            service.afterSessionSettingChanged()
         }
     }
     /// The privacy screen's cover over this Mac's displays.
@@ -156,7 +158,7 @@ final class HostController: NSObject, ObservableObject {
         notifyOnConnect = HostSetting.sessionNotifications.isOn(trust)
         allowPrivacyScreen = HostSetting.privacyScreen.isOn(trust)
         privacyInputLock = HostSetting.privacyInputLock.isOn(trust)
-        restoreOnEnd = HostSetting.restoreOnEnd.isOn(trust)
+        leaveAfterSession = HostSetting.leaveAfterSession.isOn(trust)
     }
     /// "Allow terminal access" (Settings). Stored, like Pause, in the HMAC-authenticated
     /// trust store rather than UserDefaults, so another process can't quietly turn shell
@@ -287,7 +289,8 @@ final class HostController: NSObject, ObservableObject {
         service.files = hostFiles
         service.clipboard = hostClipboard
         service.privacy = self
-        media.restoreOnEnd = { [trust] in HostSetting.restoreOnEnd.isOn(trust) }
+        media.afterSessionEnabled = { true }
+        media.allowLeaveAfterSession = { [trust] in HostSetting.leaveAfterSession.isOn(trust) }
         #if !DEBUG
         // Approving a pairing while a device is in control needs the person at this Mac:
         // Touch ID or the account password, which injected clicks can't give (S2). Debug

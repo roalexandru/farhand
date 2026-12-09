@@ -84,8 +84,12 @@ private struct GeneralSettings: View {
                                     : "Needs the emergency stop shortcut, which is unavailable.")
                 }
                 .disabled(!host.allowPrivacyScreen || host.hotkeyProblem != nil)
-                Toggle(isOn: $host.restoreOnEnd) {
-                    SettingLabel("Put this Mac back as it was after a session", detail: "If a session found this Mac locked, it's locked again when the session ends; if its display was off, it's turned off again. Not when someone used this Mac's own keyboard or mouse meanwhile.")
+                // For the person at this Mac: the device in control can't switch it.
+                Toggle(isOn: Binding(get: { host.leaveAfterSession }, set: { on in
+                    guard !InjectedInputGuard.currentEventIsInjected else { return NSSound.beep() }
+                    host.leaveAfterSession = on
+                })) {
+                    SettingLabel("Let devices leave this Mac unlocked after a session", detail: "The device in control chooses what happens when its session ends: put this Mac back as it was (locked again if it was locked, display off again if it was off), lock it, lock it and turn the display off, or leave it as it is. Off: this Mac is never left as it is; it's put back as it was instead. Nothing happens when someone used this Mac's own keyboard or mouse meanwhile.")
                 }
                 // For the person at this Mac: the device in control can't switch it off.
                 Toggle(isOn: Binding(get: { host.notifyOnConnect }, set: { on in
@@ -274,6 +278,7 @@ private struct RemoteControlSettings: View {
     @AppStorage(ClipboardSharing.preferenceKey) private var shareClipboard = true
     @AppStorage(HEVCSupport.preferenceKey) private var useHEVC = HEVCSupport.defaultEnabled
     @AppStorage(SnapshotStore.preferenceKey) private var showPreviews = true
+    @AppStorage(MacPreferences.globalAfterSessionKey) private var afterSession = 0
     @EnvironmentObject var directory: ClientDirectory
 
     var body: some View {
@@ -295,6 +300,16 @@ private struct RemoteControlSettings: View {
                 }
             } header: {
                 Text("Clipboard")
+            }
+
+            Section {
+                Picker(selection: $afterSession) {
+                    ForEach(MacPreferences.afterSessionChoices, id: \.self) { Text(MacPreferences.title($0)).tag($0.rawValue) }
+                } label: {
+                    SettingLabel("When a session ends, the other Mac", detail: "“Put It Back as It Was” locks it again if you found it locked, and turns its display off again if it was off. Its owner may refuse “Leave It as It Is”. Nothing happens when someone used that Mac's own keyboard or mouse meanwhile.")
+                }
+            } header: {
+                Text("After a Session")
             }
 
             Section {

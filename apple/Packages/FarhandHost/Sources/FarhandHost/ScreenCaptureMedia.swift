@@ -133,12 +133,21 @@ public final class ScreenCaptureMedia: NSObject, HostMediaProvider, SCStreamOutp
     /// The Mac's own keyboard and mouse during a session: who was at the Mac, and the
     /// privacy screen's input lock (`blocking`).
     public let localInput: LocalInputMonitor
-    /// The owner's "Put the Mac back as it was when a session ends", read when a session
-    /// starts and ends. Off unless the app sets it (`DisplayStateRestorer.enabled`).
-    public var restoreOnEnd: () -> Bool {
+    /// Whether sessions act on the device's after-session choice (put back, lock, …). Off
+    /// unless the app turns it on (`DisplayStateRestorer.enabled`), so tests that capture
+    /// this Mac's screen never lock it or turn it off.
+    public var afterSessionEnabled: () -> Bool {
         get { restorer.enabled }
         set { restorer.enabled = newValue }
     }
+    /// The owner's "Let devices leave this Mac unlocked after a session".
+    public var allowLeaveAfterSession: () -> Bool {
+        get { restorer.allowsLeave }
+        set { restorer.allowsLeave = newValue }
+    }
+    public var supportsAfterSession: Bool { restorer.enabled() }
+    public var allowsLeaveAfterSession: Bool { restorer.allowsLeave() }
+    public func setAfterSession(_ choice: FHAfterSession) { restorer.setChoice(choice) }
     private let restorer: DisplayStateRestorer
 
     private let log = Logger(subsystem: "ai.pmnotes.farhand", category: "capture")

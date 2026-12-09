@@ -872,6 +872,12 @@ public nonisolated struct FHHostFeatures: Sendable {
   /// accepts SetViewport (zoom detail), answers with ViewportApplied
   public var viewport: Bool = false
 
+  /// honours SessionOptions.after_session
+  public var afterSession: Bool = false
+
+  /// its owner lets devices leave it as it is (AFTER_SESSION_LEAVE)
+  public var afterSessionLeave: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2388,7 +2394,7 @@ nonisolated extension FHTerminalExit: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HostFeatures"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0\u{1}resolution\0\u{3}clipboard_sync\0\u{1}unlock\0\u{3}privacy_screen\0\u{1}viewport\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}display_select\0\u{1}resolution\0\u{3}clipboard_sync\0\u{1}unlock\0\u{3}privacy_screen\0\u{1}viewport\0\u{3}after_session\0\u{3}after_session_leave\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2403,6 +2409,8 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
       case 5: try { try decoder.decodeSingularBoolField(value: &self.unlock) }()
       case 6: try { try decoder.decodeSingularBoolField(value: &self.privacyScreen) }()
       case 7: try { try decoder.decodeSingularBoolField(value: &self.viewport) }()
+      case 8: try { try decoder.decodeSingularBoolField(value: &self.afterSession) }()
+      case 9: try { try decoder.decodeSingularBoolField(value: &self.afterSessionLeave) }()
       default: break
       }
     }
@@ -2430,6 +2438,12 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if self.viewport != false {
       try visitor.visitSingularBoolField(value: self.viewport, fieldNumber: 7)
     }
+    if self.afterSession != false {
+      try visitor.visitSingularBoolField(value: self.afterSession, fieldNumber: 8)
+    }
+    if self.afterSessionLeave != false {
+      try visitor.visitSingularBoolField(value: self.afterSessionLeave, fieldNumber: 9)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2441,6 +2455,8 @@ nonisolated extension FHHostFeatures: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if lhs.unlock != rhs.unlock {return false}
     if lhs.privacyScreen != rhs.privacyScreen {return false}
     if lhs.viewport != rhs.viewport {return false}
+    if lhs.afterSession != rhs.afterSession {return false}
+    if lhs.afterSessionLeave != rhs.afterSessionLeave {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

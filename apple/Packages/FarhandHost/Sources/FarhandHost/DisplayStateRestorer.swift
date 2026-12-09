@@ -1,15 +1,19 @@
 import CoreGraphics
+import FarhandCore
 import Foundation
 import QuartzCore
 import os
 
-/// Puts the Mac back as a screen session found it ("Put the Mac back as it was when a
-/// session ends", on by default). A session wakes the display and keeps it on, and the
-/// person in control may unlock the Mac (Unlock button). When the session ends:
+/// What happens to the Mac's screen when a screen session ends, as the device in control
+/// chose (`SessionOptions.after_session`). A session wakes the display and keeps it on,
+/// and the person in control may unlock the Mac (Unlock button). When the session ends:
 ///
-/// - **It was locked and is unlocked now:** lock it again, at once.
-/// - **Its display was asleep:** turn the display off again after a short grace period,
-///   so a quick reconnect doesn't make it flicker.
+/// - **Restore** (the default): lock again at once if the session found it locked, and
+///   turn the display off again after a short grace period (so a quick reconnect doesn't
+///   make it flicker) if it was off.
+/// - **Lock:** lock at once. **Lock and display off:** lock, then the display after the grace.
+/// - **Leave:** nothing, if the owner allows it ("Let devices leave this Mac unlocked
+///   after a session", `allowsLeave`); otherwise restore.
 ///
 /// Neither happens when someone used the Mac's own keyboard, mouse or trackpad during the
 /// session or the grace period (`LocalInputMonitor`): they are at the Mac, and it is
@@ -53,6 +57,14 @@ final class DisplayStateRestorer: @unchecked Sendable {
         set { enabledLock.withLock { _enabled = newValue } }
     }
     private var _enabled: () -> Bool = { false }
+    /// The device's choice for the current session (`setChoice`, before `sessionStarting`).
+    private var choice: FHAfterSession = .restore
+    /// The owner's "Let devices leave this Mac unlocked after a session", read at the end.
+    var allowsLeave: () -> Bool {
+        get { enabledLock.withLock { _allowsLeave } }
+        set { enabledLock.withLock { _allowsLeave = newValue } }
+    }
+    private var _allowsLeave: () -> Bool = { true }
     private let enabledLock = NSLock()
     private let env: Environment
     private let queue = DispatchQueue(label: "farhand.display-restore")
@@ -65,6 +77,23 @@ final class DisplayStateRestorer: @unchecked Sendable {
     }
 
     var currentState: State { queue.sync { state } }
+
+    /// The device's choice for the session about to start; a session within the grace
+    /// period replaces the last one's.
+    func setChoice(_ c: FHAfterSession) {
+        queue.sync { choice = c }
+    }
+
+    /// What the session's end does, from the device's choice, the owner's veto on leaving
+    /// it and how the session found the Mac.
+    static func plan(_ choice: FHAfterSession, allowsLeave: Bool, before snap: Snapshot) -> (lock: Bool, displayOff: Bool) {
+        switch choice {
+        case .lock: (true, false)
+        case .lockDisplayOff: (true, true)
+        case .leave where allowsLeave: (false, false)
+        default: (snap.locked, snap.displayAsleep)
+        }
+    }
 
     /// Call before the session wakes the display.
     func sessionStarting() {
@@ -90,13 +119,15 @@ final class DisplayStateRestorer: @unchecked Sendable {
     func sessionEnded() {
         queue.sync {
             guard case .active(let snap, let since) = state else { return }
-            guard enabled(), snap.displayAsleep || snap.locked else { return finishLocked("nothing to restore") }
+            guard enabled() else { return finishLocked("off") }
+            let plan = Self.plan(choice, allowsLeave: allowsLeave(), before: snap)
+            guard plan.lock || plan.displayOff else { return finishLocked("nothing to do (\(choice))") }
             if env.localInputSince(since) { return finishLocked("someone used this Mac; left as it is") }
-            if snap.locked && !env.locked() {
+            if plan.lock && !env.locked() {
                 env.lockNow()
-                log.info("locked again")
+                log.info("locked (\(String(describing: self.choice), privacy: .public))")
             }
-            guard snap.displayAsleep else { return finishLocked("restored") }
+            guard plan.displayOff else { return finishLocked("done") }
             token &+= 1
             let t = token
             state = .pending(snap, since: since, token: t)

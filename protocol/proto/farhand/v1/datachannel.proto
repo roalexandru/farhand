@@ -224,6 +224,8 @@ message HostFeatures {
   bool unlock = 5;           // accepts Unlock (types it only into the lock screen)
   bool privacy_screen = 6;   // accepts SetPrivacyScreen (the owner allows hiding the screen)
   bool viewport = 7;         // accepts SetViewport (zoom detail), answers with ViewportApplied
+  bool after_session = 8;    // honours SessionOptions.after_session
+  bool after_session_leave = 9; // its owner lets devices leave it as it is (AFTER_SESSION_LEAVE)
 }
 
 // Client -> host ("fh-r"), zoom detail (README §6): stream only an area of the captured

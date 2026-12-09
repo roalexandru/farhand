@@ -764,6 +764,20 @@ export declare type HostFeatures = Message<"farhand.v1.HostFeatures"> & {
    * @generated from field: bool viewport = 7;
    */
   viewport: boolean;
+
+  /**
+   * honours SessionOptions.after_session
+   *
+   * @generated from field: bool after_session = 8;
+   */
+  afterSession: boolean;
+
+  /**
+   * its owner lets devices leave it as it is (AFTER_SESSION_LEAVE)
+   *
+   * @generated from field: bool after_session_leave = 9;
+   */
+  afterSessionLeave: boolean;
 };
 
 /**

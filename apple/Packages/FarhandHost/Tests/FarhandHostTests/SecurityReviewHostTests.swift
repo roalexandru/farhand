@@ -169,15 +169,15 @@ final class HostSettingTests: XCTestCase {
         let trust = open()
         XCTAssertFalse(HostSetting.privacyInputLock.isOn(trust, defaults: defaults))
         XCTAssertTrue(HostSetting.privacyScreen.isOn(trust, defaults: defaults))
-        XCTAssertTrue(HostSetting.restoreOnEnd.isOn(trust, defaults: defaults))
-        for s in [HostSetting.privacyInputLock, .privacyScreen, .restoreOnEnd] {
+        XCTAssertTrue(HostSetting.leaveAfterSession.isOn(trust, defaults: defaults))
+        for s in [HostSetting.privacyInputLock, .privacyScreen, .leaveAfterSession] {
             defaults.set(!s.onByDefault, forKey: s.legacyDefaultsKey)
             XCTAssertEqual(s.isOn(trust, defaults: defaults), s.onByDefault, "\(s.rawValue) read a default")
         }
         XCTAssertTrue(HostSetting.privacyInputLock.set(true, in: trust, defaults: defaults))
         XCTAssertTrue(HostSetting.privacyInputLock.isOn(open(), defaults: defaults))
-        XCTAssertTrue(HostSetting.restoreOnEnd.set(false, in: trust, defaults: defaults))
-        XCTAssertFalse(HostSetting.restoreOnEnd.isOn(open(), defaults: defaults))
+        XCTAssertTrue(HostSetting.leaveAfterSession.set(false, in: trust, defaults: defaults))
+        XCTAssertFalse(HostSetting.leaveAfterSession.isOn(open(), defaults: defaults))
     }
 
     /// The attack from the review: `defaults write … host.allowFileTransfer -bool true`.

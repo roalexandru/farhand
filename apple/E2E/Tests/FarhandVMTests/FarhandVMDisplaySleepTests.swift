@@ -85,6 +85,25 @@ final class FarhandVMDisplaySleepTests: VMTestCase {
         XCTAssertGreaterThan(b, 20, "the display was turned off on someone using the Mac")
     }
 
+    /// The device chose "Leave It as It Is" (the owner allows it by default): a session that
+    /// found the display asleep leaves it on when it ends, unlike test05. The host says it
+    /// honours the choice in HostFeatures.
+    func test07_leaveChoiceKeepsTheDisplayOn() throws {
+        _ = try agent.call(AgentAPI.Path.shell, ShellCommand(command: "pmset displaysleepnow"), as: ShellResult.self)
+        pump(15)
+        XCTAssertLessThan(try vmScreenBrightness(), 5, "the VM's display is asleep before connecting")
+        let (s, rec) = try connect(afterSession: .leave)
+        try waitFor(5, "host features") { rec.features != nil }
+        XCTAssertEqual(rec.features?.afterSession, true, "the host honours SessionOptions.after_session")
+        XCTAssertEqual(rec.features?.afterSessionLeave, true, "the owner lets devices leave it (default)")
+        pump(3)
+        s.end()
+        pump(15)
+        let b = try vmScreenBrightness()
+        print("METRIC e2e leave_choice_display_after_end_brightness=\(Int(b))")
+        XCTAssertGreaterThan(b, 20, "the display was turned off although the device chose to leave it")
+    }
+
     /// Runs `command` (puts the display to sleep), waits, connects, waits 20 s with no
     /// input and checks the newest frame isn't black.
     private func sessionShowsScreen(after command: String, label: String) throws {
