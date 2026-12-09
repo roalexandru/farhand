@@ -124,7 +124,7 @@ for M in light dark; do
   launch "-FarhandDemoWindows pair -FarhandDemoPairing confirming"; shot pair-confirm-$M
   launch "-FarhandDemoWindows pair -FarhandDemoPairing wrong"; shot pair-wrong-code-$M
 
-  for T in general devices remote privacy; do
+  for T in general sharing devices remote privacy; do
     asuser "defaults write ai.pmnotes.farhand.mac settings.tab -string $T"
     launch "-FarhandDemoMacs YES -FarhandShowWindows settings" 6; shot settings-$T-$M
   done

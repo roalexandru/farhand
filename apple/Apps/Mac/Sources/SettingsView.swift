@@ -4,7 +4,8 @@ import FarhandCore
 import FarhandHost
 import SwiftUI
 
-/// Farhand ▸ Settings… (⌘,): a standard tabbed macOS settings window.
+/// Farhand ▸ Settings… (⌘,): a standard tabbed macOS settings window. One size for
+/// every tab, so the window doesn't jump when you switch; a longer tab scrolls.
 struct SettingsView: View {
     /// Opens on the tab used last, like other Mac apps' settings.
     @AppStorage("settings.tab") private var tab = "general"
@@ -13,6 +14,8 @@ struct SettingsView: View {
         TabView(selection: $tab) {
             GeneralSettings()
                 .tabItem { Label("General", systemImage: "gearshape") }.tag("general")
+            SharingSettings()
+                .tabItem { Label("Sharing", systemImage: "rectangle.inset.filled.and.person.filled") }.tag("sharing")
             DevicesSettings()
                 .tabItem { Label("Devices", systemImage: "laptopcomputer.and.iphone") }.tag("devices")
             RemoteControlSettings()
@@ -20,19 +23,11 @@ struct SettingsView: View {
             PrivacySettings()
                 .tabItem { Label("Privacy", systemImage: "hand.raised") }.tag("privacy")
         }
-        .frame(width: 540)
+        .frame(width: 540, height: 500)
     }
 }
 
-extension View {
-    /// A settings tab sized to its content, like first-party settings windows (no
-    /// scrolling, no empty space): the window resizes when the tab changes.
-    fileprivate func settingsTab() -> some View {
-        scrollDisabled(true).fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-// MARK: General (this Mac as a host)
+// MARK: General (this Mac)
 
 private struct GeneralSettings: View {
     @EnvironmentObject var host: HostController
@@ -48,72 +43,59 @@ private struct GeneralSettings: View {
                     Text("Open at login")
                 }
                 if let loginError { Text(loginError).font(.subheadline).foregroundStyle(Color.red) }
-                Toggle(isOn: $host.keepAwake) {
-                    Text("Keep this Mac awake while sharing")
-                }
-                Toggle(isOn: $host.allowRouterMapping) {
-                    Text("Use router port mapping")
-                }
-            } header: {
-                Text("This Mac")
-            }
-
-            Section {
-                Toggle(isOn: $host.allowTerminal) {
-                    SettingLabel("Allow terminal access", detail: "Paired devices can open a shell as you, also while this Mac is locked. Off doesn't stop a device that controls the screen from using Terminal itself.")
-                }
-                Toggle(isOn: $host.allowFileTransfer) {
-                    Text("Allow file transfer")
-                }
-                Toggle(isOn: $host.shareClipboard) {
-                    SettingLabel("Share clipboard with devices", detail: "Text you copy here goes to the device controlling this Mac, and that device can set or fetch this Mac's clipboard.")
-                }
-                Toggle(isOn: $host.allowResolutionChange) {
-                    Text("Allow devices to change the resolution")
-                }
-                Toggle(isOn: $host.allowPrivacyScreen) {
-                    SettingLabel("Allow devices to hide this Mac's screen", detail: "The device in control can cover this screen with frosted glass or a dark curtain, so people nearby can't watch. The cover names the device and how to stop it. Sessions that hid the screen say so in Devices.")
-                }
-                // For the person at this Mac: the device in control can't switch it on.
-                Toggle(isOn: Binding(get: { host.privacyInputLock }, set: { on in
-                    guard !InjectedInputGuard.currentEventIsInjected else { return NSSound.beep() }
-                    host.privacyInputLock = on
-                })) {
-                    SettingLabel("Block keyboard and mouse while hidden", detail: host.hotkeyProblem == nil
-                                    ? "Only the device in control can use this Mac while its screen is hidden. \(GlobalHotkey.displayString) still ends the session. Password fields can't be blocked."
-                                    : "Needs the emergency stop shortcut, which is unavailable.")
-                }
-                .disabled(!host.allowPrivacyScreen || host.hotkeyProblem != nil)
-                // For the person at this Mac: the device in control can't switch it.
-                Toggle(isOn: Binding(get: { host.leaveAfterSession }, set: { on in
-                    guard !InjectedInputGuard.currentEventIsInjected else { return NSSound.beep() }
-                    host.leaveAfterSession = on
-                })) {
-                    SettingLabel("Let devices leave this Mac unlocked after a session", detail: "The device in control chooses what happens when its session ends: put this Mac back as it was (locked again if it was locked, display off again if it was off), lock it, lock it and turn the display off, or leave it as it is. Off: this Mac is never left as it is; it's put back as it was instead. Nothing happens when someone used this Mac's own keyboard or mouse meanwhile.")
-                }
-                // For the person at this Mac: the device in control can't switch it off.
-                Toggle(isOn: Binding(get: { host.notifyOnConnect }, set: { on in
-                    guard !InjectedInputGuard.currentEventIsInjected else { return NSSound.beep() }
-                    host.notifyOnConnect = on
-                })) {
-                    Text("Notify when a device connects")
-                }
-                LabeledContent {
+                Toggle("Keep awake while sharing", isOn: $host.keepAwake)
+                Toggle("Router port mapping", isOn: $host.allowRouterMapping)
+                LabeledContent("Emergency stop") {
                     Text(host.hotkeyProblem == nil ? GlobalHotkey.displayString : "Unavailable")
                         .font(.system(size: 13, design: .monospaced))
-                        .foregroundStyle(host.hotkeyProblem == nil ? Color.primary : Color.orange)
-                } label: {
-                    SettingLabel("Emergency stop", detail: host.hotkeyProblem.map { "Unavailable: \($0). Use End Session in the menu." }
-                                    ?? "Ends the session and pauses sharing.")
+                        .foregroundStyle(host.hotkeyProblem == nil ? Color.secondary : Color.orange)
                 }
-            } header: {
-                Text("Safety")
+                .help(host.hotkeyProblem.map { "Unavailable: \($0). Use End Session in the menu." } ?? "Ends the session and pauses sharing.")
             }
 
             UpdatesSection()
         }
         .formStyle(.grouped)
-        .settingsTab()
+    }
+}
+
+// MARK: Sharing (what devices controlling this Mac may do)
+
+private struct SharingSettings: View {
+    @EnvironmentObject var host: HostController
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Open a terminal", isOn: $host.allowTerminal)
+                Toggle("Send and receive files", isOn: $host.allowFileTransfer)
+                Toggle("Use the clipboard", isOn: $host.shareClipboard)
+                Toggle("Change the resolution", isOn: $host.allowResolutionChange)
+                Toggle("Hide the screen", isOn: $host.allowPrivacyScreen)
+                // The owner's switches: the device in control can't flip them.
+                Toggle("Leave it unlocked after a session", isOn: atThisMac($host.leaveAfterSession))
+            } header: {
+                Text("Devices can")
+            }
+
+            Section {
+                Toggle(isOn: atThisMac($host.privacyInputLock)) {
+                    Text("Block keyboard and mouse while hidden")
+                    if host.hotkeyProblem != nil { Text("Needs the emergency stop shortcut.") }
+                }
+                .disabled(!host.allowPrivacyScreen || host.hotkeyProblem != nil)
+                Toggle("Notify when a device connects", isOn: atThisMac($host.notifyOnConnect))
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    /// Changes only from this Mac's own keyboard and mouse, never from the device in control.
+    private func atThisMac(_ b: Binding<Bool>) -> Binding<Bool> {
+        Binding(get: { b.wrappedValue }, set: { on in
+            guard !InjectedInputGuard.currentEventIsInjected else { return NSSound.beep() }
+            b.wrappedValue = on
+        })
     }
 }
 
@@ -194,8 +176,6 @@ private struct DevicesSettings: View {
                 }
             } header: {
                 Text("Recent Sessions")
-            } footer: {
-                footer("Kept on this Mac only.")
             }
 
             Section {
@@ -210,7 +190,6 @@ private struct DevicesSettings: View {
             IdentitySection()
         }
         .formStyle(.grouped)
-        .settingsTab()
         .alert(revoking.map { "Revoke \($0.name)?" } ?? "", isPresented: present($revoking), presenting: revoking) { peer in
             Button("Cancel", role: .cancel) {}
             Button("Revoke", role: .destructive) { atThisMac { host.revoke(peer); selected = nil } }
@@ -295,44 +274,21 @@ private struct RemoteControlSettings: View {
             }
 
             Section {
-                Toggle(isOn: $shareClipboard) {
-                    SettingLabel("Share clipboard", detail: "Copy on either Mac, paste on the other. Applies from the next connection.")
-                }
-            } header: {
-                Text("Clipboard")
-            }
-
-            Section {
-                Picker(selection: $afterSession) {
+                Toggle("Share clipboard", isOn: $shareClipboard)
+                Picker("After a session", selection: $afterSession) {
                     ForEach(MacPreferences.afterSessionChoices, id: \.self) { Text(MacPreferences.title($0)).tag($0.rawValue) }
-                } label: {
-                    SettingLabel("When a session ends, the other Mac")
                 }
-            } header: {
-                Text("After a Session")
+                Toggle("Mac previews", isOn: $showPreviews)
             }
 
             Section {
-                Toggle(isOn: $showPreviews) {
-                    SettingLabel("Show previews of your Macs", detail: "A small, blurred picture of each Mac's screen from your last session. Turning this off deletes them.")
-                }
-            } header: {
-                Text("Your Macs")
-            }
-
-            Section {
-                Toggle(isOn: $forceRelay) {
-                    Text("Always use relay server")
-                }
-                Toggle(isOn: $useHEVC) {
-                    Text("Use HEVC video")
-                }
+                Toggle("Relay only", isOn: $forceRelay)
+                Toggle("HEVC video", isOn: $useHEVC)
             } header: {
                 Text("Advanced")
             }
         }
         .formStyle(.grouped)
-        .settingsTab()
         .onChange(of: swapCtrlCmd) { _, on in if on { Telemetry.feature(.ctrlCmdSwapOn) } }
         .onChange(of: forceRelay) { _, on in if on { Telemetry.feature(.alwaysRelayOn) } }
         .onChange(of: showPreviews) { _, on in
@@ -361,11 +317,10 @@ private struct PrivacySettings: View {
             } header: {
                 Text("Usage Data")
             } footer: {
-                footer("Never includes your screen, keystrokes, clipboard or terminal.")
+                footer("Anonymous. Never your screen or what you type.")
             }
         }
         .formStyle(.grouped)
-        .settingsTab()
     }
 }
 
@@ -378,7 +333,7 @@ private struct UpdatesSection: View {
     var body: some View {
         Section {
             LabeledContent("Version", value: Self.version)
-            Toggle("Install updates automatically", isOn: Binding(get: { autoInstall }, set: { on in
+            Toggle("Install automatically", isOn: Binding(get: { autoInstall }, set: { on in
                 updater.automaticallyInstalls = on
                 autoInstall = updater.automaticallyInstalls
             }))
@@ -395,9 +350,7 @@ private struct UpdatesSection: View {
 
     static var version: String {
         let info = Bundle.main.infoDictionary
-        let v = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let b = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(v) (\(b))"
+        return info?["CFBundleShortVersionString"] as? String ?? "?"
     }
 }
 
@@ -412,8 +365,6 @@ private struct IdentitySection: View {
             }
         } header: {
             Text("This Mac")
-        } footer: {
-            footer("Other devices show this ID while pairing.")
         }
     }
 }
@@ -423,25 +374,4 @@ private struct IdentitySection: View {
 private func footer(_ text: String) -> some View {
     Text(text).font(.subheadline).foregroundStyle(Color.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
-}
-
-/// A setting's title with one short line under it, as in System Settings.
-private struct SettingLabel: View {
-    let title: String
-    let detail: String?
-
-    init(_ title: String, detail: String? = nil) {
-        self.title = title
-        self.detail = detail
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-            if let detail {
-                Text(detail).font(.subheadline).foregroundStyle(Color.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
 }
