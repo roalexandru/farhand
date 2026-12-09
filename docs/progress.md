@@ -3,6 +3,13 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Release 0.1.17 (2026-12-09)
+
+- **Released:** Mac 0.1.17 (104) from cf64836: notarized, stapled, appcast signed; every live URL matched the local file and `/downloads/latest.dmg` redirects to `Farhand-0.1.17.dmg`. iOS 0.1.17 uploaded with `scripts/release-ios.sh` (TestFlight Internal after processing). Worker deployed earlier the same day from c93d9f4 (version 72cf545a, 171/171 tests, smoke test passed; only regenerated protobuf code changed).
+- **0.1.16:** the iOS build (from c93d9f4) reached App Store Connect; the Mac release stopped at notarization because a Farhand session had relocked this Mac (the default after-session choice puts a locked Mac back locked), so `notarytool` couldn't read `farhand-notary`. Nothing was published for the Mac; 0.1.17 supersedes it.
+- **This Mac's host:** updated by Sparkle from 0.1.13 to 0.1.17 (overdue check, staged, installed on quit; Developer ID team WM5L4JJN9A). 0.1.13's 1920 px phone cap was the main cause of the Duo blur.
+- **In it:** the iPhone chooses what the Mac does after a session, and Fit This Screen for the iPhone Duo (below).
+
 ## Fit This Screen on an iPhone Duo (2026-12-09)
 
 User feedback from an open iPhone Duo controlling this Mac mini (5K Studio Display): still blurry, and "Fit This Screen" should do the math for the Duo.
