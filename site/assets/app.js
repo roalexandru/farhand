@@ -64,7 +64,10 @@
         if (btn) { btn.href = "/downloads/" + latest.dmg + "?src=site"; btn.textContent = "Download for Mac · " + latest.version; }
         const meta = document.querySelector("[data-latest-meta]");
         if (meta) meta.textContent = `Version ${latest.version} · ${day(latest.date)} · ${mb(latest.dmg_bytes)}`;
-        for (const [i, r] of valid.entries()) {
+        const limit = Number(rows.dataset.limit) || valid.length;
+        const more = document.querySelector("[data-releases-more]");
+        if (more && valid.length > limit) more.hidden = false;
+        for (const [i, r] of valid.slice(0, limit).entries()) {
           const tr = document.createElement("tr");
           const cells = [String(r.version), day(r.date), "macOS " + (r.minimum_macos || "14.0").replace(/\.0$/, "") + "+", r.dmg_bytes ? mb(r.dmg_bytes) : ""];
           for (const text of cells) { const td = document.createElement("td"); td.textContent = text; tr.appendChild(td); }

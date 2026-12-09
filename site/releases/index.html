@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>All versions · Farhand</title>
+  <meta name="description" content="Every Farhand for Mac version, with downloads.">
+  <meta name="theme-color" content="#0B0D10">
+  <meta name="color-scheme" content="dark">
+  <link rel="canonical" href="https://farhand.pmnotes.ai/releases/">
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="nav is-scrolled legal-nav" id="top">
+    <div class="wrap nav__inner">
+      <a class="brand" href="/" aria-label="Farhand home">
+        <img src="/assets/icon.png" alt="" width="28" height="28">
+        <span>Farhand</span>
+      </a>
+      <a class="btn btn--sm" href="/#download">Get Farhand</a>
+    </div>
+  </header>
+
+  <main id="main" class="legal">
+    <div class="wrap">
+      <h1>All Mac versions</h1>
+      <p class="sub">You only need the latest. Installed copies update themselves.</p>
+      <div class="releases" data-releases hidden>
+        <table>
+          <thead><tr><th scope="col">Version</th><th scope="col">Released</th><th scope="col">Requires</th><th scope="col">Size</th><th scope="col"><span class="vh">Download</span></th></tr></thead>
+          <tbody data-releases-rows></tbody>
+        </table>
+        <p class="releases__note">SHA-256 checksums are in <a href="/downloads/releases.json">releases.json</a>.</p>
+      </div>
+      <noscript><p><a href="/downloads/latest.dmg">Download the latest version</a></p></noscript>
+    </div>
+  </main>
+</body>
+</html>

@@ -198,6 +198,36 @@
             <h3>iPad</h3>
             <p>The same app runs on iPad, full screen or in a window.</p>
           </article>
+          <article class="feat reveal">
+            <div class="feat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M12 11v6M9.5 14.5 12 17l2.5-2.5"/></svg></div>
+            <h3>Files and clipboard</h3>
+            <p>Send files both ways. Copy text on the Mac and paste it on your iPhone.</p>
+          </article>
+          <article class="feat reveal">
+            <div class="feat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M6 8l12 6M6 14l12-6"/></svg></div>
+            <h3>Hide the Mac's screen</h3>
+            <p>Blur or black out the Mac's display while you work, so nobody nearby can watch.</p>
+          </article>
+          <article class="feat reveal">
+            <div class="feat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 7.5-2"/></svg></div>
+            <h3>Unlock</h3>
+            <p>Mac locked? Tap Unlock and Farhand types the password. Save it behind Face ID if you like.</p>
+          </article>
+          <article class="feat reveal">
+            <div class="feat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.5"/></svg></div>
+            <h3>Wakes your Mac</h3>
+            <p>Connecting wakes a sleeping Mac. When you're done it locks again, or stays as you left it. Your choice, per Mac.</p>
+          </article>
+          <article class="feat reveal">
+            <div class="feat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="1.5" y="5" width="11" height="8" rx="1.5"/><rect x="11.5" y="8" width="11" height="8" rx="1.5"/><path d="M15 20h4M17 16v4"/></svg></div>
+            <h3>Every display</h3>
+            <p>Switch between the Mac's displays, and pick a resolution that fits your screen.</p>
+          </article>
+          <article class="feat reveal">
+            <div class="feat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21M8 10.5h5M10.5 8v5"/></svg></div>
+            <h3>Sharp when zoomed</h3>
+            <p>Zoom in on small text and the Mac sends that area at full detail.</p>
+          </article>
         </div>
       </div>
     </section>
@@ -293,12 +323,12 @@
           </article>
         </div>
         <div class="releases" id="releases" data-releases hidden>
-          <h3>All Mac versions</h3>
+          <h3>Latest Mac version</h3>
           <table>
             <thead><tr><th scope="col">Version</th><th scope="col">Released</th><th scope="col">Requires</th><th scope="col">Size</th><th scope="col"><span class="vh">Download</span></th></tr></thead>
-            <tbody data-releases-rows></tbody>
+            <tbody data-releases-rows data-limit="1"></tbody>
           </table>
-          <p class="releases__note">Installed copies update themselves. <a href="/privacy/">Privacy</a>. SHA-256 checksums are in <a href="/downloads/releases.json">releases.json</a>.</p>
+          <p class="releases__note">Installed copies update themselves. <a href="/releases/" data-releases-more hidden>Older versions</a></p>
         </div>
       </div>
     </section>
