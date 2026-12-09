@@ -50,7 +50,7 @@ struct SettingsView: View {
         } header: {
             Text("Hardware Keyboard")
         } footer: {
-            Text("For PC keyboards: Ctrl+C sends ⌘C.")
+            Text("Ctrl+C sends ⌘C.")
         }
     }
 
@@ -62,8 +62,6 @@ struct SettingsView: View {
             .accessibilityIdentifier("setting-share-clipboard")
         } header: {
             Text("Clipboard")
-        } footer: {
-            Text("Text you copy on the Mac during a session is ready to paste on this iPhone. To send text to the Mac, tap the paste key above the keyboard; touch and hold it to put the text on the Mac's clipboard instead.")
         }
     }
 
@@ -76,20 +74,18 @@ struct SettingsView: View {
                     if await ConnectGate.authenticate(reason: reason) { requireAuth = on }
                 }
             })) {
-                SettingLabel(ConnectGate.title(method: authMethod), symbol: authSymbol, color: .green)
+                SettingLabel("Require \(authMethod ?? "Passcode")", symbol: authSymbol, color: .green)
             }
             .disabled(authMethod == nil && !requireAuth)
             .accessibilityIdentifier("setting-require-auth")
             Toggle(isOn: $showPreviews) {
-                SettingLabel("Show Previews of Your Macs", symbol: "photo", color: .purple)
+                SettingLabel("Mac Previews", symbol: "photo", color: .purple)
             }
             .accessibilityIdentifier("setting-show-previews")
         } header: {
             Text("Security")
         } footer: {
-            Text(authMethod == nil
-                 ? "Set a passcode on this \(deviceKind) to require it before connecting. Previews are small, blurred pictures of each Mac's screen from your last session; turning them off deletes them."
-                 : "Asks before a session starts from this screen. Previews are small, blurred pictures of each Mac's screen from your last session; turning them off deletes them.")
+            if authMethod == nil { Text("Needs a passcode on this \(deviceKind).") }
         }
         .onChange(of: showPreviews) { _, on in
             SnapshotStore.setEnabled(on)
@@ -127,7 +123,7 @@ struct SettingsView: View {
         } footer: {
             // Only while sharing is on: nothing to explain once it's off.
             if usageData {
-                Text("Farhand shares anonymous usage and crash data, never your screen, keystrokes, clipboard or terminal.")
+                Text("Anonymous. Never your screen or what you type.")
             }
         }
     }
@@ -135,18 +131,16 @@ struct SettingsView: View {
     private var advanced: some View {
         Section {
             Toggle(isOn: $forceRelay) {
-                SettingLabel("Always Use Relay", symbol: "arrow.triangle.branch", color: .orange)
+                SettingLabel("Relay Only", symbol: "arrow.triangle.branch", color: .orange)
             }
             .accessibilityIdentifier("setting-force-relay")
             if HEVCSupport.decoderAvailable {
                 Toggle(isOn: $useHEVC) {
-                    SettingLabel("Use HEVC Video", symbol: "textformat.size", color: .teal)
+                    SettingLabel("HEVC Video", symbol: "textformat.size", color: .teal)
                 }
             }
         } header: {
             Text("Advanced")
-        } footer: {
-            Text("Applies the next time you connect.")
         }
     }
 
@@ -154,7 +148,7 @@ struct SettingsView: View {
         Section {
             LabeledContent("Version", value: Self.version)
             LabeledContent("Device Name", value: directory.deviceName)
-            LabeledContent("This \(deviceKind)'s ID") {
+            LabeledContent("Device ID") {
                 Text(directory.ownFingerprint).font(Theme.mono(13)).textSelection(.enabled)
             }
             Link(destination: URL(string: "https://farhand.pmnotes.ai")!) {
