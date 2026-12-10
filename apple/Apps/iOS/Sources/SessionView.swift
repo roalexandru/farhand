@@ -18,6 +18,11 @@ struct SessionView: View {
     /// fades: it sat over the Mac's menu bar (the clock) and, on an open iPhone Duo, in
     /// the screen's rounded corner (2026-12-10).
     @State private var badgeRoute: SessionStats.Route?
+    /// Taller than wide. Side insets then aren't avoided: the picture sits mid-screen,
+    /// away from a camera at the top, and the closed iPhone Duo's 84 pt column down the
+    /// right pushed the picture and the bar off centre, a fifth of the width unused
+    /// (2026-12-10).
+    @State private var portrait = false
     @State private var pickingFiles = false
     @State private var pickingPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
@@ -31,10 +36,10 @@ struct SessionView: View {
     var body: some View {
         ZStack {
             Theme.stage.ignoresSafeArea()
-            // Full height, but clear of side insets (Dynamic Island in landscape, a
-            // vertical system bar on iPhone Duo or iPad) so nothing you touch sits under them.
+            // Full height, but in landscape clear of side insets (Dynamic Island, the
+            // iPhone Duo's camera column) so nothing you touch sits under them.
             Surface(model: model, keyboardUp: $keyboardUp)
-                .ignoresSafeArea(.container, edges: .vertical)
+                .ignoresSafeArea(.container, edges: portrait ? .all : .vertical)
                 // iPad: drop files from another app onto the session to send them to the Mac.
                 .dropDestination(for: PickedFile.self) { files, _ in
                     guard model.hostFeatures.files, !files.isEmpty else { return false }
@@ -42,6 +47,7 @@ struct SessionView: View {
                     return true
                 }
             ConnectingOverlay(model: model).allowsHitTesting(false)
+                .ignoresSafeArea(.container, edges: portrait ? .horizontal : [])
             VStack {
                 HStack(alignment: .top) {
                     if showHUD { StatsHUD(model: model) }
@@ -63,12 +69,17 @@ struct SessionView: View {
             // The bar floats on its own layer and can be dragged anywhere above the keys strip;
             // the strip stays on top of the keyboard.
             SessionBarLayer(keyboardUp: keyboardUp) { toolbar($0) }
-            if case .ended(let msg) = model.display { endedCard(msg) }
-            if case .failed(let msg) = model.display { endedCard(msg) }
+                .ignoresSafeArea(.container, edges: portrait ? .horizontal : [])
+            Group {
+                if case .ended(let msg) = model.display { endedCard(msg) }
+                if case .failed(let msg) = model.display { endedCard(msg) }
+            }
+            .ignoresSafeArea(.container, edges: portrait ? .horizontal : [])
             // The app-switcher snapshot is taken after the app leaves .active; cover the
             // live remote screen so it isn't kept there sharp (F-12/F-31 follow-up).
             if scenePhase != .active { privacyCover }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: { portrait = $0 }
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             Task { model.sendFiles(await PickedFile.importScoped(urls)) }
