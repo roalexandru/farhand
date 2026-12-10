@@ -13,6 +13,14 @@ bottom tracks each acceptance check and the evidence for it.
 
 - **Tried on the iPhone Duo simulator against the VM host (2026-12-10):** paired, Fit Screen, real session. Open (951×669 pt): the VM lists only 1x modes, so Fit took 1344×1008 (4:3) with thin side bars, like the user's photo; picture and bar centred. Closed mid-session, held upright: the outer screen reports an 84 pt column down the right (the camera), which the session kept clear of, so the picture and bar sat off centre with a fifth of the width unused. In portrait the session now ignores side insets (the picture sits mid-screen, away from the camera; `SessionView.portrait`), also for the connecting and ended cards; landscape keeps clear of them. Checked after the change: closed upright uses the full width, centred; open unchanged. Sheets survive unfolding (Settings stayed open). The route badge wasn't seen (the VM is on the same network, where it hides).
 
+## Release 0.1.19 (2026-12-10)
+
+- **Mac 0.1.19 (build 118)** published with `release-mac.sh` (notarized, stapled, Sparkle-signed); `/downloads/latest.dmg` redirects to Farhand-0.1.19.dmg.
+- **iOS 0.1.19** uploaded with `release-ios.sh` (TestFlight Internal after processing; the usual WebRTC dSYM warning).
+- **Worker + site** deployed first (version 15f7b671, 175 tests): `session_video` allowlist and counters, the `/admin` Picture card, privacy page fields.
+- **In it:** Fit skips low-resolution modes of another shape (the open iPhone Duo's black bars and soft picture); the iPhone route badge clears the corners and fades after 4 s; the session uses the full width in portrait (closed Duo); About with icon, copyright and links; `session_video` telemetry.
+- **Before release:** test-all passed (both apps 0 warnings). The Duo layout was checked on the iPhone Duo simulator against the VM host; no full VM suite or UX tour this time. Still to check on a real Duo: the sharp Fit mode and the badge.
+
 ## Release 0.1.18 (2026-12-09)
 
 - **Mac 0.1.18 (build 113)** published with `release-mac.sh` (notarized, stapled, Sparkle-signed); `/downloads/latest.dmg` redirects to Farhand-0.1.18.dmg.
