@@ -73,6 +73,28 @@ final class ResolutionChoiceTests: XCTestCase {
         XCTAssertEqual(ResolutionChoice.bestFit(studio, for: CGSize(width: 678, height: 466), scale: 3), m(1024, 576))
     }
 
+    func testFitSkipsLowResolutionModesOfAnotherShape() {
+        // A MacBook-style list that also offers 4:3 and 5:4 modes at 1x only. The open Duo
+        // (1.42:1) is closest to 4:3, but 1024×768 at 1x is 1024 px for a 2853 px screen.
+        let list = [m(1710, 1112), m(1470, 956), m(1280, 1024, hidpi: false), m(1280, 832),
+                    m(1024, 768, hidpi: false), m(1024, 665), m(800, 600, hidpi: false)]
+        let duo = CGSize(width: 951, height: 669)
+        XCTAssertEqual(ResolutionChoice.bestFit(list, for: duo, scale: 3), m(1470, 956))
+        // An iPad likewise keeps a sharp mode.
+        XCTAssertEqual(ResolutionChoice.bestFit(list, for: CGSize(width: 1180, height: 820)), m(1280, 832))
+        // A 4:3 mode drawn at 2x is sharp enough to be considered; 16:10 is close enough in
+        // shape that the size nearer the target still decides.
+        XCTAssertEqual(ResolutionChoice.bestFit(list + [m(1024, 768)], for: duo, scale: 3), m(1470, 956))
+        XCTAssertEqual(ResolutionChoice.bestFit([m(1920, 1080), m(1024, 768)], for: duo, scale: 3), m(1024, 768))
+        // A plain 1x monitor: every mode is 1x, so the sharpness floor is its own widest.
+        let plain = [m(1920, 1080, hidpi: false), m(1680, 1050, hidpi: false), m(1600, 1200, hidpi: false),
+                     m(1280, 1024, hidpi: false), m(1024, 768, hidpi: false)]
+        XCTAssertEqual(ResolutionChoice.bestFit(plain, for: duo, scale: 3), m(1600, 1200, hidpi: false))
+        // Only low-resolution modes: still picks one.
+        XCTAssertEqual(ResolutionChoice.bestFit([m(1024, 768, hidpi: false), m(800, 600, hidpi: false)], for: duo, scale: 3),
+                       m(1024, 768, hidpi: false))
+    }
+
     func testExactModeOrSameSize() {
         XCTAssertEqual(ResolutionChoice.mode(width: 1440, height: 900, hidpi: true).wanted(from: modes, fit: .zero), m(1440, 900))
         // Offered only at another density: still that size.

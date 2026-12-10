@@ -14,6 +14,10 @@ struct SessionView: View {
     /// Mode to return to when leaving pan mode from its pill.
     @AppStorage("lastPointerMode") private var lastPointerMode = TrackpadInterpreter.Mode.trackpad.rawValue
     @State private var modeToast: String?
+    /// The route badge shows for a few seconds when the route is known or changes, then
+    /// fades: it sat over the Mac's menu bar (the clock) and, on an open iPhone Duo, in
+    /// the screen's rounded corner (2026-12-10).
+    @State private var badgeRoute: SessionStats.Route?
     @State private var pickingFiles = false
     @State private var pickingPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
@@ -42,9 +46,10 @@ struct SessionView: View {
                 HStack(alignment: .top) {
                     if showHUD { StatsHUD(model: model) }
                     Spacer()
-                    PathBadge(route: model.stats.route)
+                    if let badgeRoute { PathBadge(route: badgeRoute).transition(.opacity) }
                 }
-                .padding(.horizontal, 12)
+                // Clear of the screen's rounded corners.
+                .padding(.horizontal, 28).padding(.top, 10)
                 if model.hostStatus.screenLocked, model.display == .live {
                     LockedPill(unlock: model.unlocker) { keyboardUp = false }
                 }
@@ -91,6 +96,7 @@ struct SessionView: View {
             model.incomingDirectory = ReceivedFiles.directory
             PickedFile.clearOutbox()
             model.start()
+            showBadge(model.stats.route)
             UIApplication.shared.isIdleTimerDisabled = true
         }
         .onDisappear {
@@ -110,6 +116,7 @@ struct SessionView: View {
                 }
             }
         }
+        .onChange(of: model.stats.route) { _, route in showBadge(route) }
         .onChange(of: model.hostStatus.screenLocked) { _, locked in
             if !locked { model.unlocker.macUnlocked() }
         }
@@ -170,6 +177,15 @@ struct SessionView: View {
             .transition(.opacity)
             .padding(.top, 8)
             .allowsHitTesting(false)
+    }
+
+    private func showBadge(_ route: SessionStats.Route) {
+        guard PathBadge.isShown(route) else { badgeRoute = nil; return }
+        withAnimation(.easeOut(duration: 0.15)) { badgeRoute = route }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            if badgeRoute == route { withAnimation(.easeIn(duration: 0.4)) { badgeRoute = nil } }
+        }
     }
 
     private func showModeToast(_ text: String) {

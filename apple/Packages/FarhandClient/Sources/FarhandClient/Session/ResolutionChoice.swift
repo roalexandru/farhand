@@ -82,14 +82,28 @@ public enum ResolutionChoice: Equatable, Hashable, Sendable {
         return target
     }
 
+    /// A mode with fewer pixels across than this share of what Fit wants (or of the
+    /// display's most, if it has fewer) isn't considered while sharper ones exist.
+    public static let minFitSharpness: CGFloat = 0.7
+
+    /// Pixels across the stream carries in `m`.
+    static func pixelWidth(_ m: FHDisplayMode) -> CGFloat { CGFloat(m.widthPt) * (m.hidpi ? 2 : 1) }
+
     /// The mode closest to the device's shape, then closest to `fitTargetWidth`, HiDPI on
-    /// a tie. Mac displays are landscape, so a portrait device is matched as if turned
-    /// sideways (people turn the phone for the Mac screen).
+    /// a tie, among the modes sharp enough for it (`minFitSharpness`). Mac displays are
+    /// landscape, so a portrait device is matched as if turned sideways (people turn the
+    /// phone for the Mac screen). An open iPhone Duo (about 1.42:1) on a Mac that also
+    /// lists 1024×768 at 1x got that low-resolution 4:3 mode: black bars on both sides and
+    /// a soft picture (2026-12-10); a sharp 16:10 or 16:9 mode with thin bars is better.
     public static func bestFit(_ modes: [FHDisplayMode], for size: CGSize, scale: CGFloat = 2) -> FHDisplayMode? {
         guard size.width > 0, size.height > 0, !modes.isEmpty else { return nil }
         let long = max(size.width, size.height), short = min(size.width, size.height)
         let aspect = long / short
         let targetWidth = fitTargetWidth(for: size, scale: scale)
+        let most = modes.map(pixelWidth).max() ?? 0
+        let floor = min(targetWidth * 2, most) * minFitSharpness
+        let sharp = modes.filter { pixelWidth($0) >= floor }
+        let modes = sharp.isEmpty ? modes : sharp
         func shapeError(_ m: FHDisplayMode) -> CGFloat {
             guard m.heightPt > 0 else { return .infinity }
             return abs(log(CGFloat(m.widthPt) / CGFloat(m.heightPt) / aspect))

@@ -7,6 +7,8 @@ bottom tracks each acceptance check and the evidence for it.
 
 - **About window (user feedback: "ugly"):** the standard panel showed the whole license file as scrolling credits. Now it's icon, name, "Version 0.1.18" (no build number), copyright, and one centered line: Website · Acknowledgements (opens ThirdPartyNotices.txt). `scripts/ux-tour.sh` shoots it (`-FarhandDemoWindows about`). Built with 0 warnings; not yet seen on screen.
 
+- **Open iPhone Duo (user photo, 2026-12-10: "not working well"):** the picture had black bars on both sides and the "↔ Direct" badge sat in the screen's rounded corner, over the Mac's clock. Cause of the bars: Fit chose by shape first, and the Duo (about 1.42:1) is closest to 4:3, so on a Mac that also lists 1024×768 at 1x it got that mode (1024 px across a 2853 px screen, soft). Fit now considers only modes with at least 70% of the pixels it wants (or of the display's widest mode, if that has fewer), falling back to all (`ResolutionChoice.minFitSharpness`; `testFitSkipsLowResolutionModesOfAnotherShape`: a MacBook-style list gives 1470×956 HiDPI instead of 1024×768 at 1x). The iPhone's route badge is now inset from the corners and fades 4 s after the route appears or changes. The host Mac wasn't this one, so its mode list is inferred from the photo; not yet seen on the Duo (the Simulator panel wasn't approved).
+
 ## Release 0.1.18 (2026-12-09)
 
 - **Mac 0.1.18 (build 113)** published with `release-mac.sh` (notarized, stapled, Sparkle-signed); `/downloads/latest.dmg` redirects to Farhand-0.1.18.dmg.
