@@ -11,6 +11,7 @@ public enum TelemetryEventName: String, CaseIterable, Codable, Sendable {
     case appLaunch = "app_launch"
     case onboarding
     case sessionQuality = "session_quality"
+    case sessionVideo = "session_video"
     case networkSwitch = "network_switch"
     case feature
     case error
@@ -69,6 +70,32 @@ public enum TelemetryRoute: String, CaseIterable, Codable, Sendable {
     case lan, ipv6, router, internet, relay, unknown
 
     public init(_ r: SessionStats.Route) { self = TelemetryRoute(rawValue: r.rawValue) ?? .unknown }
+}
+
+/// What the viewer asked the host's display to run at (session_video.resolution).
+public enum TelemetryResolution: String, CaseIterable, Codable, Sendable {
+    /// The Mac's own resolution.
+    case native
+    /// Fit Screen: picked from the viewer's screen shape and size.
+    case fit
+    /// One mode the viewer picked from the list.
+    case mode
+    case unknown
+}
+
+/// Why the host's encoder held back (WebRTC `qualityLimitationReason`, session_video.limitation).
+public enum TelemetryLimitation: String, CaseIterable, Codable, Sendable {
+    case none, cpu, bandwidth, other, unknown
+
+    public init(webRTC s: String) {
+        switch s.lowercased() {
+        case "": self = .unknown
+        case "none": self = .none
+        case "cpu": self = .cpu
+        case "bandwidth": self = .bandwidth
+        default: self = .other
+        }
+    }
 }
 
 public enum TelemetryCandidateType: String, CaseIterable, Codable, Sendable {
@@ -241,6 +268,30 @@ public enum TelemetrySchema {
                 "duration_s": 0...604_800,
                 "local_hour": 0...23,
             ]),
+        .sessionVideo: Event(
+            strings: [
+                "role": values(TelemetryRole.self),
+                "resolution": values(TelemetryResolution.self),
+                "limitation": values(TelemetryLimitation.self),
+            ],
+            numbers: [
+                "view_w_pt": 0...10_000,
+                "view_h_pt": 0...10_000,
+                "view_scale": 0...4,
+                "display_w": 0...16_384,
+                "display_h": 0...16_384,
+                "unused_view_pct": 0...100,
+                "fps_p5": 0...240,
+                "loss_pct": 0...100,
+                "freezes": 0...1_000_000,
+                "freeze_s": 0...604_800,
+                "pli": 0...1_000_000,
+                "jitter_ms_p50": 0...10_000,
+                "encode_ms_p50": 0...10_000,
+                "resolution_changes": 0...10_000,
+                "view_changes": 0...10_000,
+                "limited_pct": 0...100,
+            ]),
         .networkSwitch: Event(strings: ["from": values(TelemetrySwitchNetwork.self), "to": values(TelemetrySwitchNetwork.self)],
                               numbers: ["recovery_ms": 0...600_000, "black_frames": 0...1_000_000]),
         .feature: Event(strings: ["name": values(TelemetryFeature.self)], numbers: ["count": 1...100_000]),
@@ -350,6 +401,80 @@ public struct TelemetryEvent: Codable, Sendable, Equatable {
         put("width", q.width.map(Double.init))
         put("height", q.height.map(Double.init))
         return TelemetryEvent(.sessionQuality, at: date, s: s, n: n)
+    }
+}
+
+extension TelemetryEvent {
+    public static func sessionVideo(_ v: SessionVideoSummary, at date: Date = Date()) -> TelemetryEvent {
+        var s = ["role": v.role.rawValue, "resolution": v.resolution.rawValue]
+        if let l = v.limitation { s["limitation"] = l.rawValue }
+        var n: [String: Double] = [
+            "freezes": Double(v.freezes),
+            "freeze_s": (v.freezeS * 10).rounded() / 10,
+            "pli": Double(v.pli),
+            "resolution_changes": Double(v.resolutionChanges),
+            "view_changes": Double(v.viewChanges),
+        ]
+        func put(_ k: String, _ v: Double?, _ scale: Double = 1) {
+            if let v, v.isFinite { n[k] = (v * scale).rounded() / scale }
+        }
+        put("view_w_pt", v.viewWidthPt)
+        put("view_h_pt", v.viewHeightPt)
+        put("view_scale", v.viewScale, 100)
+        put("display_w", v.displayWidthPx.map(Double.init))
+        put("display_h", v.displayHeightPx.map(Double.init))
+        put("unused_view_pct", v.unusedViewPct, 10)
+        put("fps_p5", v.fpsP5, 10)
+        put("loss_pct", v.lossPct, 100)
+        put("jitter_ms_p50", v.jitterMsP50, 10)
+        put("encode_ms_p50", v.encodeMsP50, 100)
+        put("limited_pct", v.limitedPct, 10)
+        return TelemetryEvent(.sessionVideo, at: date, s: s, n: n)
+    }
+}
+
+/// Inputs of a session_video event (screen sessions): how the picture fitted the viewer's
+/// screen and how smooth it was. No content: sizes, counts and shares only.
+public struct SessionVideoSummary: Sendable, Equatable {
+    public var role: TelemetryRole
+    public var resolution: TelemetryResolution = .unknown
+    /// Most frequent reason the encoder held back while it did (host); nil when unknown.
+    public var limitation: TelemetryLimitation?
+    public var viewWidthPt: Double?
+    public var viewHeightPt: Double?
+    public var viewScale: Double?
+    public var displayWidthPx: Int?
+    public var displayHeightPx: Int?
+    /// Median share of the view the whole picture leaves empty (black bars) when fitted.
+    public var unusedViewPct: Double?
+    public var fpsP5: Double?
+    public var lossPct: Double?
+    public var freezes: Int64 = 0
+    public var freezeS: Double = 0
+    public var pli: Int64 = 0
+    public var jitterMsP50: Double?
+    public var encodeMsP50: Double?
+    public var resolutionChanges = 0
+    public var viewChanges = 0
+    public var limitedPct: Double?
+
+    public init(role: TelemetryRole) { self.role = role }
+}
+
+/// What the viewer's screen looks like, for session_video (the app reports it as it changes).
+public struct SessionViewNote: Sendable, Equatable {
+    public var widthPt: Double
+    public var heightPt: Double
+    public var scale: Double
+    public var resolution: TelemetryResolution
+    public var displayWidthPx: Int
+    public var displayHeightPx: Int
+
+    public init(widthPt: Double, heightPt: Double, scale: Double, resolution: TelemetryResolution,
+                displayWidthPx: Int = 0, displayHeightPx: Int = 0) {
+        self.widthPt = widthPt; self.heightPt = heightPt; self.scale = scale
+        self.resolution = resolution
+        self.displayWidthPx = displayWidthPx; self.displayHeightPx = displayHeightPx
     }
 }
 

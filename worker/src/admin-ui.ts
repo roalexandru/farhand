@@ -289,6 +289,19 @@ function quality(o, ae) {
       metric("Networks", Object.keys(q.network).map(function (k) { return nice(k) + " " + q.network[k]; }).join(" · ") || "none reported", "", Object.keys(q.network).length ? "good" : "none"),
       metric("TURN this month", "projected " + num(o.cost.projected_gb) + " GB of " + num(o.cost.free_gb) + " GB free", num(o.cost.mtd_gb) + " GB", o.cost.pace_share >= t.turnPaceBad ? "bad" : o.cost.pace_share >= t.turnPaceWatch ? "watch" : "good"),
       metric("TURN credentials issued", "every session asks; relaying happens only when direct fails", num(q.ice.turn), "good")))));
+  var pic = q.picture;
+  if (pic && pic.reports) {
+    var u = pic.unused, l = pic.loss, perSession = pic.freezes / pic.reports;
+    var byPlat = Object.keys(pic.unused_by_platform || {}).map(function (k) { var x = pic.unused_by_platform[k]; return nice(k) + " ≤ " + (x.p50 == null ? "n/a" : x.p50 + "%"); }).join(" · ");
+    var counts = function (o) { return Object.keys(o).sort(function (a, c) { return o[c] - o[a]; }).map(function (k) { return nice(k) + " " + o[k]; }).join(" · ") || "none reported"; };
+    b.appendChild(el("div", { cls: "row" },
+      el("div", { cls: "card" }, el("h3", { text: "Picture (screen sessions)" }), el("div", { cls: "metrics" },
+        metric("Screen left empty (median)", "black bars with the whole picture fitted · " + (byPlat || "by platform n/a"), u.n ? (u.p50 == null ? "over 45%" : "≤ " + u.p50 + "%") : "n/a", u.n ? (u.p50 == null || u.p50 > 10 ? "watch" : "good") : "none"),
+        metric("Resolution asked for", "the viewer's choice for the Mac's display", counts(pic.resolution), "good"),
+        metric("Freezes", num(pic.freezes) + " in " + plural(pic.reports, "session") + " · " + num(pic.freeze_s) + " s frozen", num(perSession) + " per session", perSession > 1 ? "watch" : "good"),
+        metric("Packet loss (median)", "received video packets lost", l.n ? (l.p50 == null ? "over 10%" : "≤ " + l.p50 + "%") : "n/a", l.n ? (l.p50 == null || l.p50 > 2 ? "watch" : "good") : "none"),
+        metric("Encoder held back by", "host reports: what limited quality most", counts(pic.limited), "good")))));
+  }
   b.appendChild(el("p", { cls: "note", text: "Percentiles are bucket upper bounds (≤). " + (ae && ae.available && !ae.error ? "Exact values are in Analytics Engine." : "Exact percentiles need an Analytics Engine API token (docs/setup.md §1c, optional).") }));
 }
 

@@ -47,6 +47,29 @@ function ms(v: number | null, over = false, last: number = BUCKETS.ms[BUCKETS.ms
   return v >= 1000 ? `≤ ${(v / 1000).toFixed(v % 1000 ? 1 : 0)} s` : `≤ ${v} ms`;
 }
 
+/** session_video (screen sessions, from 0.1.19): how the picture fitted and how smooth it was. */
+async function picture(db: D1Database, from: string) {
+  const sv = await counters(db, "sv_sessions", from);
+  const viewer = sv.filter((r) => r.key.split("|")[0] !== "host");
+  const sum = (rows: ReadonlyArray<Row>, by: (k: string) => string) => {
+    const out: Record<string, number> = {};
+    for (const r of rows) { const k = by(r.key); out[k] = (out[k] ?? 0) + r.value; }
+    return out;
+  };
+  const unusedRows = await counters(db, "h_unused_view_pct", from);
+  const viewers = total(viewer);
+  return {
+    reports: viewers,
+    resolution: sum(viewer, (k) => k.split("|")[1] ?? "unknown"),
+    unused: quant(merge(splitHist(unusedRows))),
+    unused_by_platform: Object.fromEntries(Object.entries(splitHist(unusedRows)).map(([p, h]) => [p, quant(h)])),
+    loss: quant(sum(await counters(db, "h_loss_pct", from), (k) => k)),
+    freezes: total(await counters(db, "sv_freezes", from)),
+    freeze_s: total(await counters(db, "sv_freeze_s", from)),
+    limited: sum(await counters(db, "sv_limited", from), (k) => k),
+  };
+}
+
 async function latestMacVersion(env: Env): Promise<string | null> {
   try {
     const obj = await env.UPDATES?.get("downloads/releases.json");
@@ -187,6 +210,7 @@ export async function overview(env: Env, now = Date.now(), days = 7) {
     network,
     routes,
     ice: { turn: total((await counters(db, "ice", from30)).filter((r) => r.key === "turn")) },
+    picture: await picture(db, from30),
   };
 
   // ---- stability (7 days) ----

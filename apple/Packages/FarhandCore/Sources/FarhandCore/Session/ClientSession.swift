@@ -205,7 +205,7 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         guard let q = quality else { return }
         quality = nil
         pendingSwitch = nil
-        Telemetry.record(q.event(endReason: end, firstFrameMs: options.terminalOnly ? nil : timings.firstFrameMs))
+        for e in q.events(endReason: end, firstFrameMs: options.terminalOnly ? nil : timings.firstFrameMs) { Telemetry.record(e) }
         Telemetry.flushSoon()
     }
 
@@ -215,6 +215,11 @@ public final class ClientSession: NSObject, @unchecked Sendable {
         pendingSwitch = nil
         // The renderer keeps the last frame on screen through a recovery, so nothing goes black.
         Telemetry.record(.networkSwitch(from: sw.from, to: sw.to, recoveryMs: recoveryMs, blackFrames: 0))
+    }
+
+    /// The viewer's screen and resolution choice, for session_video. Cheap; call on change.
+    public func noteView(_ v: SessionViewNote) {
+        queue.async { self.quality?.note(view: v) }
     }
 
     // MARK: - input

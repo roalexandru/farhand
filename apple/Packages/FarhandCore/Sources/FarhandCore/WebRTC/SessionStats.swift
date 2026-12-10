@@ -63,6 +63,13 @@ public struct SessionStats: Equatable, Sendable {
     public var jitterBufferDelayS: Double = 0
     public var jitterBufferEmitted: Double = 0
     public var qualityLimitation = ""
+    /// Lifetime counters for session_video: packets (received side), freezes and keyframe
+    /// requests (sent by the receiver, received by the sender).
+    public var packetsLost: Int64 = 0
+    public var packetsReceived: Int64 = 0
+    public var freezeCount: Int64 = 0
+    public var freezeS: Double = 0
+    public var pliCount: Int64 = 0
     public var codec = ""
     public var timestamp = Date()
 
@@ -111,6 +118,11 @@ public struct SessionStats: Equatable, Sendable {
                 bytesReceived = Int64(num(s, "bytesReceived") ?? 0)
                 framesDecoded = Int64(num(s, "framesDecoded") ?? 0)
                 framesDropped = Int64(num(s, "framesDropped") ?? 0)
+                packetsLost = max(0, Int64(num(s, "packetsLost") ?? 0))
+                packetsReceived = Int64(num(s, "packetsReceived") ?? 0)
+                freezeCount = Int64(num(s, "freezeCount") ?? 0)
+                freezeS = num(s, "totalFreezesDuration") ?? 0
+                pliCount = Int64(num(s, "pliCount") ?? 0)
                 if let t = num(s, "totalDecodeTime") {
                     totalDecodeTimeS = t
                     if framesDecoded > 0 { avgDecodeMs = t * 1000 / Double(framesDecoded) }
@@ -132,6 +144,7 @@ public struct SessionStats: Equatable, Sendable {
                     if enc > 0 { avgEncodeMs = t * 1000 / enc }
                 }
                 qualityLimitation = str(s, "qualityLimitationReason") ?? ""
+                pliCount = Int64(num(s, "pliCount") ?? 0)
                 if let cid = str(s, "codecId"), let c = stats[cid] { codec = str(c, "mimeType") ?? "" }
             }
         }

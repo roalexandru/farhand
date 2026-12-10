@@ -839,7 +839,7 @@ public final class HostService: NSObject, @unchecked Sendable {
         generation &+= 1
         if let q = quality {
             quality = nil
-            Telemetry.record(q.event(endReason: telemetry ?? TelemetryEndReason(local: reason)))
+            for e in q.events(endReason: telemetry ?? TelemetryEndReason(local: reason)) { Telemetry.record(e) }
             Telemetry.flushSoon()
         }
         failTimer?.cancel()

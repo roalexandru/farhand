@@ -365,6 +365,74 @@ final class TelemetryTests: XCTestCase {
         XCTAssertNil(term.n["rtt_p50_ms"])
     }
 
+    /// The open iPhone Duo from 2026-12-10: a 951×669 pt screen showing a 4:3 stream.
+    func testSessionVideoForTheDuo() {
+        var q = SessionQualityCollector(role: .client, peerPlatform: .mac, kind: .screen)
+        q.note(view: SessionViewNote(widthPt: 951, heightPt: 669, scale: 3, resolution: .fit, displayWidthPx: 3840, displayHeightPx: 2160))
+        for i in 1...20 {
+            var s = SessionStats()
+            s.fps = i <= 2 ? 2 : 30  // nearest rank: p5 of 21 samples is the 2nd lowest
+            s.width = 1344; s.height = 1008
+            s.framesDecoded = Int64(i) * 30
+            s.jitterBufferMs = 12
+            s.packetsReceived = Int64(i) * 99; s.packetsLost = Int64(i)
+            s.freezeCount = i >= 10 ? 1 : 0; s.freezeS = i >= 10 ? 0.5 : 0
+            s.pliCount = Int64(i / 5)
+            q.add(s)
+        }
+        // A new stream (ICE restart) restarts WebRTC's counters: still counted forward.
+        var s = SessionStats()
+        s.fps = 30; s.width = 1920; s.height = 1080; s.framesDecoded = 30
+        s.packetsReceived = 100; s.freezeCount = 1; s.freezeS = 0.25; s.pliCount = 1
+        q.add(s)
+        // Folded shut mid-session.
+        q.note(view: SessionViewNote(widthPt: 466, heightPt: 678, scale: 3, resolution: .fit))
+
+        let v = q.videoSummary()!
+        XCTAssertEqual(v.resolution, .fit)
+        XCTAssertEqual(v.viewWidthPt, 466)
+        XCTAssertNil(v.displayWidthPx, "unknown display size isn't reported as 0")
+        XCTAssertEqual(v.viewChanges, 1)
+        XCTAssertEqual(v.resolutionChanges, 1)
+        XCTAssertEqual(v.unusedViewPct!, (1 - (1344.0 / 1008) / (951.0 / 669)) * 100, accuracy: 0.01)
+        XCTAssertEqual(v.fpsP5, 2)
+        XCTAssertEqual(v.lossPct!, 20.0 * 100 / (20 + 1980 + 100), accuracy: 0.001)
+        XCTAssertEqual(v.freezes, 2)
+        XCTAssertEqual(v.freezeS, 0.75, accuracy: 0.001)
+        XCTAssertEqual(v.pli, 5)
+        XCTAssertEqual(v.jitterMsP50, 12)
+        XCTAssertNil(v.limitation, "a receiver doesn't know why the sender held back")
+        let e = TelemetryEvent.sessionVideo(v)
+        XCTAssertTrue(e.isValid)
+        XCTAssertEqual(e.n["unused_view_pct"], 6.2)
+        XCTAssertNil(e.s["limitation"])
+
+        let events = q.events(endReason: .user)
+        XCTAssertEqual(events.map(\.name), [.sessionQuality, .sessionVideo])
+        XCTAssertNil(SessionQualityCollector(role: .client, peerPlatform: .mac, kind: .terminal).videoSummary())
+    }
+
+    func testSessionVideoOnTheHost() {
+        var q = SessionQualityCollector(role: .host, peerPlatform: .ios, kind: .screen)
+        for (i, reason) in ["none", "bandwidth", "bandwidth", "cpu"].enumerated() {
+            var s = SessionStats()
+            s.fps = 30; s.width = 2560; s.height = 1600
+            s.framesEncoded = Int64(i + 1) * 30
+            s.avgEncodeMs = 4
+            s.qualityLimitation = reason
+            q.add(s)
+        }
+        let v = q.videoSummary()!
+        XCTAssertEqual(v.limitation, .bandwidth)
+        XCTAssertEqual(v.limitedPct, 75)
+        XCTAssertEqual(v.encodeMsP50, 4)
+        XCTAssertNil(v.unusedViewPct)
+        XCTAssertEqual(v.resolution, .unknown)
+        XCTAssertTrue(TelemetryEvent.sessionVideo(v).isValid)
+        XCTAssertEqual(TelemetryLimitation(webRTC: "other"), .other)
+        XCTAssertEqual(SessionQualityCollector.unusedPct(viewW: 100, viewH: 100, streamW: 16, streamH: 9), 43.75, accuracy: 0.001)
+    }
+
     func testEndReasonMapping() {
         XCTAssertEqual(TelemetryEndReason(local: .user), .user)
         XCTAssertEqual(TelemetryEndReason(remote: .user), .peer)

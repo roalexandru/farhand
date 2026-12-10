@@ -103,6 +103,10 @@ export const BUCKETS = {
   ms: [100, 250, 500, 1000, 2000, 3000, 5000, 10000],
   rtt: [10, 20, 40, 60, 80, 100, 150, 250, 500, 1000],
   fps: [5, 10, 15, 20, 30, 45, 60, 90, 120],
+  /** session_video.unused_view_pct: share of the screen the picture leaves empty. */
+  unused: [1, 3, 5, 10, 15, 20, 30, 45, 100],
+  /** session_video.loss_pct */
+  loss: [0.1, 0.5, 1, 2, 5, 10, 100],
 } as const;
 
 export function bucketOf(v: number, bounds: readonly number[]): string {
@@ -144,6 +148,12 @@ export function histQuantile(counts: Record<string, number>, q: number): number 
  *   h_first_frame_ms  path|bucket                 client-side histograms (BUCKETS.ms)
  *   h_rtt_p50_ms      path|bucket                 (BUCKETS.rtt)
  *   h_fps_p50         path|bucket                 (BUCKETS.fps)
+ *   sv_sessions       role|resolution|platform    session_video reports (screen sessions)
+ *   h_unused_view_pct platform|bucket             viewer side: screen left empty (BUCKETS.unused)
+ *   h_loss_pct        bucket                      viewer side (BUCKETS.loss)
+ *   sv_freezes        platform                    viewer side: sum of freezes
+ *   sv_freeze_s       platform                    viewer side: sum of frozen seconds
+ *   sv_limited        limitation                  host side: what held the encoder back most
  *   ns_switches       from>to
  *   h_recovery_ms     bucket                      (BUCKETS.ms)
  *   ns_black_frames   ""                          sum
@@ -181,6 +191,19 @@ export function countersFor(e: ValidEvent, app: AppInfo, now = Date.now()): Coun
         if (e.n.first_frame_ms !== undefined) out.push(c("h_first_frame_ms", `${path}|${bucketOf(e.n.first_frame_ms, BUCKETS.ms)}`));
         if (e.n.rtt_p50_ms !== undefined) out.push(c("h_rtt_p50_ms", `${path}|${bucketOf(e.n.rtt_p50_ms, BUCKETS.rtt)}`));
         if (e.n.fps_p50 !== undefined) out.push(c("h_fps_p50", `${path}|${bucketOf(e.n.fps_p50, BUCKETS.fps)}`));
+      }
+      return out;
+    }
+    case "session_video": {
+      const role = e.s.role ?? "unknown";
+      const out = [c("sv_sessions", `${role}|${e.s.resolution ?? "unknown"}|${p}`)];
+      if (role === "host") {
+        if (e.s.limitation) out.push(c("sv_limited", e.s.limitation));
+      } else {
+        if (e.n.unused_view_pct !== undefined) out.push(c("h_unused_view_pct", `${p}|${bucketOf(e.n.unused_view_pct, BUCKETS.unused)}`));
+        if (e.n.loss_pct !== undefined) out.push(c("h_loss_pct", bucketOf(e.n.loss_pct, BUCKETS.loss)));
+        if (e.n.freezes !== undefined) out.push(c("sv_freezes", p, e.n.freezes));
+        if (e.n.freeze_s !== undefined) out.push(c("sv_freeze_s", p, e.n.freeze_s));
       }
       return out;
     }

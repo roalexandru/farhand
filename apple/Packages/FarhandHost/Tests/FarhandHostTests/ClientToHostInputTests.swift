@@ -53,7 +53,7 @@ final class ClientToHostInputTests: XCTestCase {
             l.displays = [d]
             l.currentDisplayID = 1
             var a = FHDisplayMode(); a.widthPt = 1512; a.heightPt = 982; a.hidpi = true
-            var b = FHDisplayMode(); b.widthPt = 1024; b.heightPt = 768
+            var b = FHDisplayMode(); b.widthPt = 1024; b.heightPt = 768; b.hidpi = true
             l.modes = [a, b]
             l.resolutionChanged = false     // as a host that lost track of the switch reports
             return l
@@ -148,11 +148,11 @@ final class ClientToHostInputTests: XCTestCase {
         model.setResolution(.fit)
         try waitFor(3, "first fit") { self.media.askedResolutions.last?.widthPt == 1024 }
         let asked = media.askedResolutions.count
-        model.layout(viewSize: CGSize(width: 951, height: 669), backingScale: 3)    // open Duo
+        model.layout(viewSize: CGSize(width: 466, height: 678), backingScale: 3)    // closed Duo, upright
         pump(0.3)
         XCTAssertEqual(media.askedResolutions.count, asked, "waits for the size to settle")
         try waitFor(3, "new fit") { self.media.askedResolutions.last?.widthPt == 1512 }
-        XCTAssertEqual(model.fitMode?.widthPt, 1512, "1.5 x 951 pt is nearest the 1512 mode")
+        XCTAssertEqual(model.fitMode?.widthPt, 1512, "1.46:1 turned sideways is nearest 16:10")
     }
 
     // MARK: Mac client

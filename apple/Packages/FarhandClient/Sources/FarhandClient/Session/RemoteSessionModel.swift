@@ -221,6 +221,20 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
         choice.save(hostID: host.deviceID)
         sentResolution = nil
         applyResolution(userChose: true)
+        noteView()
+    }
+
+    /// Tells the session's telemetry what the screen looks like (session_video).
+    private func noteView() {
+        guard let session, viewSize.width > 0, viewSize.height > 0 else { return }
+        let choice: TelemetryResolution = switch canChangeResolution ? resolution : .host {
+        case .host: .native
+        case .fit: .fit
+        case .mode: .mode
+        }
+        let px = nativePixels
+        session.noteView(SessionViewNote(widthPt: viewSize.width, heightPt: viewSize.height, scale: viewScale,
+                                         resolution: choice, displayWidthPx: Int(px.width), displayHeightPx: Int(px.height)))
     }
 
     /// The mode "Fit" would pick right now, for the menu.
@@ -388,6 +402,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
                 self?.applyResolution()
             }
         }
+        noteView()
         interpreter.viewport.viewSize = viewSize
         interpreter.viewport.viewScale = backingScale
         interpreter.viewport.clampCenter()
@@ -619,6 +634,7 @@ public final class RemoteSessionModel: NSObject, ObservableObject {
             resolutionChanged = l.resolutionChanged
             applyResolution()
             updateZoomDetail()
+            noteView()
         case .display(let d)?:
             currentDisplayID = d.displayID
         case .viewportApplied(let a)?:

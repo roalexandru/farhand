@@ -5,9 +5,9 @@ import { env } from "cloudflare:workers";
 import { create, toBinary } from "@bufbuild/protobuf";
 import worker from "../src/index";
 import type { Env } from "../src/env";
-import { aidFor, resetAnalyticsCaches, setEventTap, utcDay } from "../src/analytics";
+import { BASE_BLOBS, aidFor, resetAnalyticsCaches, setEventTap, utcDay } from "../src/analytics";
 import {
-  BUCKETS, EVENTS, LIMITS, MAX_FUTURE_SKEW_MS, bucketOf, clientColumns, histQuantile, stripUserPaths, validateApp, validateEvent,
+  BUCKETS, EVENTS, LIMITS, MAX_FUTURE_SKEW_MS, bucketOf, clientColumns, countersFor, histQuantile, stripUserPaths, validateApp, validateEvent,
 } from "../src/telemetry";
 import { RULES } from "../src/ratelimit";
 import { PeerMessageBodySchema, SignedPeerMessageSchema, EndReason } from "../src/gen/farhand/v1/peer_pb";
@@ -119,6 +119,28 @@ describe("telemetry allowlist validation", () => {
     expect(c.path).toBe("blob13");
     expect(c.first_frame_ms).toBe("double3");
     expect(c.local_hour).toBe(`double${3 + Object.keys(EVENTS.session_quality!.numbers).length - 1}`);
+  });
+
+  it("keeps every event within Analytics Engine's 20 blobs and 20 doubles", () => {
+    for (const [name, es] of Object.entries(EVENTS)) {
+      expect(1 + BASE_BLOBS + Object.keys(es.strings).length, `${name} blobs`).toBeLessThanOrEqual(20);
+      expect(2 + Object.keys(es.numbers).length, `${name} doubles`).toBeLessThanOrEqual(20);
+    }
+  });
+
+  it("counts session_video: the viewer's picture and the host's encoder", () => {
+    const t = Date.UTC(2026, 11, 10, 12);
+    const viewer = validateEvent(ev("session_video", { role: "client", resolution: "fit" },
+      { view_w_pt: 951, view_h_pt: 669, view_scale: 3, unused_view_pct: 6.2, loss_pct: 0.3, freezes: 2, freeze_s: 0.75, fps_p5: 2 }, t), t)!;
+    const host = validateEvent(ev("session_video", { role: "host", resolution: "unknown", limitation: "bandwidth" }, { limited_pct: 75, encode_ms_p50: 4 }, t), t)!;
+    const app = { platform: "ios", version: "0.1.19" };
+    const keys = (e: typeof viewer) => countersFor(e, app, t).map((c) => `${c.metric}=${c.key}:${c.value}`);
+    expect(keys(viewer)).toEqual([
+      "sv_sessions=client|fit|ios:1", "h_unused_view_pct=ios|10:1", "h_loss_pct=0.5:1", "sv_freezes=ios:2", "sv_freeze_s=ios:0.75",
+    ]);
+    expect(keys(host)).toEqual(["sv_sessions=host|unknown|ios:1", "sv_limited=bandwidth:1"]);
+    expect(validateEvent(ev("session_video", { role: "client", resolution: "huge" }, {}, t), t)).toBeNull();
+    expect(validateEvent(ev("session_video", {}, { unused_view_pct: 101 }, t), t)).toBeNull();
   });
 
   it("buckets values and estimates quantiles from histograms", () => {

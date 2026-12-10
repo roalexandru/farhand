@@ -182,6 +182,93 @@
         ]
       }
     },
+    "session_video": {
+      "strings": {
+        "role": [
+          "host",
+          "client"
+        ],
+        "resolution": [
+          "native",
+          "fit",
+          "mode",
+          "unknown"
+        ],
+        "limitation": [
+          "none",
+          "cpu",
+          "bandwidth",
+          "other",
+          "unknown"
+        ]
+      },
+      "numbers": {
+        "view_w_pt": [
+          0,
+          10000
+        ],
+        "view_h_pt": [
+          0,
+          10000
+        ],
+        "view_scale": [
+          0,
+          4
+        ],
+        "display_w": [
+          0,
+          16384
+        ],
+        "display_h": [
+          0,
+          16384
+        ],
+        "unused_view_pct": [
+          0,
+          100
+        ],
+        "fps_p5": [
+          0,
+          240
+        ],
+        "loss_pct": [
+          0,
+          100
+        ],
+        "freezes": [
+          0,
+          1000000
+        ],
+        "freeze_s": [
+          0,
+          604800
+        ],
+        "pli": [
+          0,
+          1000000
+        ],
+        "jitter_ms_p50": [
+          0,
+          10000
+        ],
+        "encode_ms_p50": [
+          0,
+          10000
+        ],
+        "resolution_changes": [
+          0,
+          10000
+        ],
+        "view_changes": [
+          0,
+          10000
+        ],
+        "limited_pct": [
+          0,
+          100
+        ]
+      }
+    },
     "network_switch": {
       "strings": {
         "from": [
