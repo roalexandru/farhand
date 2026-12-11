@@ -265,7 +265,7 @@ You can also open `apple/Farhand.xcodeproj`, choose your team under **Signing & 
 
 The iOS target is universal (`TARGETED_DEVICE_FAMILY: "1,2"` in `project.yml`). The app resizes: it sets no `UIRequiresFullScreen`, so it gets Split View, Slide Over and Stage Manager windows on iPad and adapts as iPhone Duo folds and unfolds. iPad supports all four orientations; iPhone keeps portrait and both landscapes.
 
-4. **🔑 you:** in App Store Connect, upload iPad screenshots (13-inch is required) next to the iPhone ones.
+4. **🔑 you:** in App Store Connect, upload the screenshots for each required size (iPhone 6.3", iPhone 6.9", iPad 13"). `scripts/store-shots.sh` makes them and the App Review video; the review notes and URLs are in `docs/app-store.md`.
 5. **🔑 you:** under **Pricing and Availability → iPhone and iPad Apps on Apple Silicon Macs**, turn availability **off**. The Mac has its own Farhand app, and an iPad app that remote-controls the Mac it runs on would only confuse people.
 6. Not enabled yet, on purpose:
    - **Multiple windows** (`UIApplicationSupportsMultipleScenes`). Each window could open its own session to the same Mac, and the app currently assumes one session at a time (shared `Services`, the idle timer).

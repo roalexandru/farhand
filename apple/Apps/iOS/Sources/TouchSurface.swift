@@ -162,10 +162,19 @@ final class TouchSurfaceView: UIView, UIKeyInput {
 
     @objc private func keyboardsChanged() { syncFirstResponder() }
 
+    #if DEBUG
+    /// Debug `-FarhandIgnoreHardwareKeyboard YES`: a headless Simulator reports a GameController
+    /// keyboard that UIKit doesn't count as hardware, so the soft keyboard would come up on its
+    /// own (scripts/store-shots.sh).
+    private static let ignoresHardwareKeyboard = UserDefaults.standard.bool(forKey: "FarhandIgnoreHardwareKeyboard")
+    #else
+    private static let ignoresHardwareKeyboard = false
+    #endif
+
     /// First responder while the soft keyboard is requested or a hardware keyboard is attached.
     func syncFirstResponder() {
         guard window != nil else { return }
-        let want = softKeyboardRequested || GCKeyboard.coalesced != nil
+        let want = softKeyboardRequested || (!Self.ignoresHardwareKeyboard && GCKeyboard.coalesced != nil)
         if want, !isFirstResponder { becomeFirstResponder() }
         if !want, isFirstResponder { resignFirstResponder() }
     }

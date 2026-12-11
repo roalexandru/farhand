@@ -26,7 +26,7 @@
   <main id="main" class="legal">
     <div class="wrap">
       <h1>Privacy</h1>
-      <p class="sub">Last updated 3 December 2026.</p>
+      <p class="sub">Last updated 11 December 2026.</p>
 
       <h2>The short version</h2>
       <ul>
@@ -41,7 +41,7 @@
       <p>Farhand is a <a href="https://pmnotes.ai">pmnotes.ai</a> project. Our service runs on Cloudflare (Workers, D1, Analytics Engine, R2 and Realtime TURN), which processes data on our behalf.</p>
 
       <h2>What the service needs to work</h2>
-      <p>To pair and connect devices, the service stores each device's public keys, its name (for example "Studio Mac"), platform and app version, which devices are paired, and when a device was last online. If you use Sign in with Apple, we store Apple's identifier for you, and not your name or email. This is needed to provide the service. It's deleted when you remove a device.</p>
+      <p>To pair and connect devices, the service stores each device's public keys, its name (for example "Studio Mac"), platform and app version, which devices are paired, and when a device was last online. If you use Sign in with Apple, we store Apple's identifier for you, and not your name or email. This is needed to provide the service. It's deleted with the device's record (see <a href="#rights">Your rights</a>).</p>
 
       <h2>Usage and diagnostics data (you can turn it off)</h2>
       <p>Each device is identified by a pseudonymous ID derived from its key with a secret, so the data isn't linked to your name. We collect:</p>
@@ -73,8 +73,10 @@
       <h2>What we never collect</h2>
       <p>Screen contents, keystrokes, text you type, clipboard contents, terminal input or output, window titles, file names, contacts, photos or advertising identifiers. Farhand doesn't track you across other apps or websites. The website sets no cookies and loads nothing from third parties.</p>
 
-      <h2>Your rights</h2>
-      <p>You can access, correct or delete your data, object to processing, and complain to your data protection authority. Removing a device (revoking it on the Mac, or deleting the app) deletes its record and security events; anonymous totals can't be traced back to a device and are kept for their 400 days. To exercise a right, contact us through <a href="https://pmnotes.ai">pmnotes.ai</a>.</p>
+      <h2 id="rights">Your rights</h2>
+      <p>You can access, correct or delete your data, object to processing, and complain to your data protection authority.</p>
+      <p>Revoking a device on the Mac, or forgetting a Mac on your iPhone, ends that pairing; the server keeps a revoked pairing only to label later attempts in the security log. Deleting the app can't reach our servers, so a device's record is deleted automatically once it hasn't been seen for 400 days, or 30 days if it never paired. Deleting a device's record also deletes its usage history and crash reports, and removes its device ID from the security log, whose entries still expire after 30 days. Anonymous totals can't be traced back to a device and are kept for their 400 days.</p>
+      <p>To exercise a right, or to have a device's data deleted sooner, contact us as described on the <a href="/support/#contact">support page</a>.</p>
 
       <h2>Changes</h2>
       <p>If this policy changes in a meaningful way, we'll update the date above and note it in the app's release notes.</p>
@@ -84,7 +86,7 @@
   <footer class="foot">
     <div class="wrap foot__inner">
       <a class="brand" href="/"><img src="/assets/icon.png" alt="" width="22" height="22"><span>Farhand</span></a>
-      <p>A <a href="https://pmnotes.ai">pmnotes.ai</a> project. <a href="/privacy/">Privacy</a></p>
+      <p>A <a href="https://pmnotes.ai">pmnotes.ai</a> project. <a href="/support/">Support</a> · <a href="/privacy/">Privacy</a></p>
       <p class="foot__small">Mac, iPhone, iPad and macOS are trademarks of Apple Inc.</p>
     </div>
   </footer>
