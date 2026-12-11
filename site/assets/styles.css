@@ -319,6 +319,7 @@ p { margin: 0; }
 .legal .wrap { max-width: 760px; }
 .legal h1 { font-size: 44px; margin-bottom: 8px; }
 .legal h2 { font-size: 22px; margin: 40px 0 12px; }
+.legal h3 { font-size: 17px; margin: 28px 0 6px; }
 .legal p, .legal li { color: var(--text-2); line-height: 1.65; }
 .legal li { margin: 8px 0; }
 .legal strong { color: var(--text); }

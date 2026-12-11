@@ -3,6 +3,13 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## App Store preparation for the iPhone app (2026-12-11) ⏳ not run on a Mac yet
+
+- **Support page** `site/support/` (contact through GitHub issues and private vulnerability reports, setup steps, common problems), linked from the site's and the privacy page's footers. Checked in Chromium at 1280 px and 375 px. Goes live with the next `scripts/deploy-worker.sh`.
+- **Privacy policy:** "Your rights" said removing or deleting the app deletes a device's record and security events. Neither is true: no app calls `DELETE /api/v1/device`, a revoke only ends the pairing, and security events keep their 30 days with the device ID cleared. It now says what happens (automatic deletion after 400 days unseen, 30 if never paired) and how to ask for sooner deletion.
+- **Screenshots and review video:** `scripts/store-shots.sh` + UI test `FarhandStoreShots` (see `docs/app-store.md`). Not run yet: this was written in a Linux container without Xcode, so the Simulator device type names and the UI test still need a first run on the Mac.
+- **Review notes** in `docs/app-store.md`. The Mac app stays on Developer ID (decided 2026-12-11).
+
 ## After 0.1.18 (not released yet)
 
 - **About window (user feedback: "ugly"):** the standard panel showed the whole license file as scrolling credits. Now it's icon, name, "Version 0.1.18" (no build number), copyright, and one centered line: Website · Acknowledgements (opens ThirdPartyNotices.txt). `scripts/ux-tour.sh` shoots it (`-FarhandDemoWindows about`). Built with 0 warnings; not yet seen on screen.
