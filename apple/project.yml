@@ -53,6 +53,10 @@ targets:
     sources:
       - path: Apps/Mac/Sources
       - path: Apps/Mac/Resources
+      # Privacy manifest (required-reason APIs, collected data, no tracking). Its own folder with an
+      # explicit build phase so it lands in the bundle's resources whatever XcodeGen infers.
+      - path: Apps/Mac/Privacy/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - package: FarhandCore
       - package: FarhandClient
@@ -100,6 +104,10 @@ targets:
     sources:
       - path: Apps/iOS/Sources
       - path: Apps/iOS/Resources
+      # Privacy manifest (required-reason APIs, collected data, no tracking). Its own folder with an
+      # explicit build phase so it lands in the bundle's resources whatever XcodeGen infers.
+      - path: Apps/iOS/Privacy/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - package: FarhandCore
       - package: FarhandClient
