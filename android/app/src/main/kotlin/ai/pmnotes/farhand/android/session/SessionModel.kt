@@ -255,9 +255,15 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
 
     /** Types the password into the Mac's lock screen. Only while the Mac says it shows its lock screen. */
     fun unlock(password: String): Boolean {
-        if (!hostStatus.screenLocked || !features.unlock) return false
-        val m = Channel.unlock(password) ?: return false
-        session?.send(m)
+        val s = session ?: return false
+        if (!hostStatus.screenLocked || password.isEmpty()) return false
+        if (features.unlock) {
+            s.send(Channel.unlock(password) ?: return false)
+        } else {
+            // A host up to 0.1.10 types wherever the focus is, so this goes only while it reports its lock screen.
+            password.take(ai.pmnotes.farhand.core.ChannelLimits.MAX_UNLOCK_UTF16).forEach { s.send(Channel.text(it.toString())) }
+            s.send(Channel.key(HID.RETURN, true, 0)); s.send(Channel.key(HID.RETURN, false, 0))
+        }
         return true
     }
 

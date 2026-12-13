@@ -185,6 +185,7 @@ fun HomeScreen(onConnect: (String) -> Unit, onTerminal: (String) -> Unit, onPair
                         runCatching { fh.api(mac.apiBase).removeHost(mac.deviceId) }
                         fh.trust.remove(mac.deviceId)
                         fh.settings.forgetMac(mac.deviceId)
+                        ai.pmnotes.farhand.android.data.SavedMacPasswords(ctx).forget(mac.deviceId)
                         macs = fh.trust.all()
                     }
                 }) { Text("Forget", color = MaterialTheme.colorScheme.error) }
@@ -194,16 +195,8 @@ fun HomeScreen(onConnect: (String) -> Unit, onTerminal: (String) -> Unit, onPair
     }
 
     renaming?.let { mac ->
-        var name by remember(mac.deviceId) { mutableStateOf(displayName(fh, mac.deviceId)) }
-        AlertDialog(
-            onDismissRequest = { renaming = null },
-            title = { Text("Name on this device") },
-            text = { OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, singleLine = true, label = { Text("Name") }) },
-            confirmButton = {
-                TextButton(onClick = { fh.settings.setMacName(mac.deviceId, name.trim()); renaming = null; macs = fh.trust.all() }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
-        )
+        MacSettingsSheet(fh, mac.deviceId, onDismiss = { renaming = null; macs = fh.trust.all() },
+            onForget = { renaming = null; forgetting = mac })
     }
 }
 
@@ -244,7 +237,7 @@ private fun MacCard(
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Connect") }, onClick = { menu = false; onOpen() })
                     DropdownMenuItem(text = { Text("Open Terminal") }, leadingIcon = { Icon(Icons.Filled.Terminal, null) }, onClick = { menu = false; onTerminal() })
-                    DropdownMenuItem(text = { Text("Rename…") }, onClick = { menu = false; onRename() })
+                    DropdownMenuItem(text = { Text("Edit…") }, onClick = { menu = false; onRename() })
                     DropdownMenuItem(text = { Text("Forget…", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onForget() })
                 }
             }

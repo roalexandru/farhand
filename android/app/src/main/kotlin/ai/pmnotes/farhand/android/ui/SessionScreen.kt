@@ -12,6 +12,9 @@ import ai.pmnotes.farhand.core.TouchMode
 import android.app.Activity
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import ai.pmnotes.farhand.android.data.SavedMacPasswords
+import androidx.compose.material3.Checkbox
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Download
@@ -135,6 +138,25 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var showUnlock by remember { mutableStateOf(false) }
+    val saved = remember { SavedMacPasswords(ctx) }
+    var pendingSave by remember { mutableStateOf<String?>(null) }
+    val activity = ctx as FragmentActivity
+    // A ticked password is kept only once the Mac reports it unlocked, so a typo is never saved.
+    LaunchedEffect(model.hostStatus.screenLocked) {
+        val pw = pendingSave
+        if (!model.hostStatus.screenLocked && pw != null) {
+            pendingSave = null
+            ConnectGate.authenticate(activity, "Save the Mac's password") { ok -> if (ok) saved.save(hostId, pw) }
+        }
+    }
+    fun unlockTapped() {
+        if (saved.has(hostId)) {
+            ConnectGate.authenticate(activity, "Unlock ${displayName(fh, hostId)}") { ok ->
+                val pw = if (ok) saved.read(hostId) else null
+                if (pw == null) showUnlock = true else model.unlock(pw)
+            }
+        } else showUnlock = true
+    }
 
     Box(Modifier.fillMaxSize().background(Stage)) {
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
@@ -209,7 +231,7 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
             interpreter.emit = { a -> zoomSink.value(a) }
         }
 
-        StatusOverlay(phase, model.hostStatus, model.features.unlock, model.endMessage, onUnlock = { showUnlock = true },
+        StatusOverlay(phase, model.hostStatus, true, model.endMessage, onUnlock = { unlockTapped() },
             onClose = { model.stop(); onClose() }, onReconnect = { model.reconnect() })
 
         val snackbar = remember { SnackbarHostState() }
@@ -238,7 +260,10 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
         if (keyboard) SoftKeyboardSink(model, ctrlAsCmd = fh.settings.ctrlAsCommand)
     }
 
-    if (showUnlock) UnlockDialog(onDismiss = { showUnlock = false }, onUnlock = { pw -> model.unlock(pw); showUnlock = false })
+    if (showUnlock) UnlockDialog(onDismiss = { showUnlock = false }, onUnlock = { pw, keep ->
+        if (model.unlock(pw) && keep) pendingSave = pw
+        showUnlock = false
+    })
 }
 
 @Composable
@@ -455,22 +480,27 @@ private fun SoftKeyboardSink(model: SessionModel, ctrlAsCmd: Boolean) {
 }
 
 @Composable
-private fun UnlockDialog(onDismiss: () -> Unit, onUnlock: (String) -> Unit) {
+private fun UnlockDialog(onDismiss: () -> Unit, onUnlock: (String, Boolean) -> Unit) {
     var pw by remember { mutableStateOf("") }
+    var keep by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { pw = ""; onDismiss() },
         title = { Text("Unlock the Mac") },
         text = {
             Column {
-                Text("Farhand types the password into the Mac's lock screen. It isn't saved.")
+                Text("Farhand types the password into the Mac's lock screen.")
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(pw, { pw = it.take(1024) }, label = { Text("Mac password") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { if (pw.isNotEmpty()) { onUnlock(pw); pw = "" } }))
+                    keyboardActions = KeyboardActions(onDone = { if (pw.isNotEmpty()) { onUnlock(pw, keep); pw = "" } }))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = keep, onCheckedChange = { keep = it })
+                    Text("Save on this device")
+                }
             }
         },
-        confirmButton = { Button(onClick = { onUnlock(pw); pw = "" }, enabled = pw.isNotEmpty()) { Text("Unlock") } },
+        confirmButton = { Button(onClick = { onUnlock(pw, keep); pw = "" }, enabled = pw.isNotEmpty()) { Text("Unlock") } },
         dismissButton = { TextButton(onClick = { pw = ""; onDismiss() }) { Text("Cancel") } },
     )
 }
