@@ -142,7 +142,7 @@ private fun TerminalView(model: SessionModel, ctrl: Boolean, onCtrlUsed: () -> U
 
     BoxWithConstraints(Modifier.fillMaxSize().background(TermBg).padding(horizontal = 4.dp)) {
         val cols = (constraints.maxWidth / cell.width.coerceAtLeast(1)).coerceIn(10, 400)
-        val rows = (constraints.maxHeight / cell.height.coerceAtLeast(1)).coerceIn(4, 200)
+        val rows = (constraints.maxHeight / cell.height.coerceAtLeast(1)).coerceIn(1, 200)
         LaunchedEffect(cols, rows) { model.terminalResize(cols, rows) }
         LaunchedEffect(version) { scrollBack = 0 }
 
