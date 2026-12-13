@@ -313,3 +313,14 @@ Turn on UPnP (or NAT-PMP/PCP) on the router the Mac is behind. Farhand then forw
 | Apple Team ID | `wrangler.jsonc` `APPLE_TEAM_ID`, `DEVELOPMENT_TEAM` env | Team ID only |
 | Developer ID cert, notary profile, Sparkle private key | Your login keychain | No |
 | Device keys (Ed25519/X25519), state MAC key | Each device's Keychain (Release Mac: login keychain, app-restricted ACL; Debug without keychain: 0600 app-support file) | No |
+
+
+## Android (Google Play) 🔑
+
+Tooling is on BotDisk: `source /Volumes/BotDisk/Android/env.sh` (docs/android.md).
+
+1. 🔑 Google Play Console: the owner's developer account; create the app "Farhand" with package `ai.pmnotes.farhand.android`, opt in to Play App Signing.
+2. 🔑 Upload key, once: `keytool -genkeypair -v -keystore /Volumes/BotDisk/Android/keys/upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000`,
+   then `/Volumes/BotDisk/Android/keys/upload.properties` with `storeFile`, `storePassword`, `keyAlias`, `keyPassword`. Never in the repo; keep a backup off the machine.
+3. `VERSION=<x.y.z> scripts/release-android.sh` builds the signed bundle; upload it to the internal testing track first.
+4. 🔑 App Links: copy the app signing certificate's SHA-256 from Play Console (Setup › App signing) into the Worker's `/.well-known/assetlinks.json`, then deploy the Worker.

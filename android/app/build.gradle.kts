@@ -18,8 +18,23 @@ android {
         vectorDrawables.useSupportLibrary = true
     }
 
+    // The upload key never lives in the repo: scripts/release-android.sh points FARHAND_UPLOAD_PROPERTIES at a
+    // properties file on BotDisk (storeFile, storePassword, keyAlias, keyPassword). Play App Signing holds the app key.
+    val uploadProps = System.getenv("FARHAND_UPLOAD_PROPERTIES")?.let { path ->
+        java.util.Properties().apply { java.io.File(path).inputStream().use { load(it) } }
+    }
+    signingConfigs {
+        if (uploadProps != null) create("upload") {
+            storeFile = file(uploadProps.getProperty("storeFile"))
+            storePassword = uploadProps.getProperty("storePassword")
+            keyAlias = uploadProps.getProperty("keyAlias")
+            keyPassword = uploadProps.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
         release {
+            if (uploadProps != null) signingConfig = signingConfigs.getByName("upload")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

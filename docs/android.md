@@ -45,9 +45,9 @@ The emulator is `farhand-test` (Android 35, arm64). `adb install app/build/outpu
 | Unlock pill and password prompt | ✅ written (no saved password yet) |
 | Terminal (own xterm-style buffer, key row, resize) | ✅ written |
 | Require unlock to connect (BiometricPrompt) | ✅ written |
-| File transfer (`fh-f`), image clipboard | ⏳ not yet |
+| File transfer both ways (`fh-f`, Downloads/Farhand), get what's copied on the Mac, image clipboard | ✅ written |
+| Saved Mac passwords (Keystore key that needs fingerprint/face/screen lock), per-Mac Edit sheet, after-session choice | ✅ written |
 | Zoom detail (`SetViewport`) | ⏳ not yet |
-| Saved Mac passwords, per-Mac settings sheet, after-session choice UI | ⏳ not yet |
 | Snapshots on the cards, telemetry, HEVC | ⏳ not yet |
 
 "Written" means it compiles; check the progress log for what has been run on a device.
@@ -61,4 +61,6 @@ The emulator is `farhand-test` (Android 35, arm64). `adb install app/build/outpu
 - 🔑 Upload key: a keystore on BotDisk, outside the repo, with Play App Signing holding the app signing key.
 - 🔑 App Links: once the Play app exists, the Worker serves `/.well-known/assetlinks.json` with the app signing
   certificate's SHA-256 so `https://farhand.pmnotes.ai/pair#…` opens the app.
+- Release: `scripts/release-android.sh` builds the signed App Bundle (`app/build/outputs/bundle/release/`) with the
+  upload key from `FARHAND_UPLOAD_PROPERTIES`; the user uploads it in Play Console (internal testing first).
 - Store listing and Data safety form: drafted from the iOS listing (`docs/app-store.md`).
