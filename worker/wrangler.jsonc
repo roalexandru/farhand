@@ -52,6 +52,8 @@
     "FORCE_RELAY": "false",
     "APPLE_AUDIENCES": "ai.pmnotes.farhand.ios,ai.pmnotes.farhand.mac",
     "APPLE_TEAM_ID": "WM5L4JJN9A",
+    // Android signing certificate (android/signing-cert.sha256 as AA:BB:…), for /.well-known/assetlinks.json.
+    "ANDROID_CERT_SHA256": "32:85:3F:5A:81:F2:75:EA:68:15:12:7A:9F:D0:40:FC:70:E7:3E:33:82:4F:4D:B8:E5:16:85:1F:3E:69:3F:47",
     // "true" once every app that offers Sign in with Apple sends a server challenge with
     // the identity token (POST /auth/apple {identity_token, challenge}); until then the
     // nonce is checked only when a challenge is sent.
