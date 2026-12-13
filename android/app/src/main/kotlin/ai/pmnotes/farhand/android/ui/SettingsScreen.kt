@@ -53,17 +53,17 @@ fun SettingsScreen(onBack: () -> Unit) {
             ListItem(headlineContent = { Text("Device ID") }, supportingContent = { Text(fingerprint(fh.identity.deviceId)) })
 
             Section("Controlling")
-            Toggle("Touch moves the pointer directly", "Off: the screen works like a trackpad.", s.directTouch, s::setDirectTouch)
-            Toggle("Ctrl as ⌘", "On a hardware keyboard, Ctrl shortcuts become ⌘ shortcuts on the Mac.", s.ctrlAsCommand, s::setCtrlAsCommand)
-            Toggle("Share clipboard", "Text copied on the Mac comes to this device.", s.shareClipboard, s::setShareClipboard)
-            Toggle("Keep screen on", "During a session.", s.keepScreenOn, s::setKeepScreenOn)
+            Toggle("Touch moves the pointer directly", "Off: the screen works like a trackpad.", s.directTouch, s::updateDirectTouch)
+            Toggle("Ctrl as ⌘", "On a hardware keyboard, Ctrl shortcuts become ⌘ shortcuts on the Mac.", s.ctrlAsCommand, s::updateCtrlAsCommand)
+            Toggle("Share clipboard", "Text copied on the Mac comes to this device.", s.shareClipboard, s::updateShareClipboard)
+            Toggle("Keep screen on", "During a session.", s.keepScreenOn, s::updateKeepScreenOn)
 
             Section("Network")
             Toggle("Always relay", "Send everything through Farhand's relay server instead of directly. Slower, hides your address from the Mac's network.",
-                s.alwaysRelay, s::setAlwaysRelay)
+                s.alwaysRelay, s::updateAlwaysRelay)
 
             Section("Privacy")
-            Toggle("Require unlock to connect", "Ask for your fingerprint, face or screen lock before connecting.", s.requireBiometric, s::setRequireBiometric)
+            Toggle("Require unlock to connect", "Ask for your fingerprint, face or screen lock before connecting.", s.requireBiometric, s::updateRequireBiometric)
             ListItem(headlineContent = { Text("Privacy Policy") }, modifier = Modifier.clickable {
                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://farhand.pmnotes.ai/privacy/")))
             })
@@ -86,7 +86,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     OutlinedTextField(name, { name = it.take(40) }, singleLine = true, placeholder = { Text(android.os.Build.MODEL ?: "Android") })
                 }
             },
-            confirmButton = { TextButton(onClick = { s.setDeviceName(name.trim()); editingName = false }) { Text("Save") } },
+            confirmButton = { TextButton(onClick = { s.updateDeviceName(name.trim()); editingName = false }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { editingName = false }) { Text("Cancel") } },
         )
     }

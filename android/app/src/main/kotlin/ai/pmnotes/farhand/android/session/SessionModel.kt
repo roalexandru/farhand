@@ -193,7 +193,7 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
 
     // region controls
 
-    fun setQuality(p: Peer.QualityPreset) {
+    fun changeQuality(p: Peer.QualityPreset) {
         quality = p
         host?.let { fh.settings.setMacQuality(it.deviceId, p.number) }
         session?.setQuality(p)

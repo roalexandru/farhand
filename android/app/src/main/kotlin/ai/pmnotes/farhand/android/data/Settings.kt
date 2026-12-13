@@ -35,14 +35,14 @@ class Settings(context: Context) {
     /** The name the owner set, never the system default (sent as `SessionOptions.client_name`). */
     fun chosenDeviceName(): String = deviceName.trim()
 
-    fun setDeviceName(v: String) { deviceName = v.take(40); p.edit().putString("deviceName", deviceName).apply() }
-    fun setShareClipboard(v: Boolean) { shareClipboard = v; p.edit().putBoolean("shareClipboard", v).apply() }
-    fun setAlwaysRelay(v: Boolean) { alwaysRelay = v; p.edit().putBoolean("alwaysRelay", v).apply() }
-    fun setRequireBiometric(v: Boolean) { requireBiometric = v; p.edit().putBoolean("requireBiometric", v).apply() }
-    fun setShowPreviews(v: Boolean) { showPreviews = v; p.edit().putBoolean("showPreviews", v).apply() }
-    fun setDirectTouch(v: Boolean) { directTouch = v; p.edit().putBoolean("directTouch", v).apply() }
-    fun setCtrlAsCommand(v: Boolean) { ctrlAsCommand = v; p.edit().putBoolean("ctrlAsCommand", v).apply() }
-    fun setKeepScreenOn(v: Boolean) { keepScreenOn = v; p.edit().putBoolean("keepScreenOn", v).apply() }
+    fun updateDeviceName(v: String) { deviceName = v.take(40); p.edit().putString("deviceName", deviceName).apply() }
+    fun updateShareClipboard(v: Boolean) { shareClipboard = v; p.edit().putBoolean("shareClipboard", v).apply() }
+    fun updateAlwaysRelay(v: Boolean) { alwaysRelay = v; p.edit().putBoolean("alwaysRelay", v).apply() }
+    fun updateRequireBiometric(v: Boolean) { requireBiometric = v; p.edit().putBoolean("requireBiometric", v).apply() }
+    fun updateShowPreviews(v: Boolean) { showPreviews = v; p.edit().putBoolean("showPreviews", v).apply() }
+    fun updateDirectTouch(v: Boolean) { directTouch = v; p.edit().putBoolean("directTouch", v).apply() }
+    fun updateCtrlAsCommand(v: Boolean) { ctrlAsCommand = v; p.edit().putBoolean("ctrlAsCommand", v).apply() }
+    fun updateKeepScreenOn(v: Boolean) { keepScreenOn = v; p.edit().putBoolean("keepScreenOn", v).apply() }
 
     // Per-Mac choices (Edit… on the iPhone): kept on this device only.
     fun macName(hostId: String): String? = p.getString("mac.$hostId.name", null)

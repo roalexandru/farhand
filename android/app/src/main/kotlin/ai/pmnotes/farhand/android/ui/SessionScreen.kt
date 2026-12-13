@@ -210,7 +210,7 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
             if (keyboard) KeyStrip(model)
             Toolbar(
                 open = toolbarOpen, onToggle = { toolbarOpen = !toolbarOpen }, model = model, mode = mode,
-                onMode = { mode = it; fh.settings.setDirectTouch(it == TouchMode.DIRECT) },
+                onMode = { mode = it; fh.settings.updateDirectTouch(it == TouchMode.DIRECT) },
                 keyboard = keyboard, onKeyboard = { keyboard = !keyboard },
                 onEnd = { model.end(); onClose() }, onResetZoom = { zoom = 1f; pan = Offset.Zero },
             )
@@ -331,7 +331,7 @@ private fun SessionMenu(model: SessionModel, expanded: Boolean, onDismiss: () ->
         Text("Quality", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         listOf(Peer.QualityPreset.QUALITY_PRESET_AUTO to "Auto", Peer.QualityPreset.QUALITY_PRESET_HIGH to "High",
             Peer.QualityPreset.QUALITY_PRESET_BALANCED to "Balanced", Peer.QualityPreset.QUALITY_PRESET_LOW to "Low").forEach { (p, label) ->
-            DropdownMenuItem(text = { Text((if (model.quality == p) "✓ " else "   ") + label) }, onClick = { model.setQuality(p); onDismiss() })
+            DropdownMenuItem(text = { Text((if (model.quality == p) "✓ " else "   ") + label) }, onClick = { model.changeQuality(p); onDismiss() })
         }
         val list = model.displayList
         if (model.features.displaySelect && list != null && list.displaysCount > 1) {
