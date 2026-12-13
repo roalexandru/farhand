@@ -1,5 +1,6 @@
 package ai.pmnotes.farhand.android.data
 
+import ai.pmnotes.farhand.core.FloatingPlacement
 import ai.pmnotes.farhand.core.PairingInvite
 import android.content.Context
 import android.os.Build
@@ -40,6 +41,13 @@ class Settings(context: Context) {
 
     /** The name the owner set, never the system default (sent as `SessionOptions.client_name`). */
     fun chosenDeviceName(): String = deviceName.trim()
+
+    /** Where the session toolbar floats (`session.toolbarPlacement` on the iPhone). */
+    var toolbarPlacement by mutableStateOf(FloatingPlacement.of(p.getFloat("toolbarX", 0.5f), p.getFloat("toolbarY", 1f)))
+        private set
+    fun updateToolbarPlacement(v: FloatingPlacement) {
+        toolbarPlacement = v; p.edit().putFloat("toolbarX", v.x).putFloat("toolbarY", v.y).apply()
+    }
 
     fun updateDeviceName(v: String) { deviceName = v.take(40); p.edit().putString("deviceName", deviceName).apply() }
     fun updateShareClipboard(v: Boolean) { shareClipboard = v; p.edit().putBoolean("shareClipboard", v).apply() }

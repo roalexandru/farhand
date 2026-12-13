@@ -6,6 +6,11 @@ import ai.pmnotes.farhand.android.session.KeyMap
 import ai.pmnotes.farhand.android.session.SessionModel
 import ai.pmnotes.farhand.core.ClientPhase
 import ai.pmnotes.farhand.core.HID
+import ai.pmnotes.farhand.core.FloatingPlacement
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import ai.pmnotes.farhand.core.TouchAction
 import ai.pmnotes.farhand.core.TouchInterpreter
 import ai.pmnotes.farhand.core.TouchMode
@@ -173,7 +178,8 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize().background(Stage)) {
-        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+        // Clipped: a zoomed picture never runs under the status bar or the keyboard.
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().clipToBounds()) {
             val density = LocalDensity.current
             val viewW = with(density) { maxWidth.toPx() }
             val viewH = with(density) { maxHeight.toPx() }
@@ -296,12 +302,43 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
                 }
             }
             if (keyboard) KeyStrip(model)
-            Toolbar(
-                open = toolbarOpen, onToggle = { toolbarOpen = !toolbarOpen }, model = model, mode = mode,
-                onMode = { mode = it; fh.settings.updateDirectTouch(it == TouchMode.DIRECT) },
-                keyboard = keyboard, onKeyboard = { keyboard = !keyboard; if (keyboard) fh.feature("keyboard_opened") },
-                onEnd = { model.end(); onClose() }, onResetZoom = { zoom = 1f; pan = Offset.Zero },
-            )
+            // Room for the toolbar when it sits at the bottom.
+            Spacer(Modifier.height(if (fh.settings.toolbarPlacement.y >= 0.99f) 56.dp else 0.dp))
+        }
+
+        // The toolbar floats and drags anywhere (the iPhone's FloatingBar): kept as a fraction of the free room, so it
+        // survives rotation and folding; it snaps to the centre line and the bottom. A drag that starts on a button
+        // never presses it (the drag consumes the gesture past the touch slop).
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
+            .padding(bottom = if (keyboard) 52.dp else 0.dp)) {
+            val density = LocalDensity.current
+            val cw = with(density) { maxWidth.toPx() }; val ch = with(density) { maxHeight.toPx() }
+            val margin = with(density) { 10.dp.toPx() }; val snap = with(density) { 24.dp.toPx() }
+            var size by remember { mutableStateOf(IntSize.Zero) }
+            var drag by remember { mutableStateOf<Offset?>(null) }
+            val placement = fh.settings.toolbarPlacement
+            val (px, py) = drag ?: placement.center(cw, ch, size.width.toFloat(), size.height.toFloat(), margin).let { Offset(it.first, it.second) }
+            Box(Modifier
+                .offset { IntOffset((px - size.width / 2f).roundToInt(), (py - size.height / 2f).roundToInt()) }
+                .onSizeChanged { size = it }
+                .pointerInput(cw, ch) {
+                    detectDragGestures(
+                        onDragStart = { drag = placement.center(cw, ch, size.width.toFloat(), size.height.toFloat(), margin).let { Offset(it.first, it.second) } },
+                        onDragEnd = {
+                            drag?.let { d -> fh.settings.updateToolbarPlacement(
+                                FloatingPlacement.released(d.x, d.y, cw, ch, size.width.toFloat(), size.height.toFloat(), margin, snap)) }
+                            drag = null
+                        },
+                        onDragCancel = { drag = null },
+                    ) { change, amount -> change.consume(); drag = drag?.plus(amount) }
+                }) {
+                Toolbar(
+                    open = toolbarOpen, onToggle = { toolbarOpen = !toolbarOpen }, model = model, mode = mode,
+                    onMode = { mode = it; fh.settings.updateDirectTouch(it == TouchMode.DIRECT) },
+                    keyboard = keyboard, onKeyboard = { keyboard = !keyboard; if (keyboard) fh.feature("keyboard_opened") },
+                    onEnd = { model.end(); onClose() }, onResetZoom = { zoom = 1f; pan = Offset.Zero },
+                )
+            }
         }
 
         // Always there, so a hardware keyboard works too; the Keyboard button shows or hides the soft keyboard.

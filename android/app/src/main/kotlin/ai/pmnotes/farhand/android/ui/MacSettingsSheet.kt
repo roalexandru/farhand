@@ -2,6 +2,12 @@ package ai.pmnotes.farhand.android.ui
 
 import ai.pmnotes.farhand.android.FarhandApp
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -62,7 +68,8 @@ fun MacSettingsSheet(fh: FarhandApp, hostId: String, onDismiss: () -> Unit, onFo
 
             Choice("Start sessions at", listOf("Auto", "High", "Balanced", "Low"), quality) { quality = it }
             // AfterSession: RESTORE 0, LOCK 1, LOCK_DISPLAY_OFF 2, LEAVE 3.
-            Choice("After a session, the Mac", listOf("As it was", "Locks", "Locks, screen off", "Stays"), after) { after = it }
+            // Four longer answers: a radio list (Material's pattern), so none is cut off on a phone.
+            RadioChoice("After a session, the Mac", listOf("Goes back as it was", "Locks", "Locks and turns its screen off", "Stays unlocked"), after) { after = it }
             Text("A Mac whose owner doesn't allow \"Stays\" puts itself back as it was.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Choice("Mac's own screen during a session", listOf("Visible", "Frosted", "Hidden"), privacy) { privacy = it }
@@ -84,6 +91,23 @@ private fun Choice(title: String, labels: List<String>, selected: Int, onSelect:
         labels.forEachIndexed { i, l ->
             SegmentedButton(selected = selected == i, onClick = { onSelect(i) }, shape = SegmentedButtonDefaults.itemShape(i, labels.size)) {
                 Text(l, maxLines = 1, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadioChoice(title: String, labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Spacer(Modifier.height(20.dp))
+    Text(title, style = MaterialTheme.typography.titleSmall)
+    Column(Modifier.selectableGroup()) {
+        labels.forEachIndexed { i, l ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .selectable(selected = selected == i, role = Role.RadioButton, onClick = { onSelect(i) }),
+                verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = selected == i, onClick = null)
+                Spacer(Modifier.width(12.dp))
+                Text(l, style = MaterialTheme.typography.bodyLarge)
             }
         }
     }

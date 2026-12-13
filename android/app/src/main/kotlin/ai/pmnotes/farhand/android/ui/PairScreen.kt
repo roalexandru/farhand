@@ -7,7 +7,9 @@ import ai.pmnotes.farhand.core.PairingException
 import ai.pmnotes.farhand.core.PairingInvite
 import ai.pmnotes.farhand.core.PairingPhase
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -109,8 +111,10 @@ fun PairScreen(initialLink: String?, onDone: () -> Unit) {
             navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
         )
     }) { padding ->
+        // A readable column on tablets and unfolded phones, centred.
+        Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            Modifier.widthIn(max = 480.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -145,6 +149,7 @@ fun PairScreen(initialLink: String?, onDone: () -> Unit) {
                 is Step.Running -> RunningPairing(s.invite, phase, onDone = onDone, onRetry = { pairing?.cancel(); step = Step.Entry; phase = PairingPhase.Idle })
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
+        }
         }
     }
 }
