@@ -97,7 +97,8 @@ fun PairScreen(initialLink: String?, onDone: () -> Unit) {
     fun start(invite: PairingInvite) {
         step = Step.Running(invite)
         val p = ClientPairing(invite, fh.identity, fh.trust, fh.api(invite.apiBase), fh.settings.effectiveDeviceName(),
-            if (BuildConfig.DEBUG) "dev" else BuildConfig.VERSION_NAME, onPhase = { phase = it })
+            if (BuildConfig.DEBUG) "dev" else BuildConfig.VERSION_NAME, onPhase = { phase = it },
+            allowDevServer = BuildConfig.DEBUG)
         pairing = p
         p.start()
     }

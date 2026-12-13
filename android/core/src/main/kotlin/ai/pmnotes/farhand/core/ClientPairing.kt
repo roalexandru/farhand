@@ -28,6 +28,8 @@ class ClientPairing(
     private val appVersion: String,
     private val onPhase: (PairingPhase) -> Unit,
     private val transport: SignalingTransport = SignalingClient(api, invite.hostDeviceId, invite.windowToken),
+    /** Debug builds only: keep a dev server on this machine (ApiBasePolicy) as the Mac's server. */
+    private val allowDevServer: Boolean = false,
 ) : SignalingListener {
     private val lock = Any()
     private val clientNonce = Rand.bytes(16)
@@ -105,7 +107,7 @@ class ClientPairing(
                 if (!b.approved) return finish(PairingPhase.Rejected)
                 // Keep the name the user saw in the invite, never the one in the signed result.
                 val host = TrustedHost(invite.hostDeviceId, invite.hostEd25519, invite.hostX25519, invite.hostName,
-                    ApiBasePolicy.allowed(invite.apiBase))
+                    ApiBasePolicy.allowed(invite.apiBase, debug = allowDevServer))
                 if (!trust.add(host)) finish(PairingPhase.Failed("Couldn't save the paired Mac. Try pairing again.")) else finish(PairingPhase.Paired(host))
             }
             else -> {}
