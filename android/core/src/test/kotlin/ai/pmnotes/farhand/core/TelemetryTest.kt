@@ -49,7 +49,7 @@ class TelemetryTest {
         val store = MemoryStringStore()
         var on = true
         val sent = ArrayList<JSONObject>()
-        val c = TelemetryClient(store, { TelemetryApp("dev", 0, "15", 0) }, { on }, { sent.add(it) })
+        val c = TelemetryClient(store, { TelemetryApp("0.1.0", 0, "15", 0) }, { on }, { sent.add(it) })
         c.record(TelemetryEvents.appLaunch(false))
         on = false
         c.record(TelemetryEvents.feature("zoom_used"))
@@ -58,6 +58,8 @@ class TelemetryTest {
         c.flush(force = true)
         assertEquals(1, sent.size)
         assertEquals("android", sent[0].getJSONObject("app").getString("platform"))
+        assertEquals("0.1.0", sent[0].getJSONObject("app").getString("version"))
+        assertEquals("0.0.0", TelemetryApp("dev", 0, "", 0).toJson().getString("version"))
         assertEquals(2, sent[0].getJSONArray("events").length())
         assertEquals(0, c.pending().size)
     }

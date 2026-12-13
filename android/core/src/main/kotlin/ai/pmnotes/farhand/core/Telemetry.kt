@@ -22,9 +22,10 @@ data class TelemetryEvent(val name: String, val ts: Long, val s: Map<String, Str
     }
 }
 
-/** What the batch's `app` object says. Debug builds send version "dev" (the Worker files them in the dev channel). */
+/** What the batch's `app` object says: the marketing version (x.y.z); the server knows a Debug build from its sign-in. */
 data class TelemetryApp(val version: String, val build: Int, val os: String, val installAgeDays: Int) {
-    fun toJson(): JSONObject = JSONObject().put("platform", "android").put("version", version).apply {
+    fun toJson(): JSONObject = JSONObject().put("platform", "android")
+        .put("version", if (version.matches(Regex("^[0-9]+\\.[0-9]+\\.[0-9]+$"))) version else "0.0.0").apply {
         if (build > 0) put("build", build)
         if (os.matches(Regex("^[0-9]+(\\.[0-9]+){0,2}$"))) put("os", os)
         put("install_age_days", installAgeDays.coerceIn(0, 100000))

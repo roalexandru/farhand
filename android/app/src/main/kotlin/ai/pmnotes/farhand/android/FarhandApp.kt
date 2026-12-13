@@ -51,7 +51,9 @@ class FarhandApp : Application() {
         telemetry = TelemetryClient(
             plain,
             app = {
-                TelemetryApp(if (BuildConfig.DEBUG) "dev" else BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+                // The marketing version, as the Apple apps send it: a Debug build registered as "dev" at sign-in, which
+                // is what files its telemetry under the dev channel.
+                TelemetryApp(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
                     Build.VERSION.RELEASE ?: "", ((System.currentTimeMillis() - installedAt) / 86_400_000).toInt())
             },
             enabled = { settings.usageData },
