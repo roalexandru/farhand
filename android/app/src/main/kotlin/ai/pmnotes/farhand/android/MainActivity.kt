@@ -58,6 +58,17 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        farhand.flushTelemetry(force = false)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Going to the background: send what's queued.
+        farhand.flushTelemetry(force = true)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         inviteFrom(intent)?.let { pendingInvite = it }

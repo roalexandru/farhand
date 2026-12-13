@@ -112,8 +112,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import farhand.v1.Datachannel as D
 import farhand.v1.Peer
 import kotlinx.coroutines.delay
-import org.webrtc.RendererCommon
-import org.webrtc.SurfaceViewRenderer
+import ai.pmnotes.farhand.android.rtc.VideoTextureView
+import ai.pmnotes.farhand.android.session.KeyboardSinkView
+import ai.pmnotes.farhand.android.session.MacTypingTarget
+import ai.pmnotes.farhand.core.FRect
+import ai.pmnotes.farhand.core.ZoomView
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import androidx.core.view.WindowCompat
+import kotlin.math.roundToInt
 
 @Composable
 fun SessionScreen(hostId: String, onClose: () -> Unit) {
@@ -122,15 +129,25 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
     val model: SessionModel = viewModel()
     LaunchedEffect(hostId) { model.start(hostId, terminalOnly = false) }
 
-    // Keep the screen on and the session full-screen and dark, whatever the system theme.
+    // Keep the screen on and the session full-screen and dark, whatever the system theme: light status bar icons.
     DisposableEffect(Unit) {
         val w = (ctx as Activity).window
         if (fh.settings.keepScreenOn) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        val bars = WindowCompat.getInsetsController(w, w.decorView)
+        val wasLight = bars.isAppearanceLightStatusBars
+        val wasLightNav = bars.isAppearanceLightNavigationBars
+        bars.isAppearanceLightStatusBars = false
+        bars.isAppearanceLightNavigationBars = false
+        onDispose {
+            w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            bars.isAppearanceLightStatusBars = wasLight
+            bars.isAppearanceLightNavigationBars = wasLightNav
+        }
     }
 
     val phase = model.phase
     BackHandler { model.end(); onClose() }
+    LaunchedEffect(Unit) { fh.feature(if (fh.settings.directTouch) "input_touch" else "input_trackpad") }
 
     var toolbarOpen by remember { mutableStateOf(true) }
     var keyboard by remember { mutableStateOf(false) }
@@ -164,8 +181,14 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
             val viewW = with(density) { maxWidth.toPx() }
             val viewH = with(density) { maxHeight.toPx() }
             val d = model.display
-            // The remote frame, fitted into the view (letterboxed), then zoomed and panned locally.
-            val aspect = if (d != null && d.widthPx > 0 && d.heightPx > 0) d.widthPx.toFloat() / d.heightPx else 16f / 10f
+            // The remote frame, fitted into the view (letterboxed), then zoomed and panned locally. The picture's own
+            // size decides the shape (the display's, until the first frame).
+            val fs = model.frameSize
+            val aspect = when {
+                fs != null && fs.first > 0 && fs.second > 0 -> fs.first.toFloat() / fs.second
+                d != null && d.widthPx > 0 && d.heightPx > 0 -> d.widthPx.toFloat() / d.heightPx
+                else -> 16f / 10f
+            }
             val fitW = minOf(viewW, viewH * aspect)
             val fitH = fitW / aspect
             val ox = (viewW - fitW) / 2; val oy = (viewH - fitH) / 2
@@ -185,7 +208,16 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y
             }) {
-                VideoView(model, Modifier.fillMaxSize())
+                VideoLayer(model, ox, oy, fitW, fitH)
+            }
+
+            // Zoom detail and telemetry see where the picture is drawn, in screen pixels.
+            LaunchedEffect(zoom, pan, viewW, viewH, fitW, fitH, fs) {
+                val cx = viewW / 2; val cy = viewH / 2
+                val content = FRect(cx + pan.x + (ox - cx) * zoom, cy + pan.y + (oy - cy) * zoom, fitW * zoom, fitH * zoom)
+                val rw = (fs?.first ?: d?.widthPx ?: 0).toFloat(); val rh = (fs?.second ?: d?.heightPx ?: 0).toFloat()
+                val unused = if (viewW > 0 && viewH > 0) 100.0 * (1 - (fitW * fitH) / (viewW * viewH)) else 0.0
+                model.viewChanged(ZoomView(viewW, viewH, rw, rh, content), density.density, unused, zoom > 1.01f)
             }
 
             // The touch surface.
@@ -252,12 +284,13 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
             Toolbar(
                 open = toolbarOpen, onToggle = { toolbarOpen = !toolbarOpen }, model = model, mode = mode,
                 onMode = { mode = it; fh.settings.updateDirectTouch(it == TouchMode.DIRECT) },
-                keyboard = keyboard, onKeyboard = { keyboard = !keyboard },
+                keyboard = keyboard, onKeyboard = { keyboard = !keyboard; if (keyboard) fh.feature("keyboard_opened") },
                 onEnd = { model.end(); onClose() }, onResetZoom = { zoom = 1f; pan = Offset.Zero },
             )
         }
 
-        if (keyboard) SoftKeyboardSink(model, ctrlAsCmd = fh.settings.ctrlAsCommand)
+        // Always there, so a hardware keyboard works too; the Keyboard button shows or hides the soft keyboard.
+        KeyboardSink(model, show = keyboard, ctrlAsCmd = { fh.settings.ctrlAsCommand })
     }
 
     if (showUnlock) UnlockDialog(onDismiss = { showUnlock = false }, onUnlock = { pw, keep ->
@@ -266,22 +299,42 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
     })
 }
 
+/**
+ * The picture: the whole display in a view sized to the fitted rect, and a zoom-detail area (README §6) drawn over
+ * it where that area sits. Both are TextureViews, so the zoom and pan transform them with everything else.
+ */
 @Composable
-private fun VideoView(model: SessionModel, modifier: Modifier) {
-    val track = model.videoTrack
-    var renderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
-    AndroidView(modifier = modifier, factory = { c ->
-        SurfaceViewRenderer(c).apply {
-            init(WebRtc.eglBase.eglBaseContext, null)
-            setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-            setEnableHardwareScaler(true)
-            renderer = this
-        }
-    }, onRelease = { it.release() })
-    DisposableEffect(track, renderer) {
-        val r = renderer
-        if (track != null && r != null) track.addSink(r)
-        onDispose { if (track != null && r != null) runCatching { track.removeSink(r) } }
+private fun VideoLayer(model: SessionModel, ox: Float, oy: Float, fitW: Float, fitH: Float) {
+    val density = LocalDensity.current
+    fun Float.px() = with(density) { this@px.toDp() }
+    AndroidView(
+        modifier = Modifier.offset { IntOffset(ox.roundToInt(), oy.roundToInt()) }.size(fitW.px(), fitH.px()),
+        factory = { c -> VideoTextureView(c, "whole").also { v -> v.onNeedsFrame = { model.requestKeyframe() }; model.router.whole = v } },
+        onRelease = { v -> if (model.router.whole === v) model.router.whole = null; v.release() },
+    )
+    val shown = model.areaShown
+    val r = shown?.second?.rect
+    AndroidView(
+        modifier = if (r != null) Modifier.offset { IntOffset((ox + r.x * fitW).roundToInt(), (oy + r.y * fitH).roundToInt()) }
+            .size((r.w * fitW).px(), (r.h * fitH).px()) else Modifier.size(1.dp).graphicsLayer { alpha = 0f },
+        factory = { c -> VideoTextureView(c, "area").also { v -> model.router.area = v } },
+        onRelease = { v -> if (model.router.area === v) model.router.area = null; v.release() },
+    )
+}
+
+/** Holds the soft keyboard and hardware keys for the session (see KeyboardSinkView). */
+@Composable
+private fun KeyboardSink(model: SessionModel, show: Boolean, ctrlAsCmd: () -> Boolean) {
+    var view by remember { mutableStateOf<KeyboardSinkView?>(null) }
+    val target = remember(model) { MacTypingTarget(model, ctrlAsCmd) }
+    AndroidView(
+        modifier = Modifier.size(1.dp).graphicsLayer { alpha = 0f },
+        factory = { c -> KeyboardSinkView(c).also { it.target = target; view = it; it.post { it.requestFocus() } } },
+        onRelease = { target.releaseAll() },
+    )
+    LaunchedEffect(show, view) {
+        val v = view ?: return@LaunchedEffect
+        if (show) v.showKeyboard() else { v.hideKeyboard(); v.requestFocus() }
     }
 }
 
@@ -419,14 +472,13 @@ private fun SessionMenu(model: SessionModel, expanded: Boolean, onDismiss: () ->
 /** Esc, Tab, modifiers (sticky until the next key), arrows and the function row, above the keyboard. */
 @Composable
 private fun KeyStrip(model: SessionModel) {
-    val held = remember { mutableStateOf(setOf<Int>()) }
     fun tap(usage: Int) {
-        model.tapKey(usage, held.value.toList())
-        held.value = emptySet()
+        model.tapKey(usage, model.sticky.toList())
+        model.clearSticky()
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf("⌃" to HID.LEFT_CONTROL, "⌥" to HID.LEFT_ALT, "⌘" to HID.LEFT_GUI, "⇧" to HID.LEFT_SHIFT).forEach { (label, u) ->
-            FilterChip(selected = u in held.value, onClick = { held.value = if (u in held.value) held.value - u else held.value + u },
+            FilterChip(selected = u in model.sticky, onClick = { model.toggleSticky(u) },
                 label = { Text(label) })
         }
         listOf("esc" to HID.ESCAPE, "tab" to HID.TAB, "←" to HID.LEFT, "↑" to HID.UP, "↓" to HID.DOWN, "→" to HID.RIGHT,
@@ -438,46 +490,6 @@ private fun KeyStrip(model: SessionModel) {
     }
 }
 
-/**
- * An invisible text field that holds the soft keyboard and turns what it types into TextInput (layout-independent,
- * works with any IME, emoji included); deletions become Backspace. Hardware keys go as HID key events.
- */
-@Composable
-private fun SoftKeyboardSink(model: SessionModel, ctrlAsCmd: Boolean) {
-    val sentinel = "​​"
-    var value by remember { mutableStateOf(TextFieldValue(sentinel, TextRange(sentinel.length))) }
-    val focus = remember { FocusRequester() }
-    val kb = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) { focus.requestFocus(); kb?.show() }
-    BasicTextField(
-        value = value,
-        onValueChange = { v ->
-            val old = value.text
-            val new = v.text
-            when {
-                new.length < old.length -> repeat(old.length - new.length) { model.tapKey(HID.BACKSPACE) }
-                new.length > old.length && new.startsWith(old) -> model.type(new.substring(old.length))
-                new != old -> model.type(new.replace("​", ""))
-            }
-            value = TextFieldValue(sentinel, TextRange(sentinel.length))
-        },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Send, autoCorrectEnabled = false),
-        keyboardActions = KeyboardActions(onSend = { model.tapKey(HID.RETURN) }),
-        modifier = Modifier.size(1.dp).graphicsLayer { alpha = 0f }.focusRequester(focus).onPreviewKeyEvent { e ->
-            val code = e.key.nativeKeyCode
-            val usage = KeyMap.usage(code) ?: return@onPreviewKeyEvent false
-            if (e.nativeKeyEvent.isPrintingKey && !e.nativeKeyEvent.isCtrlPressed && !e.nativeKeyEvent.isMetaPressed && !e.nativeKeyEvent.isAltPressed) {
-                return@onPreviewKeyEvent false // let the IME produce the character (keeps the user's layout)
-            }
-            val u = if (ctrlAsCmd) KeyMap.swapCtrlCmd(usage) else usage
-            when (e.type) {
-                KeyEventType.KeyDown -> model.key(u, true, repeat = e.nativeKeyEvent.repeatCount > 0)
-                KeyEventType.KeyUp -> model.key(u, false)
-            }
-            true
-        },
-    )
-}
 
 @Composable
 private fun UnlockDialog(onDismiss: () -> Unit, onUnlock: (String, Boolean) -> Unit) {

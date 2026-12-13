@@ -68,4 +68,26 @@ object KeyMap {
         HID.RIGHT_GUI -> HID.RIGHT_CONTROL
         else -> usage
     }
+
+    private const val SHIFTED_DIGITS = ")!@#$%^&*("
+    private val PUNCT = mapOf(
+        '-' to (HID.MINUS to false), '_' to (HID.MINUS to true), '=' to (HID.EQUAL to false), '+' to (HID.EQUAL to true),
+        '[' to (HID.LEFT_BRACKET to false), '{' to (HID.LEFT_BRACKET to true), ']' to (HID.RIGHT_BRACKET to false), '}' to (HID.RIGHT_BRACKET to true),
+        '\\' to (HID.BACKSLASH to false), '|' to (HID.BACKSLASH to true), ';' to (HID.SEMICOLON to false), ':' to (HID.SEMICOLON to true),
+        '\'' to (HID.QUOTE to false), '"' to (HID.QUOTE to true), '`' to (HID.GRAVE to false), '~' to (HID.GRAVE to true),
+        ',' to (HID.COMMA to false), '<' to (HID.COMMA to true), '.' to (HID.PERIOD to false), '>' to (HID.PERIOD to true),
+        '/' to (HID.SLASH to false), '?' to (HID.SLASH to true), ' ' to (HID.SPACE to false),
+    )
+
+    /**
+     * The US-layout key for a typed character, and whether it needs Shift: used only when a modifier from the key
+     * strip is held (⌘ then "c" must be ⌘C, not the letter). Plain typing goes as text, so the Mac's layout applies.
+     */
+    fun charUsage(c: Char): Pair<Int, Boolean>? = when (c) {
+        in 'a'..'z' -> (HID.A + (c - 'a')) to false
+        in 'A'..'Z' -> (HID.A + (c - 'A')) to true
+        '0' -> HID.N0 to false
+        in '1'..'9' -> (HID.N1 + (c - '1')) to false
+        else -> SHIFTED_DIGITS.indexOf(c).takeIf { it >= 0 }?.let { (if (it == 0) HID.N0 else HID.N1 + it - 1) to true } ?: PUNCT[c]
+    }
 }

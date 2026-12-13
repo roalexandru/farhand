@@ -61,9 +61,17 @@ fun SettingsScreen(onBack: () -> Unit) {
             Section("Network")
             Toggle("Always relay", "Send everything through Farhand's relay server instead of directly. Slower, hides your address from the Mac's network.",
                 s.alwaysRelay, s::updateAlwaysRelay)
+            Toggle("Use HEVC video", "Sharper text at the same speed when the Mac supports it. Turn off if the picture stays black.",
+                s.useHevc, s::updateUseHevc)
 
             Section("Privacy")
             Toggle("Require unlock to connect", "Ask for your fingerprint, face or screen lock before connecting.", s.requireBiometric, s::updateRequireBiometric)
+            Toggle("Mac previews", "Show a blurred picture of each Mac's screen from your last session on its card.", s.showPreviews) { on ->
+                s.updateShowPreviews(on)
+                if (!on) fh.snapshots.removeAll()
+            }
+            Toggle("Share usage data", "Anonymous usage and diagnostics data to improve quality. Never what's on the screen or what you type.",
+                s.usageData) { on -> fh.setUsageData(on) }
             ListItem(headlineContent = { Text("Privacy Policy") }, modifier = Modifier.clickable {
                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://farhand.pmnotes.ai/privacy/")))
             })

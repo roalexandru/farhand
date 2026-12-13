@@ -62,6 +62,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -102,6 +106,9 @@ fun HomeScreen(onConnect: (String) -> Unit, onTerminal: (String) -> Unit, onPair
     val snackbar = remember { SnackbarHostState() }
     var macs by remember { mutableStateOf(fh.trust.all()) }
     var online by remember { mutableStateOf<Map<String, RemoteHost>?>(null) }
+    /** Macs whose server couldn't be asked on the last refresh. */
+    var unchecked by remember { mutableStateOf(emptySet<String>()) }
+    var previews by remember { mutableStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
     var forgetting by remember { mutableStateOf<TrustedHost?>(null) }
     var renaming by remember { mutableStateOf<TrustedHost?>(null) }
@@ -109,9 +116,21 @@ fun HomeScreen(onConnect: (String) -> Unit, onTerminal: (String) -> Unit, onPair
     suspend fun refresh() {
         refreshing = true
         macs = fh.trust.all()
-        online = try { fh.api().hosts().associateBy { it.deviceId } } catch (e: Exception) {
-            snackbar.showSnackbar("Couldn't reach the Farhand service. Check your connection."); online
+        fh.snapshots.prune(macs.map { it.deviceId }.toSet())
+        previews++
+        // Each Mac's own server (the official one, or a Debug build's dev server).
+        val found = HashMap<String, RemoteHost>()
+        val failed = HashSet<String>()
+        for ((base, group) in macs.groupBy { it.apiBase }) {
+            try {
+                fh.api(base).hosts().forEach { found[it.deviceId] = it }
+            } catch (_: Exception) {
+                failed += group.map { it.deviceId }
+            }
         }
+        online = found
+        unchecked = failed
+        if (failed.isNotEmpty()) snackbar.showSnackbar("Couldn't reach the Farhand service. Check your connection.")
         refreshing = false
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { refresh() } }
@@ -152,16 +171,22 @@ fun HomeScreen(onConnect: (String) -> Unit, onTerminal: (String) -> Unit, onPair
                 ) {
                     items(sorted, key = { it.deviceId }) { mac ->
                         val remote = online?.get(mac.deviceId)
+                        val unknown = mac.deviceId in unchecked
+                        val preview = remember(mac.deviceId, previews, fh.settings.showPreviews) {
+                            if (fh.settings.showPreviews) fh.snapshots.load(mac.deviceId)?.asImageBitmap() else null
+                        }
                         MacCard(
                             name = displayName(fh, mac.deviceId),
+                            preview = preview,
                             status = when {
+                                unknown -> "Couldn't check"
                                 online == null -> "Checking…"
                                 remote == null -> "No longer paired"
                                 remote.online -> "Online"
                                 else -> lastSeen(remote.lastSeenMs)
                             },
                             isOnline = remote?.online == true,
-                            unpaired = online != null && remote == null,
+                            unpaired = online != null && remote == null && !unknown,
                             onOpen = { open(mac.deviceId, terminal = false) },
                             onTerminal = { open(mac.deviceId, terminal = true) },
                             onRename = { renaming = mac },
@@ -185,6 +210,7 @@ fun HomeScreen(onConnect: (String) -> Unit, onTerminal: (String) -> Unit, onPair
                         runCatching { fh.api(mac.apiBase).removeHost(mac.deviceId) }
                         fh.trust.remove(mac.deviceId)
                         fh.settings.forgetMac(mac.deviceId)
+                        fh.snapshots.remove(mac.deviceId)
                         ai.pmnotes.farhand.android.data.SavedMacPasswords(ctx).forget(mac.deviceId)
                         macs = fh.trust.all()
                     }
@@ -206,7 +232,7 @@ fun displayName(fh: ai.pmnotes.farhand.android.FarhandApp, id: String): String =
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MacCard(
-    name: String, status: String, isOnline: Boolean, unpaired: Boolean,
+    name: String, preview: ImageBitmap?, status: String, isOnline: Boolean, unpaired: Boolean,
     onOpen: () -> Unit, onTerminal: () -> Unit, onRename: () -> Unit, onForget: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -217,7 +243,11 @@ private fun MacCard(
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxSize()) {}
-            Icon(macIcon(name), contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (preview != null) {
+                Image(preview, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else {
+                Icon(macIcon(name), contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -260,5 +290,13 @@ private fun EmptyState(onPair: () -> Unit) {
         androidx.compose.material3.Button(onClick = onPair) {
             Icon(Icons.Filled.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("Pair a Mac")
         }
+        Spacer(Modifier.height(32.dp))
+        // First-run notice for usage data, with the privacy link (as on the iPhone).
+        val ctx = LocalContext.current
+        Text("Farhand shares anonymous usage and diagnostics data to improve quality. Change this in Settings.",
+            style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = {
+            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://farhand.pmnotes.ai/privacy/")))
+        }) { Text("Privacy") }
     }
 }

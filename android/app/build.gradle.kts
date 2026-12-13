@@ -64,6 +64,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.biometric:biometric:1.1.0")
+    // biometric 1.1.0 drags in fragment 1.2.5, whose FragmentActivity rejects the Activity Result API's request codes
+    // (crash on Scan Code and Send Files); a current fragment fixes it.
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("androidx.core:core-splashscreen:1.0.1")
     // WebRTC for Android (Apache-2.0 build of libwebrtc), pinned exactly like the Apple apps' pins.
     implementation("io.github.webrtc-sdk:android:150.7871.10")

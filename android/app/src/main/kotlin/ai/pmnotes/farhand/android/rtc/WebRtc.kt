@@ -221,12 +221,64 @@ class WebRtcPeerLink(
         }
     }
 
+    /** One look at the connection, for telemetry and the route badge (W3C stats). */
+    fun stats(cb: (LinkStats) -> Unit) {
+        val p = pc ?: return
+        p.getStats { report ->
+            val m = report.statsMap
+            fun num(o: org.webrtc.RTCStats?, k: String) = (o?.members?.get(k) as? Number)?.toDouble()
+            val inbound = m.values.firstOrNull { it.type == "inbound-rtp" && it.members["kind"] == "video" }
+            val transport = m.values.firstOrNull { it.type == "transport" }
+            val pairId = transport?.members?.get("selectedCandidatePairId") as? String
+            val pair = pairId?.let { m[it] } ?: m.values.firstOrNull { it.type == "candidate-pair" && it.members["nominated"] == true && it.members["state"] == "succeeded" }
+            val local = (pair?.members?.get("localCandidateId") as? String)?.let { m[it] }
+            val remote = (pair?.members?.get("remoteCandidateId") as? String)?.let { m[it] }
+            val codec = (inbound?.members?.get("codecId") as? String)?.let { m[it] }?.members?.get("mimeType") as? String
+            val frames = num(inbound, "framesDecoded") ?: 0.0
+            val decodeTime = num(inbound, "totalDecodeTime")
+            val lt = local?.members?.get("candidateType") as? String ?: "unknown"
+            val rt = remote?.members?.get("candidateType") as? String ?: "unknown"
+            val remoteAddr = (remote?.members?.get("address") ?: remote?.members?.get("ip")) as? String ?: ""
+            cb(LinkStats(
+                rttMs = num(pair, "currentRoundTripTime")?.times(1000),
+                fps = num(inbound, "framesPerSecond"),
+                decodeMs = if (decodeTime != null && frames > 0) decodeTime * 1000 / frames else null,
+                jitterMs = num(inbound, "jitter")?.times(1000),
+                bytesIn = num(pair, "bytesReceived")?.toLong() ?: 0,
+                bytesOut = num(pair, "bytesSent")?.toLong() ?: 0,
+                lost = num(inbound, "packetsLost")?.toLong() ?: 0,
+                received = num(inbound, "packetsReceived")?.toLong() ?: 0,
+                freezes = num(inbound, "freezeCount")?.toLong() ?: 0,
+                freezeS = num(inbound, "totalFreezesDuration") ?: 0.0,
+                pli = num(inbound, "pliCount")?.toLong() ?: 0,
+                width = num(inbound, "frameWidth")?.toInt() ?: 0,
+                height = num(inbound, "frameHeight")?.toInt() ?: 0,
+                codec = when (codec?.substringAfter('/')?.lowercase()) { "h264" -> "h264"; "h265" -> "hevc"; "vp8" -> "vp8"; "vp9" -> "vp9"; "av1" -> "av1"; null -> "unknown"; else -> "unknown" },
+                localType = lt.takeIf { it in setOf("host", "srflx", "prflx", "relay") } ?: "unknown",
+                remoteType = rt.takeIf { it in setOf("host", "srflx", "prflx", "relay") } ?: "unknown",
+                route = when {
+                    lt == "relay" || rt == "relay" -> "relay"
+                    lt == "host" && rt == "host" -> if (remoteAddr.contains(':')) "ipv6" else "lan"
+                    pair == null -> "unknown"
+                    else -> "internet"
+                },
+            ))
+        }
+    }
+
     override fun close() {
         listOf(unreliable, reliable, files).forEach { runCatching { it?.unregisterObserver(); it?.close(); it?.dispose() } }
         runCatching { pc?.close(); pc?.dispose() }
         pc = null
     }
 }
+
+data class LinkStats(
+    val rttMs: Double?, val fps: Double?, val decodeMs: Double?, val jitterMs: Double?,
+    val bytesIn: Long, val bytesOut: Long, val lost: Long, val received: Long,
+    val freezes: Long, val freezeS: Double, val pli: Long, val width: Int, val height: Int,
+    val codec: String, val localType: String, val remoteType: String, val route: String,
+)
 
 class WebRtcPeerLinkFactory(
     private val context: Context,

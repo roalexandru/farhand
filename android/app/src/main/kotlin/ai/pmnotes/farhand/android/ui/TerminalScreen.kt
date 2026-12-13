@@ -74,6 +74,9 @@ import androidx.compose.ui.platform.LocalContext
 private val TermFg = Color(0xFFE6E6E6)
 private val TermBg = Color(0xFF0E1014)
 
+/** Taps on the terminal: bring the soft keyboard back. */
+private val focusTaps = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TerminalScreen(hostId: String, onClose: () -> Unit) {
@@ -82,6 +85,16 @@ fun TerminalScreen(hostId: String, onClose: () -> Unit) {
     LaunchedEffect(hostId) { model.start(hostId, terminalOnly = true) }
     BackHandler { model.end(); onClose() }
     var ctrl by remember { mutableStateOf(false) }
+    // The terminal stays dark whatever the system theme: light status bar icons.
+    val activity = LocalContext.current as android.app.Activity
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val bars = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        val wasLight = bars.isAppearanceLightStatusBars
+        val wasLightNav = bars.isAppearanceLightNavigationBars
+        bars.isAppearanceLightStatusBars = false
+        bars.isAppearanceLightNavigationBars = false
+        onDispose { bars.isAppearanceLightStatusBars = wasLight; bars.isAppearanceLightNavigationBars = wasLightNav }
+    }
 
     Scaffold(
         containerColor = TermBg,
@@ -118,7 +131,6 @@ private fun TerminalView(model: SessionModel, ctrl: Boolean, onCtrlUsed: () -> U
     val cell = remember { measurer.measure("M", style).size }
     var scrollBack by remember { mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
-    val kb = LocalSoftwareKeyboardController.current
     val version = model.terminalVersion  // read so the canvas redraws on output
     val buf = model.terminal
 
@@ -129,7 +141,7 @@ private fun TerminalView(model: SessionModel, ctrl: Boolean, onCtrlUsed: () -> U
         LaunchedEffect(version) { scrollBack = 0 }
 
         Canvas(Modifier.fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { focus.requestFocus(); kb?.show() } }
+            .pointerInput(Unit) { detectTapGestures { focusTaps.tryEmit(Unit) } }
             .pointerInput(Unit) {
                 detectVerticalDragGestures { _, dy ->
                     scrollBack = (scrollBack + (dy / cell.height).toInt()).coerceIn(0, buf.scrollbackSize())
@@ -162,31 +174,21 @@ private fun TerminalView(model: SessionModel, ctrl: Boolean, onCtrlUsed: () -> U
     }
 }
 
-/** Soft keyboard input for the shell: characters as UTF-8, Return as CR, deletions as DEL (0x7F). */
+/** Soft keyboard and hardware keys for the shell (see KeyboardSinkView). */
 @Composable
 private fun TerminalInputSink(model: SessionModel, focus: FocusRequester, ctrl: Boolean, onCtrlUsed: () -> Unit) {
-    val sentinel = "​​"
-    var value by remember { mutableStateOf(TextFieldValue(sentinel, TextRange(sentinel.length))) }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    BasicTextField(
-        value = value,
-        onValueChange = { v ->
-            val old = value.text; val new = v.text
-            when {
-                new.length < old.length -> repeat(old.length - new.length) { model.terminalInput(byteArrayOf(0x7F)) }
-                new.length > old.length && new.startsWith(old) -> {
-                    var typed = new.substring(old.length).replace('\n', '\r')
-                    if (ctrl && typed.length == 1 && typed[0].lowercaseChar() in 'a'..'z') {
-                        model.terminalInput(byteArrayOf((typed[0].lowercaseChar() - 'a' + 1).toByte())); onCtrlUsed(); typed = ""
-                    }
-                    if (typed.isNotEmpty()) model.terminalInput(typed.toByteArray(Charsets.UTF_8))
-                }
-            }
-            value = TextFieldValue(sentinel, TextRange(sentinel.length))
-        },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
-        modifier = Modifier.size(1.dp).graphicsLayer { alpha = 0f }.focusRequester(focus),
+    val ctrlNow = androidx.compose.runtime.rememberUpdatedState(ctrl)
+    val used = androidx.compose.runtime.rememberUpdatedState(onCtrlUsed)
+    var view by remember { mutableStateOf<ai.pmnotes.farhand.android.session.KeyboardSinkView?>(null) }
+    val target = remember(model) { ai.pmnotes.farhand.android.session.TerminalTypingTarget(model, { ctrlNow.value }, { used.value() }) }
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = Modifier.size(1.dp).graphicsLayer { alpha = 0f },
+        factory = { c -> ai.pmnotes.farhand.android.session.KeyboardSinkView(c).also { it.target = target; view = it; it.post { it.showKeyboard() } } },
     )
+    // A tap on the terminal brings the keyboard back.
+    LaunchedEffect(focus, view) {
+        focusTaps.collect { view?.showKeyboard() }
+    }
 }
 
 @Composable

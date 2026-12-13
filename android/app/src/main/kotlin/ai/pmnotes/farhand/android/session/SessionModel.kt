@@ -1,7 +1,14 @@
 package ai.pmnotes.farhand.android.session
 
 import ai.pmnotes.farhand.android.farhand
+import ai.pmnotes.farhand.android.rtc.VideoRouter
 import ai.pmnotes.farhand.android.rtc.WebRtcPeerLinkFactory
+import ai.pmnotes.farhand.core.SessionQualityCollector
+import ai.pmnotes.farhand.core.ZoomDetail
+import ai.pmnotes.farhand.core.ZoomDetailController
+import ai.pmnotes.farhand.core.ZoomView
+import android.os.Handler
+import android.os.Looper
 import ai.pmnotes.farhand.core.Channel
 import ai.pmnotes.farhand.core.ClientPhase
 import ai.pmnotes.farhand.core.ClientSession
@@ -33,6 +40,7 @@ import androidx.lifecycle.AndroidViewModel
 import farhand.v1.Datachannel as D
 import farhand.v1.Peer
 import org.webrtc.VideoTrack
+import kotlinx.coroutines.launch
 
 /** One connection to one Mac, for the session or the terminal screen. Survives rotation (it's a ViewModel). */
 class SessionModel(app: Application) : AndroidViewModel(app) {
@@ -58,6 +66,33 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
     var terminalExited by mutableStateOf<String?>(null); private set
     /** The file being sent or received, for the progress chip. */
     var transfer by mutableStateOf<FileEvent.Progress?>(null); private set
+
+    /** Modifiers held on the key strip until the next key (⌘ then "c" is ⌘C). */
+    var sticky by mutableStateOf(setOf<Int>()); private set
+    fun toggleSticky(usage: Int) { sticky = if (usage in sticky) sticky - usage else sticky + usage }
+    fun clearSticky() { sticky = emptySet() }
+
+    /** Frames go through here: whole display to the main view, zoom-detail areas to the overlay. */
+    val router = VideoRouter()
+    /** The picture's size (stream pixels) of the latest whole frame. */
+    var frameSize by mutableStateOf<Pair<Int, Int>?>(null); private set
+    /** The zoom-detail area drawn over the whole picture now, if any. */
+    var areaShown by mutableStateOf<Pair<Int, ZoomDetail.Area>?>(null); private set
+    private val main = Handler(Looper.getMainLooper())
+    private val zoom = ZoomDetailController(
+        send = { m -> session?.send(m) },
+        scheduler = { ms, block -> val r = Runnable(block); main.postDelayed(r, ms); { main.removeCallbacks(r) } },
+    )
+    private var quality0: SessionQualityCollector? = null
+    private var startedAt = 0L
+    private var wentLive = false
+    private var endedByUser = false
+    private var statsTicker: Runnable? = null
+    private var lastView: ZoomView? = null
+    private var viewInfo = IntArray(2)
+    private var viewDensity = 1f
+    private var lastUnusedSample = 0L
+    private var zoomReported = false
 
     private var modifiers = 0
     private val network = object : ConnectivityManager.NetworkCallback() {
@@ -85,7 +120,34 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
             .setAfterSession(Peer.AfterSession.forNumber(fh.settings.macAfterSession(hostId)) ?: Peer.AfterSession.AFTER_SESSION_RESTORE)
             .setClientName(fh.settings.chosenDeviceName())
             .build()
-        val factory = WebRtcPeerLinkFactory(getApplication()) { t -> videoTrack = t }
+        val factory = WebRtcPeerLinkFactory(getApplication(), fh.settings.useHevc) { t -> main.post { attachTrack(t) } }
+        startedAt = System.currentTimeMillis(); wentLive = false; endedByUser = false; zoomReported = false
+        quality0 = SessionQualityCollector(if (terminalOnly) "terminal" else "screen", fh.networkType())
+        zoom.reset()
+        zoom.renderer = object : ZoomDetailController.Renderer {
+            override fun setArea(generation: Int, area: ZoomDetail.Area) = router.setArea(generation, area)
+            override fun removeArea(generation: Int) = router.removeArea(generation)
+            override fun clearAreas() { router.clearAreas(); areaShown = null }
+        }
+        zoom.onFirstShown = { fh.feature("zoom_detail") }
+        zoom.onFallback = { fh.feature("zoom_detail_fallback") }
+        router.listener = object : VideoRouter.Listener {
+            override fun onFirstFrame() {
+                quality0?.firstFrameMs = System.currentTimeMillis() - startedAt
+            }
+            override fun onWholeFrame(width: Int, height: Int) {
+                if (frameSize != null && frameSize != width to height) quality0?.let { it.resolutionChanges++ }
+                frameSize = width to height
+                areaShown = null
+                zoom.wholeDrawn()
+            }
+            override fun onAreaFrame(generation: Int, area: ZoomDetail.Area) {
+                areaShown = generation to area
+                zoom.areaDrawn(generation)
+            }
+        }
+        if (fh.settings.alwaysRelay) fh.feature("always_relay_on")
+        if (terminalOnly) fh.feature("terminal_opened")
         linkFactory = factory
         terminal.reply = { bytes -> Channel.terminalInputs(bytes).forEach { session?.send(it) } }
         val s = ClientSession(h, fh.identity, SignalingClient(api, h.deviceId), { api.iceConfig() }, factory, listener, options)
@@ -102,6 +164,10 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
         override fun onPhase(phase: ClientPhase) {
             this@SessionModel.phase = phase
             display = session?.display ?: display
+            main.post {
+                if (phase == ClientPhase.Live && !wentLive) { wentLive = true; startStats() }
+                if (phase is ClientPhase.Ended || phase is ClientPhase.Failed) finishTelemetry(phase)
+            }
         }
 
         override fun onChannelsOpen() {
@@ -119,14 +185,17 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
                 D.ChannelMessage.KindCase.DISPLAY -> display = m.display
                 D.ChannelMessage.KindCase.DISPLAY_LIST -> displayList = m.displayList
                 D.ChannelMessage.KindCase.HOST_STATUS -> { hostStatus = m.hostStatus; privacy = m.hostStatus.privacyScreen }
+                D.ChannelMessage.KindCase.VIEWPORT_APPLIED -> { val a = m.viewportApplied; main.post { zoom.applied(a) } }
                 D.ChannelMessage.KindCase.HOST_FEATURES -> {
                     val first = !features.privacyScreen && m.hostFeatures.privacyScreen
                     features = m.hostFeatures
+                    val vp = m.hostFeatures.viewport && !terminalOnly
+                    main.post { zoom.available = vp }
                     val saved = host?.let { fh.settings.macPrivacy(it.deviceId) } ?: 0
                     if (first && saved != 0 && !terminalOnly) D.PrivacyScreen.forNumber(saved)?.let { setPrivacy(it, remember = false) }
                 }
                 D.ChannelMessage.KindCase.CURSOR -> cursor = m.cursor
-                D.ChannelMessage.KindCase.CLIPBOARD -> if (fh.settings.shareClipboard) putLocalClipboard(m.clipboard.text)
+                D.ChannelMessage.KindCase.CLIPBOARD -> if (fh.settings.shareClipboard) { putLocalClipboard(m.clipboard.text); fh.feature("clipboard_sync") }
                 D.ChannelMessage.KindCase.TERMINAL_OUTPUT -> {
                     terminal.feed(m.terminalOutput.data.toByteArray())
                     terminalVersion = terminal.version
@@ -141,8 +210,11 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
     private fun onFile(e: FileEvent) {
         when (e) {
             is FileEvent.Progress -> transfer = if (e.done >= e.size) null else e
-            is FileEvent.Received -> { transfer = null; notice = "Saved ${e.name} to ${e.location}." }
-            is FileEvent.Sent -> { transfer = null; if (e.index + 1 == e.count) notice = if (e.count == 1) "Sent ${e.name}." else "Sent ${e.count} files." }
+            is FileEvent.Received -> { transfer = null; notice = "Saved ${e.name} to ${e.location}."; fh.feature("files_received") }
+            is FileEvent.Sent -> {
+                transfer = null
+                if (e.index + 1 == e.count) { notice = if (e.count == 1) "Sent ${e.name}." else "Sent ${e.count} files."; fh.feature("files_sent") }
+            }
             is FileEvent.Failed -> { transfer = null; notice = "${e.name}: ${e.reason}" }
             is FileEvent.Notice -> notice = e.text
             is FileEvent.ReceivedClipboard -> putLocalImage(e.data, e.mimeType)
@@ -244,13 +316,20 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
         session?.setQuality(p)
     }
 
-    fun selectDisplay(id: Int) = session?.send(Channel.selectDisplay(id))
-    fun setResolution(mode: D.DisplayMode?) = session?.send(Channel.setResolution(mode ?: D.DisplayMode.getDefaultInstance()))
+    fun selectDisplay(id: Int) { session?.send(Channel.selectDisplay(id)); fh.feature("display_switched") }
+    fun setResolution(mode: D.DisplayMode?) {
+        session?.send(Channel.setResolution(mode ?: D.DisplayMode.getDefaultInstance()))
+        if (mode != null) fh.feature("resolution_changed")
+    }
+
+    /** The view's surface came back empty: ask the Mac for a fresh picture. */
+    fun requestKeyframe() { session?.send(Channel.keyframeRequest) }
 
     fun setPrivacy(mode: D.PrivacyScreen, remember: Boolean = true) {
         if (!features.privacyScreen) return
         if (remember) host?.let { fh.settings.setMacPrivacy(it.deviceId, mode.number) }
         session?.send(Channel.privacyScreen(mode))
+        if (mode != D.PrivacyScreen.PRIVACY_SCREEN_OFF) fh.feature("privacy_screen")
     }
 
     /** Types the password into the Mac's lock screen. Only while the Mac says it shows its lock screen. */
@@ -270,20 +349,115 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
     fun reconnect() = session?.reconnect()
 
     fun end() {
+        endedByUser = true
         releaseAll()
         session?.end()
     }
 
     fun stop() {
+        if (session != null) { endedByUser = true; finishTelemetry(phase) }
+        saveSnapshot()
+        statsTicker?.let { main.removeCallbacks(it) }; statsTicker = null
         session?.let { it.end(); it.destroy() }
         session = null
+        videoTrack?.let { t -> runCatching { t.removeSink(router) } }
         videoTrack = null
+        router.whole = null; router.area = null
+        zoom.reset()
         runCatching {
             (getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(network)
         }
     }
 
     override fun onCleared() { stop() }
+
+    private fun attachTrack(t: VideoTrack) {
+        videoTrack?.let { old -> runCatching { old.removeSink(router) } }
+        videoTrack = t
+        t.addSink(router)
+    }
+
+    // region zoom detail and telemetry
+
+    /**
+     * The screen's view of the picture changed: zoom detail decides whether to ask for an area. [view] is in screen
+     * pixels; [density] converts them to points for telemetry; [unusedPct] is the share of the view left empty.
+     */
+    fun viewChanged(view: ZoomView, density: Float, unusedPct: Double, zoomed: Boolean) {
+        if (zoomed && !zoomReported) { zoomReported = true; fh.feature("zoom_used") }
+        val prev = lastView
+        if (prev != null && (prev.viewW != view.viewW || prev.viewH != view.viewH)) quality0?.let { it.viewChanges++ }
+        lastView = view
+        viewInfo = intArrayOf((view.viewW / density).toInt(), (view.viewH / density).toInt())
+        viewDensity = density
+        val now = System.currentTimeMillis()
+        if (now - lastUnusedSample > 1000) { lastUnusedSample = now; quality0?.unusedPct?.add(unusedPct) }
+        val d = display ?: return
+        zoom.update(view, d.widthPx.toFloat(), d.heightPx.toFloat())
+    }
+
+    private fun startStats() {
+        val r = object : Runnable {
+            override fun run() {
+                linkFactory?.current?.stats { st ->
+                    main.post {
+                        val q = quality0 ?: return@post
+                        q.sample(st.rttMs, st.fps, st.decodeMs, st.jitterMs)
+                        q.codec = if (terminalOnly) "none" else st.codec
+                        q.localType = st.localType; q.remoteType = st.remoteType; q.route = st.route
+                        if (st.width > 0) { q.width = st.width; q.height = st.height }
+                        q.bytesIn = st.bytesIn; q.bytesOut = st.bytesOut
+                        q.lost = st.lost; q.received = st.received
+                        q.freezes = st.freezes; q.freezeS = st.freezeS; q.pli = st.pli
+                    }
+                }
+                main.postDelayed(this, 5000)
+            }
+        }
+        statsTicker = r
+        main.postDelayed(r, 2000)
+    }
+
+    /** One session_quality (and session_video for screen sessions) per session that went live. */
+    private fun finishTelemetry(endPhase: ClientPhase) {
+        val q = quality0 ?: return
+        quality0 = null
+        if (!wentLive) return
+        val reason = when {
+            endedByUser -> "user"
+            endPhase is ClientPhase.Ended -> when (endPhase.reason) {
+                Peer.EndReason.END_REASON_USER -> "peer"
+                Peer.EndReason.END_REASON_HOTKEY -> "hotkey"
+                Peer.EndReason.END_REASON_REVOKED -> "revoked"
+                Peer.EndReason.END_REASON_ERROR -> "error"
+                else -> "other"
+            }
+            endPhase is ClientPhase.Failed -> "network"
+            else -> "other"
+        }
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        fh.record(q.quality(reason, hour))
+        if (!terminalOnly) {
+            val d = display
+            val res = when {
+                displayList?.resolutionChanged == true -> "mode"
+                else -> "native"
+            }
+            fh.record(q.video(res, viewInfo[0], viewInfo[1], viewDensity.toDouble(), d?.widthPx ?: 0, d?.heightPx ?: 0))
+        }
+        fh.flushTelemetry(force = false)
+    }
+
+    /** A small, blurred copy of the last picture for the Mac's card ("Mac Previews"). */
+    private fun saveSnapshot() {
+        val id = host?.deviceId ?: return
+        if (terminalOnly || !fh.settings.showPreviews) return
+        val snap = router.snapshot ?: return
+        val px = snap.pixels.copyOf()
+        fh.scope.launch { runCatching { fh.snapshots.save(id, px, snap.width, snap.height) } }
+    }
+
+    // endregion
 
     // endregion
 }
