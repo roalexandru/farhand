@@ -35,6 +35,7 @@ public nonisolated enum FHPlatform: SwiftProtobuf.Enum, Swift.CaseIterable {
   case ios // = 2
   case windows // = 3
   case web // = 4
+  case android // = 5
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -48,6 +49,7 @@ public nonisolated enum FHPlatform: SwiftProtobuf.Enum, Swift.CaseIterable {
     case 2: self = .ios
     case 3: self = .windows
     case 4: self = .web
+    case 5: self = .android
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -59,6 +61,7 @@ public nonisolated enum FHPlatform: SwiftProtobuf.Enum, Swift.CaseIterable {
     case .ios: return 2
     case .windows: return 3
     case .web: return 4
+    case .android: return 5
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -70,6 +73,7 @@ public nonisolated enum FHPlatform: SwiftProtobuf.Enum, Swift.CaseIterable {
     .ios,
     .windows,
     .web,
+    .android,
   ]
 
 }
@@ -127,7 +131,7 @@ public nonisolated struct FHDeviceInfo: Sendable {
 fileprivate nonisolated let _protobuf_package = "farhand.v1"
 
 nonisolated extension FHPlatform: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0PLATFORM_UNSPECIFIED\0\u{1}PLATFORM_MACOS\0\u{1}PLATFORM_IOS\0\u{1}PLATFORM_WINDOWS\0\u{1}PLATFORM_WEB\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0PLATFORM_UNSPECIFIED\0\u{1}PLATFORM_MACOS\0\u{1}PLATFORM_IOS\0\u{1}PLATFORM_WINDOWS\0\u{1}PLATFORM_WEB\0\u{1}PLATFORM_ANDROID\0")
 }
 
 nonisolated extension FHDeviceKeys: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {

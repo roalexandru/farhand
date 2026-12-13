@@ -99,6 +99,7 @@ export function platformName(p: string | Platform | number | undefined): string 
     case "PLATFORM_IOS": case Platform.IOS: return "ios";
     case "PLATFORM_WINDOWS": case Platform.WINDOWS: return "windows";
     case "PLATFORM_WEB": case Platform.WEB: return "web";
+    case "PLATFORM_ANDROID": case Platform.ANDROID: return "android";
     default: return "unknown";
   }
 }

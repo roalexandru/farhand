@@ -12,6 +12,7 @@ enum Platform {
   PLATFORM_IOS = 2;
   PLATFORM_WINDOWS = 3;
   PLATFORM_WEB = 4;
+  PLATFORM_ANDROID = 5;
 }
 
 // A device's long-term public keys.

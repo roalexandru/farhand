@@ -35,6 +35,7 @@ const PLATFORM_NUM: Record<string, Platform> = {
   PLATFORM_IOS: Platform.IOS,
   PLATFORM_WINDOWS: Platform.WINDOWS,
   PLATFORM_WEB: Platform.WEB,
+  PLATFORM_ANDROID: Platform.ANDROID,
 };
 
 export default {

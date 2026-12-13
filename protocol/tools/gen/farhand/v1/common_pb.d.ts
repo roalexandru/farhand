@@ -105,6 +105,11 @@ export enum Platform {
    * @generated from enum value: PLATFORM_WEB = 4;
    */
   WEB = 4,
+
+  /**
+   * @generated from enum value: PLATFORM_ANDROID = 5;
+   */
+  ANDROID = 5,
 }
 
 /**

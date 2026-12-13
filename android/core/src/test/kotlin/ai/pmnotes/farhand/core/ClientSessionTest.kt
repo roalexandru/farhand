@@ -1,0 +1,123 @@
+package ai.pmnotes.farhand.core
+
+import com.google.protobuf.ByteString
+import farhand.v1.Datachannel as D
+import farhand.v1.Pairing
+import farhand.v1.Peer
+import farhand.v1.Signaling
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** A pretend Mac: verifies what the client signs and answers like a host would. */
+private class FakeRoom(val host: DeviceIdentity, val clientId: String, val clientKey: ByteArray) : SignalingTransport {
+    override var state: SignalingState = SignalingState.Idle
+    override var listener: SignalingListener? = null
+    val verifier = PeerMessageVerifier(host.deviceId)
+    val seen = ArrayList<Peer.PeerMessageBody>()
+    var answerWithFingerprint = "a=fingerprint:sha-256 AA"
+    var lastSession = ""
+
+    override fun start() {
+        state = SignalingState.Connected(Signaling.Role.ROLE_CLIENT)
+        listener?.onState(state)
+        listener?.onFrame(Signaling.SignalingFrame.newBuilder().setWelcome(
+            Signaling.Welcome.newBuilder().setRole(Signaling.Role.ROLE_CLIENT).setHostOnline(true)).build())
+    }
+    override fun stop() {}
+    override fun reconnectNow() {}
+    override fun sendPairing(toDeviceId: String, message: Pairing.PairingMessage) {}
+
+    override fun relay(toDeviceId: String, payload: ByteArray) {
+        val r = verifier.verify(payload) { if (it == clientId) clientKey else null }
+        val body = (r as? PeerResult.Ok)?.body ?: error("host rejected the client's message: $r")
+        seen += body
+        lastSession = body.sessionId
+        if (body.kindCase == Peer.PeerMessageBody.KindCase.OFFER) {
+            val ans = PeerMessages.newBody(host.deviceId, clientId, body.sessionId)
+                .setAnswer(Peer.SessionAnswer.newBuilder().setSdp("v=0\n$answerWithFingerprint\n")
+                    .setDisplay(Peer.DisplayInfo.newBuilder().setWidthPx(2560).setHeightPx(1440))).build()
+            listener?.onFrame(Signaling.SignalingFrame.newBuilder().setRelay(Signaling.Relay.newBuilder()
+                .setFromDeviceId(host.deviceId).setToDeviceId(clientId)
+                .setPayload(ByteString.copyFrom(PeerMessages.sign(ans, host)))).build())
+        }
+    }
+}
+
+private class FakeLink(val events: PeerLinkEvents) : PeerLink {
+    override var remoteSdp: String? = null
+    override var isConnected = false
+    var offers = 0
+    var closed = false
+    override suspend fun makeOffer(iceRestart: Boolean): String { offers++; return "v=0\na=fingerprint:sha-256 AA\n" }
+    override suspend fun applyAnswer(sdp: String) { remoteSdp = sdp }
+    override fun addRemoteCandidate(c: Peer.IceCandidate) {}
+    override fun send(bytes: ByteArray, reliable: Boolean) = true
+    override fun sendFile(bytes: ByteArray) = true
+    override val filesBufferedAmount = 0L
+    override suspend fun framesDecoded() = 0L
+    override fun close() { closed = true }
+}
+
+class ClientSessionTest {
+    private fun ids(): Pair<DeviceIdentity, DeviceIdentity> =
+        DeviceIdentity(StoredKeys(Rand.bytes(32), Rand.bytes(32))) to DeviceIdentity(StoredKeys(Rand.bytes(32), Rand.bytes(32)))
+
+    private suspend fun waitFor(what: String, cond: () -> Boolean) {
+        repeat(200) { if (cond()) return; delay(10) }
+        error("timed out waiting for $what")
+    }
+
+    @Test fun offerIsSignedAnswerIsVerifiedAndSessionGoesLive() = runBlocking(Dispatchers.Default) {
+        val (me, mac) = ids()
+        val room = FakeRoom(mac, me.deviceId, me.ed25519Public)
+        var link: FakeLink? = null
+        val phases = ArrayList<ClientPhase>()
+        val host = TrustedHost(mac.deviceId, mac.ed25519Public, mac.x25519Public, "Studio Mac")
+        val s = ClientSession(host, me, room, { IceConfig(emptyList(), false) },
+            { _, ev -> FakeLink(ev).also { link = it } },
+            object : ClientSessionListener { override fun onPhase(phase: ClientPhase) { phases += phase }; override fun onMessage(m: D.ChannelMessage) {} })
+        s.connect()
+        waitFor("answer") { link?.remoteSdp != null }
+        assertEquals(Peer.PeerMessageBody.KindCase.OFFER, room.seen.first().kindCase)
+        assertTrue(SessionId.isValid(room.lastSession))
+        assertEquals(2560, s.display?.widthPx)
+        link!!.events.onLinkState(LinkState.CONNECTED)
+        waitFor("live") { s.phase == ClientPhase.Live }
+        s.destroy()
+    }
+
+    @Test fun messageForAnotherSessionIsIgnored() = runBlocking(Dispatchers.Default) {
+        val (me, mac) = ids()
+        val room = FakeRoom(mac, me.deviceId, me.ed25519Public)
+        var link: FakeLink? = null
+        val host = TrustedHost(mac.deviceId, mac.ed25519Public, mac.x25519Public, "Mac")
+        val s = ClientSession(host, me, room, { IceConfig(emptyList(), false) }, { _, ev -> FakeLink(ev).also { link = it } },
+            object : ClientSessionListener { override fun onPhase(phase: ClientPhase) {}; override fun onMessage(m: D.ChannelMessage) {} })
+        s.connect()
+        waitFor("answer") { link?.remoteSdp != null }
+        val end = PeerMessages.newBody(mac.deviceId, me.deviceId, "0".repeat(32))
+            .setEnd(Peer.SessionEnd.newBuilder().setReason(Peer.EndReason.END_REASON_USER)).build()
+        room.listener!!.onFrame(Signaling.SignalingFrame.newBuilder().setRelay(Signaling.Relay.newBuilder()
+            .setFromDeviceId(mac.deviceId).setToDeviceId(me.deviceId).setPayload(ByteString.copyFrom(PeerMessages.sign(end, mac)))).build())
+        delay(150)
+        assertTrue(s.phase !is ClientPhase.Ended)
+        s.destroy()
+    }
+
+    @Test fun hostRestartIsDetectedFromTheFingerprint() {
+        assertTrue(ClientSession.hostRestarted("a=fingerprint:sha-256 AA", "x\na=fingerprint:sha-256 BB"))
+        assertTrue(!ClientSession.hostRestarted("a=fingerprint:sha-256 AA", "x\na=fingerprint:sha-256 aa"))
+        assertTrue(!ClientSession.hostRestarted(null, "a=fingerprint:sha-256 BB"))
+    }
+
+    @Test fun pasteSplitsLinesAndKeepsSurrogatePairs() {
+        val m = Channel.paste("ab\ncd")!!
+        assertEquals(listOf("TEXT", "KEY", "KEY", "TEXT"), m.map { if (it.hasText()) "TEXT" else "KEY" })
+        val emoji = "😀".repeat(3000)
+        Channel.paste(emoji)!!.forEach { assertTrue(it.text.text.length <= 4096 && !Character.isHighSurrogate(it.text.text.last())) }
+    }
+}
