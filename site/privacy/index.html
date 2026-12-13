@@ -26,7 +26,7 @@
   <main id="main" class="legal">
     <div class="wrap">
       <h1>Privacy</h1>
-      <p class="sub">Last updated 11 December 2026.</p>
+      <p class="sub">Last updated 13 December 2026.</p>
 
       <h2>The short version</h2>
       <ul>
@@ -46,13 +46,13 @@
       <h2>Usage and diagnostics data (you can turn it off)</h2>
       <p>Each device is identified by a pseudonymous ID derived from its key with a secret, so the data isn't linked to your name. We collect:</p>
       <ul>
-        <li><strong>App and device:</strong> app version and build, OS version, platform (Mac, iPhone, iPad), days since install.</li>
+        <li><strong>App and device:</strong> app version and build, OS version, platform (Mac, iPhone, iPad, Android), days since install.</li>
         <li><strong>Approximate location:</strong> country, region and network operator, derived by Cloudflare from the connection. Not your city, and not your precise location.</li>
         <li><strong>Setup steps:</strong> whether permissions were granted, pairing completed, and how long it took.</li>
         <li><strong>Connection quality:</strong> time to first frame, direct or relayed connection, connection type (Wi-Fi, cellular, wired), round-trip time, frame rate, resolution, data volume, session length, hour of day, and how a session ended.</li>
         <li><strong>Picture quality</strong> (screen sessions): the size, shape and scale of the viewing screen or window, the Mac display's size, which resolution you chose (the Mac's own, Fit Screen or a listed one), how much of the screen the picture left empty, how often and how long the picture froze, packet loss, keyframe requests, the lowest frame rate, delays in decoding and encoding, how often the size changed, and whether the Mac's encoder was held back by bandwidth or processor. Never what was on the screen.</li>
         <li><strong>Feature use:</strong> counts such as input mode, keyboard, zoom, terminal opened, settings toggled.</li>
-        <li><strong>Errors and crashes:</strong> fixed error codes, and Apple MetricKit crash and hang reports (technical stack traces with personal folder names removed).</li>
+        <li><strong>Errors and crashes:</strong> fixed error codes, and Apple MetricKit crash and hang reports (technical stack traces with personal folder names removed). The Android app sends error codes only, no crash reports.</li>
       </ul>
       <p><strong>Why:</strong> to find and fix bugs, improve connection quality, and understand how Farhand is used. Legal basis: our legitimate interest in running and improving the product (GDPR Art. 6(1)(f)). You have the right to object: turn off <em>Share usage data</em> in Farhand's Settings on each device, and that device stops sending this data and the server stops recording it for that device. The anonymous totals below are not affected.</p>
       <p><strong>Retention:</strong> raw events up to 3 months, crash reports 90 days.</p>
@@ -61,7 +61,7 @@
       <p>Some counting isn't tied to a device at all, so the switch in Settings doesn't change it. Our servers keep daily totals that contain no device ID and no IP address:</p>
       <ul>
         <li><strong>Downloads:</strong> which file was downloaded, whether the request came from the button on this website, and the country.</li>
-        <li><strong>Update checks:</strong> when the Mac app looks for an update, the app version it reports and the country.</li>
+        <li><strong>Update checks:</strong> when the Mac app looks for an update, the app version it reports and the country. The Android app fetches the list of releases to look for updates, and that request isn't counted; downloading an update counts as a download.</li>
         <li><strong>Service totals:</strong> how many sign-ins, device registrations, pairings, sessions (screen or terminal, by platform) and relay requests the service handled, and how often usage data was turned off.</li>
       </ul>
       <p><strong>Why:</strong> to see whether releases reach people and how much the service is used. Legal basis: legitimate interest (GDPR Art. 6(1)(f)). <strong>Retention:</strong> up to 400 days.</p>
@@ -75,7 +75,7 @@
 
       <h2 id="rights">Your rights</h2>
       <p>You can access, correct or delete your data, object to processing, and complain to your data protection authority.</p>
-      <p>Revoking a device on the Mac, or forgetting a Mac on your iPhone, ends that pairing; the server keeps a revoked pairing only to label later attempts in the security log. Deleting the app can't reach our servers, so a device's record is deleted automatically once it hasn't been seen for 400 days, or 30 days if it never paired. Deleting a device's record also deletes its usage history and crash reports, and removes its device ID from the security log, whose entries still expire after 30 days. Anonymous totals can't be traced back to a device and are kept for their 400 days.</p>
+      <p>Revoking a device on the Mac, or forgetting a Mac on your phone, ends that pairing; the server keeps a revoked pairing only to label later attempts in the security log. Deleting the app can't reach our servers, so a device's record is deleted automatically once it hasn't been seen for 400 days, or 30 days if it never paired. Deleting a device's record also deletes its usage history and crash reports, and removes its device ID from the security log, whose entries still expire after 30 days. Anonymous totals can't be traced back to a device and are kept for their 400 days.</p>
       <p>To exercise a right, or to have a device's data deleted sooner, contact us as described on the <a href="/support/#contact">support page</a>.</p>
 
       <h2>Changes</h2>
@@ -87,7 +87,7 @@
     <div class="wrap foot__inner">
       <a class="brand" href="/"><img src="/assets/icon.png" alt="" width="22" height="22"><span>Farhand</span></a>
       <p>A <a href="https://pmnotes.ai">pmnotes.ai</a> project. <a href="/support/">Support</a> · <a href="/privacy/">Privacy</a></p>
-      <p class="foot__small">Mac, iPhone, iPad and macOS are trademarks of Apple Inc.</p>
+      <p class="foot__small">Mac, iPhone, iPad and macOS are trademarks of Apple Inc. Android is a trademark of Google LLC.</p>
     </div>
   </footer>
 </body>
