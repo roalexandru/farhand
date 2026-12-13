@@ -121,3 +121,32 @@ class ClientSessionTest {
         Channel.paste(emoji)!!.forEach { assertTrue(it.text.text.length <= 4096 && !Character.isHighSurrogate(it.text.text.last())) }
     }
 }
+
+class TerminalBufferTest {
+    private fun feed(t: ai.pmnotes.farhand.core.terminal.TerminalBuffer, s: String) = t.feed(s.toByteArray())
+
+    @Test fun printsWrapsAndScrolls() {
+        val t = ai.pmnotes.farhand.core.terminal.TerminalBuffer(5, 3)
+        feed(t, "hello world\r\nab")
+        assertEquals(listOf(" worl", "d", "ab"), t.screenText())
+        assertTrue(t.text().contains("hello"))
+        assertEquals(1, t.scrollbackSize())
+    }
+
+    @Test fun cursorMovesEraseAndColors() {
+        val t = ai.pmnotes.farhand.core.terminal.TerminalBuffer(10, 3)
+        feed(t, "\u001B[2;3Hx\u001B[1;31mR\u001B[0m\u001B[1;1H\u001B[K")
+        assertEquals("", t.screenText()[0])
+        assertEquals("  xR", t.screenText()[1])
+        assertEquals(ai.pmnotes.farhand.core.terminal.TerminalBuffer.palette(1), t.line(t.scrollbackSize() + 1)[3].fg)
+    }
+
+    @Test fun utf8AndAltScreenAndReplies() {
+        val t = ai.pmnotes.farhand.core.terminal.TerminalBuffer(10, 3)
+        var got = ""
+        t.reply = { got += String(it) }
+        feed(t, "é😀\u001B[?1049hALT\u001B[?1049l\u001B[6n")
+        assertEquals("é😀", t.screenText()[0])
+        assertEquals("\u001B[1;3R", got)
+    }
+}
