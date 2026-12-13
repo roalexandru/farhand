@@ -455,7 +455,10 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
         if (terminalOnly || !fh.settings.showPreviews) return
         val snap = router.snapshot ?: return
         val px = snap.pixels.copyOf()
-        fh.scope.launch { runCatching { fh.snapshots.save(id, px, snap.width, snap.height) } }
+        fh.scope.launch {
+            runCatching { fh.snapshots.save(id, px, snap.width, snap.height) }
+            main.post { fh.snapshotsVersion++ }
+        }
     }
 
     // endregion

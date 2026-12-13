@@ -121,6 +121,18 @@ class TouchInterpreter(
         emit(TouchAction.Move(cursorX, cursorY))
     }
 
+    /**
+     * Several pointers moved in one event: with two fingers down, every position is applied first and the gesture is
+     * judged once (one finger at a time made a parallel drag look like a pinch).
+     */
+    fun moveAll(moves: List<Triple<Int, Float, Float>>, t: Long) {
+        if (pointers.size >= 2) {
+            var any = false
+            for ((id, x, y) in moves) pointers[id]?.let { it.x = x; it.y = y; any = true }
+            if (any) twoFingers(t)
+        } else moves.forEach { (id, x, y) -> move(id, x, y, t) }
+    }
+
     private fun twoFingers(t: Long) {
         val (a, b) = pointers.values.toList()
         val cx = (a.x + b.x) / 2; val cy = (a.y + b.y) / 2

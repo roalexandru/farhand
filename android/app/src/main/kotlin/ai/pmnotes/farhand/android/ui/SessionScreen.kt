@@ -228,15 +228,18 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
                     while (true) {
                         val ev = awaitPointerEvent()
                         val now = ev.changes.firstOrNull()?.uptimeMillis ?: 0L
+                        val moves = ArrayList<Triple<Int, Float, Float>>()
                         for (c in ev.changes) {
                             val id = c.id.value.toInt()
                             when {
                                 c.pressed && !c.previousPressed -> interpreter.down(id, c.position.x, c.position.y, c.uptimeMillis)
                                 !c.pressed && c.previousPressed -> interpreter.up(id, c.uptimeMillis)
-                                c.pressed -> interpreter.move(id, c.position.x, c.position.y, c.uptimeMillis)
+                                c.pressed -> moves.add(Triple(id, c.position.x, c.position.y))
                             }
                             c.consume()
                         }
+                        // All fingers' new positions together, so a two-finger drag isn't mistaken for a pinch.
+                        if (moves.isNotEmpty()) interpreter.moveAll(moves, now)
                         interpreter.tick(now)
                         if (ev.changes.none { it.pressed }) break
                     }

@@ -172,7 +172,7 @@ fun HomeScreen(onConnect: (String) -> Unit, onTerminal: (String) -> Unit, onPair
                     items(sorted, key = { it.deviceId }) { mac ->
                         val remote = online?.get(mac.deviceId)
                         val unknown = mac.deviceId in unchecked
-                        val preview = remember(mac.deviceId, previews, fh.settings.showPreviews) {
+                        val preview = remember(mac.deviceId, previews, fh.snapshotsVersion, fh.settings.showPreviews) {
                             if (fh.settings.showPreviews) fh.snapshots.load(mac.deviceId)?.asImageBitmap() else null
                         }
                         MacCard(

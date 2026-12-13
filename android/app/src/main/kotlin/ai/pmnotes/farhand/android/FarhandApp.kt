@@ -13,6 +13,8 @@ import ai.pmnotes.farhand.core.TelemetryEvent
 import ai.pmnotes.farhand.core.TelemetryEvents
 import ai.pmnotes.farhand.core.TrustStore
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -32,6 +34,8 @@ class FarhandApp : Application() {
     lateinit var telemetry: TelemetryClient
     private val apis = HashMap<String, ApiClient>()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** Changes when a Mac's preview was saved, so the home screen shows it without a restart. */
+    var snapshotsVersion by androidx.compose.runtime.mutableIntStateOf(0)
 
     override fun onCreate() {
         super.onCreate()

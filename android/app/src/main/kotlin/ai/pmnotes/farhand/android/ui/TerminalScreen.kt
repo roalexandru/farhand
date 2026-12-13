@@ -152,7 +152,10 @@ private fun TerminalView(model: SessionModel, ctrl: Boolean, onCtrlUsed: () -> U
             for (r in 0 until buf.rows) {
                 val line = buf.line(first + r)
                 val y = r * cell.height.toFloat()
+                // While the size changes (rotation, keyboard), the buffer can be bigger than the canvas for a frame.
+                if (y + cell.height > size.height) break
                 for (c in 0 until minOf(buf.cols, line.size)) {
+                    if ((c + 1) * cell.width > size.width) break
                     val cl = line[c]
                     var fg = if (cl.fg == Cell.DEFAULT) TermFg else Color(cl.fg)
                     var bg = if (cl.bg == Cell.DEFAULT) Color.Transparent else Color(cl.bg)
