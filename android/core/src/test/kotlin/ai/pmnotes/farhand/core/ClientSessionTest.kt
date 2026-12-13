@@ -150,3 +150,60 @@ class TerminalBufferTest {
         assertEquals("\u001B[1;3R", got)
     }
 }
+
+class TouchAndIceTest {
+    private fun interp(mode: TouchMode = TouchMode.TRACKPAD): Pair<TouchInterpreter, MutableList<TouchAction>> {
+        val out = ArrayList<TouchAction>()
+        return TouchInterpreter({ out += it }, mode).also { it.first(); it.setGeometry(1000f, 500f) } to out
+    }
+    private fun TouchInterpreter.first() {}
+
+    @Test fun tapClicksAtTheCursor() {
+        val (t, out) = interp()
+        t.down(1, 100f, 100f, 0); t.up(1, 80)
+        assertEquals(TouchAction.Click(0.5f, 0.5f, 0, 1), out.single())
+    }
+
+    @Test fun trackpadMovesRelativelyAndDirectJumps() {
+        val (t, out) = interp()
+        t.down(1, 100f, 100f, 0); t.move(1, 200f, 100f, 20); t.up(1, 40)
+        assertTrue(out.first() is TouchAction.Move && (out.first() as TouchAction.Move).x > 0.5f)
+        val (d, out2) = interp(TouchMode.DIRECT)
+        d.down(1, 250f, 250f, 0)
+        assertEquals(TouchAction.Move(0.25f, 0.5f), out2.first())
+    }
+
+    @Test fun tapThenPressAndMoveDrags() {
+        val (t, out) = interp()
+        t.down(1, 100f, 100f, 0); t.up(1, 50)
+        t.down(1, 100f, 100f, 150); t.move(1, 160f, 100f, 200); t.up(1, 300)
+        assertTrue(out.any { it is TouchAction.ButtonDown } && out.any { it is TouchAction.ButtonUp })
+    }
+
+    @Test fun twoFingerDragScrollsAndTapRightClicks() {
+        val (t, out) = interp()
+        t.down(1, 100f, 100f, 0); t.down(2, 200f, 100f, 0)
+        t.move(1, 100f, 160f, 30); t.move(2, 200f, 160f, 30)
+        t.up(1, 60); t.up(2, 60)
+        assertTrue(out.any { it is TouchAction.Scroll && it.dy > 0 })
+        val (u, out2) = interp()
+        u.down(1, 100f, 100f, 0); u.down(2, 200f, 100f, 0); u.up(1, 80); u.up(2, 80)
+        assertEquals(TouchAction.Click(0.5f, 0.5f, 1, 1), out2.single())
+    }
+
+    @Test fun longPressRightClicks() {
+        val (t, out) = interp()
+        t.down(1, 100f, 100f, 0); t.tick(600); t.up(1, 700)
+        assertEquals(TouchAction.Click(0.5f, 0.5f, 1, 1), out.single())
+    }
+
+    @Test fun peerCandidatesAreFiltered() {
+        fun c(addr: String, port: Int = 5000) = "candidate:1 1 udp 2122260223 $addr $port typ host generation 0"
+        assertTrue(IceCandidatePolicy.isAcceptableRemote(c("192.168.1.20")))
+        assertTrue(IceCandidatePolicy.isAcceptableRemote(c("2001:db8::1")))
+        assertTrue(IceCandidatePolicy.isAcceptableRemote(c("3f2a1b4c-1111-4444-8888-aaaaaaaaaaaa.local")))
+        listOf(c("127.0.0.1"), c("0.0.0.0"), c("::1"), c("224.0.0.1"), c("255.255.255.255"), c("10.0.0.1", 0), c("evil.example.com")).forEach {
+            assertTrue(!IceCandidatePolicy.isAcceptableRemote(it), it)
+        }
+    }
+}
