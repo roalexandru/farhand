@@ -37,6 +37,8 @@ class FarhandApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Changes when a Mac's preview was saved, so the home screen shows it without a restart. */
     var snapshotsVersion by androidx.compose.runtime.mutableIntStateOf(0)
+    /** Screen sessions and terminals open now; an update never installs while one is (data/Updater.kt). */
+    @Volatile var openSessions = 0
 
     override fun onCreate() {
         super.onCreate()

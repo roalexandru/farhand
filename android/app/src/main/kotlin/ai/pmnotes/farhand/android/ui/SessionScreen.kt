@@ -138,6 +138,10 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
 
     // Keep the screen on and the session full-screen and dark, whatever the system theme: light status bar icons.
     DisposableEffect(Unit) {
+        fh.openSessions++
+        onDispose { fh.openSessions-- }
+    }
+    DisposableEffect(Unit) {
         val w = (ctx as Activity).window
         if (fh.settings.keepScreenOn) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         SystemBars.enterStage(ctx as Activity)

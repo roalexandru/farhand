@@ -80,6 +80,10 @@ The app ships from the website, like the Mac DMG, not from Google Play (Play nee
   server only, check size, SHA-256, package, versionCode and that the signing certificates equal the running app's,
   then hand the APK to `PackageInstaller` (one system confirmation; the first time Android asks to allow
   "Install unknown apps" for Farhand). Settings › Check for Updates forces a check.
+- Automatic updates: once Farhand is its own installer of record (after its first in-app update) on Android 12+,
+  it downloads and verifies an update in the background (`prefetch`, on the home screen) and installs it with no
+  prompt (`USER_ACTION_NOT_REQUIRED`) when the app leaves the screen with no session or terminal open
+  (`installWhenIdle`, `FarhandApp.openSessions`). Android 8–11, and the first update, ask once.
 - Google's developer verification (sideloaded apps from registered developers only) reaches all countries in 2027:
   register the signing certificate with Google's Android developer console before then.
 

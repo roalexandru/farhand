@@ -91,6 +91,10 @@ fun TerminalScreen(hostId: String, onClose: () -> Unit) {
     // The terminal stays dark whatever the system theme: light status bar icons.
     val activity = LocalContext.current as android.app.Activity
     androidx.compose.runtime.DisposableEffect(Unit) {
+        fh.openSessions++
+        onDispose { fh.openSessions-- }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
         SystemBars.enterStage(activity)
         onDispose { SystemBars.leaveStage(activity) }
     }

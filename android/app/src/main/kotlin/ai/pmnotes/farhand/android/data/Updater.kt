@@ -77,10 +77,46 @@ class Updater(private val context: Context) {
             val apk = client.download(release, File(dir, release.apk)) { done -> state = State.Downloading(release, done) }
             verify(apk, release)
             state = State.Installing
-            commit(apk)
+            commit(apk, silent = false)
         } catch (e: Exception) {
             state = State.Failed(release, e.message ?: "The update couldn't be installed.")
         }
+    }
+
+    /**
+     * Android 12+ lets an app update itself without asking once it is its own installer of record, which it is after
+     * its first in-app update (the first one, installed by the browser, needs one confirmation).
+     */
+    fun canAutoInstall(): Boolean {
+        if (Build.VERSION.SDK_INT < 31 || !context.packageManager.canRequestPackageInstalls()) return false
+        val installer = runCatching { context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName }.getOrNull()
+        return installer == context.packageName
+    }
+
+    /** A verified download waiting for a moment with no session (see [installWhenIdle]). */
+    @Volatile private var ready: Pair<AndroidRelease, File>? = null
+
+    /** Downloads and verifies an available update in the background when it can be installed without asking. */
+    suspend fun prefetch() {
+        val r = (state as? State.Available)?.release ?: return
+        if (!canAutoInstall() || ready?.first == r) return
+        runCatching {
+            val apk = client.download(r, File(dir, r.apk))
+            verify(apk, r)
+            ready = r to apk
+        }
+    }
+
+    /**
+     * Installs a prefetched update with no prompt. Called when the app leaves the screen and no session or terminal is
+     * open, so an update never cuts off a session (the Mac's IdleInstallGate rule); the app restarts into it.
+     */
+    fun installWhenIdle(sessionOpen: Boolean): Boolean {
+        val (r, apk) = ready ?: return false
+        if (sessionOpen || !canAutoInstall() || !apk.exists() || state !is State.Available) return false
+        ready = null
+        return runCatching { state = State.Installing; commit(apk, silent = true); true }
+            .getOrElse { state = State.Available(r); false }
     }
 
     /** Opens Settings › Install unknown apps for Farhand. */
@@ -92,8 +128,9 @@ class Updater(private val context: Context) {
     fun permissionGranted(): Boolean = context.packageManager.canRequestPackageInstalls()
 
     /** The system installer refused or the user cancelled: offer the update again. */
-    internal fun installFailed(message: String?) {
+    internal fun installFailed(message: String?, offerAgain: Boolean = false) {
         val r = prefs.getString("found", null)?.let(AndroidRelease::parse) ?: run { state = State.Idle; return }
+        if (offerAgain) { state = State.Available(r); return }
         state = State.Failed(r, if (message.isNullOrBlank()) "The update wasn't installed." else "The update wasn't installed ($message).")
     }
 
@@ -123,15 +160,16 @@ class Updater(private val context: Context) {
         return sigs.orEmpty().map { SelfUpdateClient.hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray())) }.toSet()
     }
 
-    private fun commit(apk: File) {
+    private fun commit(apk: File, silent: Boolean) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
+            if (silent && Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = installer.createSession(params)
         installer.openSession(id).use { s ->
             s.openWrite("base.apk", 0, apk.length()).use { out -> apk.inputStream().use { it.copyTo(out) }; s.fsync(out) }
-            val intent = Intent(context, InstallResultReceiver::class.java)
+            val intent = Intent(context, InstallResultReceiver::class.java).putExtra(InstallResultReceiver.SILENT, silent)
             val pi = PendingIntent.getBroadcast(context, id, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
             s.commit(pi.intentSender)
@@ -141,9 +179,17 @@ class Updater(private val context: Context) {
 
 /** The installer's answer: shows the system's confirmation when it needs one; the app restarts into the new version. */
 class InstallResultReceiver : BroadcastReceiver() {
+    companion object { const val SILENT = "farhand.silent" }
+
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            // A silent update that Android wants confirmed after all: offer it on the home screen instead of popping a
+            // window up from the background.
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                if (intent.getBooleanExtra(SILENT, false)) {
+                    (context.applicationContext as? ai.pmnotes.farhand.android.FarhandApp)?.updater?.installFailed(null, offerAgain = true)
+                    return
+                }
                 @Suppress("DEPRECATION")
                 val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                 else intent.getParcelableExtra(Intent.EXTRA_INTENT)

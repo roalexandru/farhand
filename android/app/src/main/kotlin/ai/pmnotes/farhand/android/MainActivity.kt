@@ -67,8 +67,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Going to the background: send what's queued.
+        // Going to the background: send what's queued, and install a downloaded update if nothing is open.
         farhand.flushTelemetry(force = true)
+        if (!isChangingConfigurations) farhand.updater.installWhenIdle(sessionOpen = farhand.openSessions > 0)
     }
 
     override fun onNewIntent(intent: Intent) {

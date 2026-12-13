@@ -31,6 +31,7 @@ fun UpdateBanner(updater: Updater, modifier: Modifier = Modifier) {
             // Back from Settings › Install unknown apps with the switch on: carry on with the update.
             (updater.state as? Updater.State.NeedsPermission)?.let { if (updater.permissionGranted()) updater.install(it.release) }
             updater.check()
+            updater.prefetch()
         }
     }
     val s = updater.state
@@ -40,8 +41,9 @@ fun UpdateBanner(updater: Updater, modifier: Modifier = Modifier) {
             when (s) {
                 is Updater.State.Available -> {
                     Text("Farhand ${s.release.version} is available", style = MaterialTheme.typography.titleMedium)
+                    if (updater.canAutoInstall()) Text("It installs itself when you leave Farhand.", style = MaterialTheme.typography.bodyMedium)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                        Button(onClick = { scope.launch { updater.install(s.release) } }) { Text("Update") }
+                        Button(onClick = { scope.launch { updater.install(s.release) } }) { Text(if (updater.canAutoInstall()) "Update Now" else "Update") }
                     }
                 }
                 is Updater.State.Downloading -> {
