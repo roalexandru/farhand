@@ -3,6 +3,14 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Android ships from the website, signed and self-updating (2026-12-13) ⏳ not published yet
+
+- **Decided:** Android is distributed as a signed APK from farhand.pmnotes.ai (`/android/`, `/downloads/latest.apk`), not Google Play (a new Play account needs a 14-day, 12-tester closed test). Release signing key created on BotDisk with the user's OK; certificate `32:85:3F:…:3F:47` pinned in `android/signing-cert.sha256` and in the Worker's `ANDROID_CERT_SHA256` (assetlinks.json).
+- **Added:** `scripts/release-android.sh` (core tests, `assembleRelease`, apksigner + pin + package/version checks, `PUBLISH=1` uploads APK then `android.json`); self-update (`Updater`: daily check, size + SHA-256 + package + version + certificate checks, PackageInstaller; silent on Android 12+ once Farhand is its own installer, never during a session); Worker `latest.apk`, APK counting, assetlinks; site Android card and install guide (Samsung Auto Blocker).
+- **Fixed in the release build:** R8 removed `org.jni_zero` (crash on every connect); `UPDATE_PACKAGES_WITHOUT_USER_ACTION` was missing (silent updates asked).
+- **Evidence (emulator, release build 0.1.20-153):** pairing, session, terminal, QR scanner; update banner, first update asks once, later updates install silently and never while a session is open (against a local server, test-only build). Phone, Pixel Tablet and Pixel Fold retests of the movable toolbar, tablet-width Settings/Add a Mac and the After-session list pass. Worker vitest 178 passed; `:core:test` passed.
+- **Known:** HEVC on Android washes out light greys (setting experimental, off). Not tried on a real Android device.
+
 ## Android client: every iPhone feature, emulator end to end (2026-12-13) ⏳ not yet against the real Mac app
 
 - **Added:** zoom detail (core `ZoomDetail`/`ZoomDetailController`/`ViewportMarker`, checked against `viewport_marker` vectors; app `VideoRouter` + TextureViews), blurred Mac previews on the cards, telemetry (`TelemetryClient`, `session_quality`/`session_video`, "Share usage data"; `events.json` and the Swift telemetry enums now list `android`), "Use HEVC video" (off by default). Debug builds may use a dev server on localhost.
