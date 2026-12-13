@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
 import worker from "../src/index";
 import type { Env } from "../src/env";
-import { resetAnalyticsCaches, utcDay } from "../src/analytics";
+import { isUserBuild, resetAnalyticsCaches, utcDay } from "../src/analytics";
 import { resetAccessCertCache } from "../src/admin";
 import { ALERT, SUMMARY_HOUR_UTC, checkAlerts, composeMime, runAlerts, type MessageFactory } from "../src/alerts";
 import { resetBlockCache } from "../src/security";
@@ -64,6 +64,23 @@ describe("download and update-check counting", () => {
     expect((await get("https://farhand.test/appcast.xml", { headers: { "User-Agent": "curl/8" }, cf: { country: "JP" } })).status).toBe(200);
     expect(await counterValue("update_check", `${v}|JP`)).toBe(2);
     expect(await counterValue("update_check", "unknown|JP")).toBe(before + 1);
+  });
+
+  it("counts an Android version the Mac list doesn't have as a published build", async () => {
+    await E.UPDATES!.put("downloads/releases.json", JSON.stringify({ releases: [{ version: "7.1.0", dmg: "Farhand.dmg" }] }));
+    await E.UPDATES!.put("downloads/android.json", JSON.stringify({ releases: [{ version: "7.2.0", apk: "Farhand.apk" }] }));
+    resetAnalyticsCaches();
+    expect(await isUserBuild(E, "7.1.0")).toBe(true);
+    expect(await isUserBuild(E, "7.2.0")).toBe(true);
+    expect(await isUserBuild(E, "7.3.0")).toBe(false);
+    // A broken Android list leaves the Mac's in force.
+    await E.UPDATES!.put("downloads/android.json", "not json");
+    resetAnalyticsCaches();
+    expect(await isUserBuild(E, "7.1.0")).toBe(true);
+    expect(await isUserBuild(E, "7.2.0")).toBe(false);
+    await E.UPDATES!.delete("downloads/releases.json");
+    await E.UPDATES!.delete("downloads/android.json");
+    resetAnalyticsCaches();
   });
 
   it("keeps update-check keys to a closed set: released versions, else other or unknown (W3)", async () => {

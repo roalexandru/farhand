@@ -162,7 +162,7 @@ export function isTestVersion(v: string): boolean {
 
 /**
  * Whether `version` is a build people use: a plausible version that is in the published
- * release list (downloads/releases.json; iPhone releases share the Mac's version numbers).
+ * release lists (downloads/releases.json, which iPhone releases share, and downloads/android.json).
  * Test runs, Debug builds, local builds of a version never published and anything
  * malformed are not. Without a readable list every plausible version counts.
  */
@@ -275,14 +275,25 @@ export async function releasedVersion(env: Env, version: string, now = Date.now(
   return !set || set.has(version) ? version : "other";
 }
 
-/** The published versions (cached 10 minutes), or null when no list is readable. */
+type ReleaseList = { releases?: Array<{ version?: unknown }> } | undefined;
+
+function publishedVersions(list: ReleaseList): string[] {
+  return (list?.releases ?? []).map((r) => r.version).filter((v): v is string => typeof v === "string" && APP_VERSION_RE.test(v)).slice(0, 1000);
+}
+
+/** The published versions (cached 10 minutes), or null when the Mac's release list isn't readable. */
 async function releasedSet(env: Env, now: number): Promise<Set<string> | null> {
   if (!releases || now - releases.at > RELEASES_TTL_MS) {
     let versions: Set<string> | null = null;
     try {
-      const list = (await (await env.UPDATES?.get("downloads/releases.json"))?.json()) as { releases?: Array<{ version?: unknown }> } | undefined;
-      const found = (list?.releases ?? []).map((r) => r.version).filter((v): v is string => typeof v === "string" && APP_VERSION_RE.test(v));
-      if (found.length) versions = new Set(found.slice(0, 1000));
+      const list = (await (await env.UPDATES?.get("downloads/releases.json"))?.json()) as ReleaseList;
+      const found = publishedVersions(list);
+      if (found.length) {
+        // Android publishes its own list (release-android.sh), and its version can be ahead of the Mac's. It only
+        // adds to the Mac's list: with that one unreadable, every plausible version still counts.
+        const android = (await (await env.UPDATES?.get("downloads/android.json"))?.json().catch(() => undefined)) as ReleaseList;
+        versions = new Set([...found, ...publishedVersions(android)]);
+      }
     } catch (e) {
       console.error("release list unreadable", e);
     }
