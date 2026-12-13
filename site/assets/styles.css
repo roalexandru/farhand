@@ -221,7 +221,7 @@ p { margin: 0; }
 .d-shackle { fill: none; stroke: var(--accent); stroke-width: 3; }
 
 /* Download */
-.dl { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
 .dl__card { background: var(--bg); border: 1px solid var(--stroke); border-radius: 24px; padding: 34px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .dl__icon { width: 52px; height: 52px; border-radius: 14px; background: rgba(45, 212, 191, .12); display: grid; place-items: center; margin-bottom: 6px; }
 .dl__icon svg { width: 28px; height: 28px; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -291,6 +291,7 @@ p { margin: 0; }
   .numbers__grid { grid-template-columns: repeat(2, 1fr); gap: 28px; }
   .steps { grid-template-columns: 1fr; max-width: 520px; }
   .features { grid-template-columns: 1fr 1fr; }
+  .dl { grid-template-columns: 1fr; max-width: 560px; margin-inline: auto; }
   .sec, .sec--flip { grid-template-columns: 1fr; gap: 44px; }
   .sec--flip .term__shot { order: 2; }
   .modes { grid-template-columns: 1fr; grid-template-areas: "tabs" "panes" "shot"; }

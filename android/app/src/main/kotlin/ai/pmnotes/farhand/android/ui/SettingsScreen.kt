@@ -31,6 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +87,21 @@ fun SettingsScreen(onBack: () -> Unit) {
             })
             HorizontalDivider()
             ListItem(headlineContent = { Text("Version") }, supportingContent = { Text(BuildConfig.VERSION_NAME + if (BuildConfig.DEBUG) " (debug)" else "") })
+            if (fh.updater.enabled) {
+                val scope = rememberCoroutineScope()
+                var checked by remember { mutableStateOf<Boolean?>(null) }
+                val st = fh.updater.state
+                ListItem(headlineContent = { Text("Check for Updates") },
+                    supportingContent = {
+                        Text(when {
+                            checked == false -> "Couldn't reach farhand.pmnotes.ai. Check your connection."
+                            st is ai.pmnotes.farhand.android.data.Updater.State.Idle && checked == true -> "Farhand is up to date."
+                            st is ai.pmnotes.farhand.android.data.Updater.State.Idle -> "Farhand checks once a day and offers updates on the home screen."
+                            else -> "An update is waiting on the home screen."
+                        })
+                    },
+                    modifier = Modifier.clickable { scope.launch { checked = fh.updater.check(force = true) } })
+            }
         }
         }
     }

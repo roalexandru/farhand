@@ -19,25 +19,29 @@ android {
         versionCode = (project.findProperty("farhand.versionCode") as String?)?.toInt() ?: 1
         versionName = (project.findProperty("farhand.versionName") as String?) ?: "0.1.0"
         vectorDrawables.useSupportLibrary = true
+        // The build from farhand.pmnotes.ai updates itself; a store build passes -Pfarhand.selfUpdate=false.
+        buildConfigField("boolean", "SELF_UPDATE", ((project.findProperty("farhand.selfUpdate") as String?) ?: "true"))
     }
 
-    // The upload key never lives in the repo: scripts/release-android.sh points FARHAND_UPLOAD_PROPERTIES at a
-    // properties file on BotDisk (storeFile, storePassword, keyAlias, keyPassword). Play App Signing holds the app key.
-    val uploadProps = System.getenv("FARHAND_UPLOAD_PROPERTIES")?.let { path ->
+    // The signing key never lives in the repo: scripts/release-android.sh points FARHAND_SIGNING_PROPERTIES at a
+    // properties file on BotDisk (storeFile, keyAlias) and passes the password from the login keychain in
+    // FARHAND_SIGNING_PASSWORD. Every release must be signed with this same key (android/signing-cert.sha256).
+    val signingProps = (System.getenv("FARHAND_SIGNING_PROPERTIES") ?: System.getenv("FARHAND_UPLOAD_PROPERTIES"))?.let { path ->
         Properties().apply { File(path).inputStream().use { load(it) } }
     }
+    val signingPassword = System.getenv("FARHAND_SIGNING_PASSWORD")
     signingConfigs {
-        if (uploadProps != null) create("upload") {
-            storeFile = file(uploadProps.getProperty("storeFile"))
-            storePassword = uploadProps.getProperty("storePassword")
-            keyAlias = uploadProps.getProperty("keyAlias")
-            keyPassword = uploadProps.getProperty("keyPassword")
+        if (signingProps != null) create("release") {
+            storeFile = file(signingProps.getProperty("storeFile"))
+            storePassword = signingPassword ?: signingProps.getProperty("storePassword")
+            keyAlias = signingProps.getProperty("keyAlias")
+            keyPassword = signingPassword ?: signingProps.getProperty("keyPassword")
         }
     }
 
     buildTypes {
         release {
-            if (uploadProps != null) signingConfig = signingConfigs.getByName("upload")
+            if (signingProps != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

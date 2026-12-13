@@ -32,6 +32,7 @@ class FarhandApp : Application() {
     lateinit var settings: Settings
     lateinit var snapshots: SnapshotStore
     lateinit var telemetry: TelemetryClient
+    lateinit var updater: ai.pmnotes.farhand.android.data.Updater
     private val apis = HashMap<String, ApiClient>()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Changes when a Mac's preview was saved, so the home screen shows it without a restart. */
@@ -44,6 +45,7 @@ class FarhandApp : Application() {
         trust = TrustStore(secure)
         settings = Settings(this)
         snapshots = SnapshotStore(this)
+        updater = ai.pmnotes.farhand.android.data.Updater(this)
         val prefs = getSharedPreferences("farhand_telemetry", MODE_PRIVATE)
         val plain = object : StringStore {
             override fun get(key: String): String? = prefs.getString(key, null)

@@ -58,15 +58,40 @@ Debug builds may use a dev server on `localhost` (cleartext allowed only there, 
 on the Mac, `adb reverse tcp:8787 tcp:8787`, and pair with an invite whose server is `http://localhost:8787/api/v1`
 (a Debug Mac build or the headless Swift host). Release builds only talk to the official server over HTTPS.
 
+## Distribution: farhand.pmnotes.ai (decided 2026-12-13)
+
+The app ships from the website, like the Mac DMG, not from Google Play (Play needs a new developer account and a
+14-day, 12-tester closed test). Play stays possible later (below).
+
+- 🔑 Signing key, made once and kept forever (every update must carry the same signature):
+  `/Volumes/BotDisk/Android/keys/release.jks` (alias `farhand`), `release.properties` next to it (`storeFile`,
+  `keyAlias`), the password in the login keychain (service `farhand-android-signing`). Back it up off the machine.
+  The certificate's SHA-256 is pinned in `android/signing-cert.sha256`; the release script refuses any other.
+- Release: `VERSION=<same as the Apple release> [PUBLISH=1] scripts/release-android.sh` from a clean, pushed `main`:
+  core tests, `assembleRelease`, apksigner + pin + package/version checks, then uploads
+  `downloads/Farhand-<version>-<build>.apk` and then `downloads/android.json` (`latest` + the last 20) to R2.
+- The Worker redirects `/downloads/latest.apk` to the newest APK, counts APK downloads like DMGs, and serves
+  `/.well-known/assetlinks.json` from `ANDROID_CERT_SHA256` (colon hex, `wrangler.jsonc` vars) so `/pair#…` opens the app.
+- The website's Android card links to `/android/`, which has the download button and the install steps (including
+  Samsung Auto Blocker).
+- Self-update (`data/Updater.kt`, core `SelfUpdate.kt`): Release builds with `BuildConfig.SELF_UPDATE` (default true;
+  a store build passes `-Pfarhand.selfUpdate=false` and should drop `REQUEST_INSTALL_PACKAGES`) check
+  `android.json` at most every 20 h, show "Farhand x.y.z is available" on the home screen, download from the official
+  server only, check size, SHA-256, package, versionCode and that the signing certificates equal the running app's,
+  then hand the APK to `PackageInstaller` (one system confirmation; the first time Android asks to allow
+  "Install unknown apps" for Farhand). Settings › Check for Updates forces a check.
+- Google's developer verification (sideloaded apps from registered developers only) reaches all countries in 2027:
+  register the signing certificate with Google's Android developer console before then.
+
 ## Google Play
 
 - App ID `ai.pmnotes.farhand.android` (can't change once published), target API 36, App Bundle, 64-bit native
   libraries aligned for 16 KB pages.
 - 🔑 Google Play developer account (the owner's). A personal account created after 2023-11-13 must run a closed
   test with at least 12 testers for 14 days before production.
-- 🔑 Upload key: a keystore on BotDisk, outside the repo, with Play App Signing holding the app signing key.
+- 🔑 Key: Play App Signing can take the website's signing key ("use existing key"), so Play and website builds
+  update each other.
 - 🔑 App Links: once the Play app exists, the Worker serves `/.well-known/assetlinks.json` with the app signing
   certificate's SHA-256 so `https://farhand.pmnotes.ai/pair#…` opens the app.
-- Release: `scripts/release-android.sh` builds the signed App Bundle (`app/build/outputs/bundle/release/`) with the
-  upload key from `FARHAND_UPLOAD_PROPERTIES`; the user uploads it in Play Console (internal testing first).
+- Release for Play: `./gradlew :app:bundleRelease -Pfarhand.selfUpdate=false` with the same signing properties.
 - Store listing and Data safety form: drafted from the iOS listing (`docs/app-store.md`).

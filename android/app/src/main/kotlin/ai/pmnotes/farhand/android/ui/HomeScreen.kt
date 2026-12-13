@@ -158,6 +158,8 @@ fun HomeScreen(onConnect: (String) -> Unit, onTerminal: (String) -> Unit, onPair
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refresh() } }, modifier = Modifier.padding(padding).fillMaxSize()) {
+          Column(Modifier.fillMaxSize()) {
+            if (fh.updater.enabled) UpdateBanner(fh.updater, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             if (macs.isEmpty()) {
                 EmptyState(onPair)
             } else {
@@ -195,6 +197,7 @@ fun HomeScreen(onConnect: (String) -> Unit, onTerminal: (String) -> Unit, onPair
                     }
                 }
             }
+          }
         }
     }
 

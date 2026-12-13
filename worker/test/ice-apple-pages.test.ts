@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { MAX_TURN_TTL_SECONDS, MIN_TURN_TTL_SECONDS, TURN_TTL_SECONDS, iceServers, turnTtl } from "../src/turn";
 import { APPLE_TOKEN_MAX_AGE_MS, appleNonce, verifyAppleIdentityToken } from "../src/apple";
 import type { Env } from "../src/env";
+import worker from "../src/index";
 import { api, pairDevices, loggedIn, randomIp, raw, type TestDevice } from "./helpers";
 import { RULES } from "../src/ratelimit";
 import { b64url } from "../src/crypto";
@@ -225,6 +226,19 @@ describe("pages", () => {
     expect(body.applinks.details[0]!.components).toContainEqual({ "/": "/pair*" });
     expectBaselineHeaders(res);
   });
+  it("serves assetlinks.json only with a valid Android certificate", async () => {
+    const url = "https://farhand.pmnotes.ai/.well-known/assetlinks.json";
+    const cert = Array.from({ length: 32 }, (_, i) => (i * 7).toString(16).padStart(2, "0")).join(":");
+    expect((await worker.fetch(new Request(url), { ...baseEnv, ANDROID_CERT_SHA256: undefined } as Env)).status).toBe(404);
+    expect((await worker.fetch(new Request(url), { ...baseEnv, ANDROID_CERT_SHA256: "nope" } as Env)).status).toBe(404);
+    const res = await worker.fetch(new Request(url), { ...baseEnv, ANDROID_CERT_SHA256: cert } as Env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Array<{ relation: string[]; target: { package_name: string; sha256_cert_fingerprints: string[] } }>;
+    expect(body[0]!.relation).toEqual(["delegate_permission/common.handle_all_urls"]);
+    expect(body[0]!.target.package_name).toBe("ai.pmnotes.farhand.android");
+    expect(body[0]!.target.sha256_cert_fingerprints).toEqual([cert.toUpperCase()]);
+    expectBaselineHeaders(res);
+  });
   it("serves the Sparkle appcast and downloads from R2, nothing else", async () => {
     const bucket = (baseEnv as Env).UPDATES!;
     await bucket.put("appcast.xml", "<rss><channel><item>0.1.0</item></channel></rss>");
@@ -260,6 +274,25 @@ describe("pages", () => {
     }
     await bucket.put("downloads/releases.json", "not json");
     expect((await raw("https://farhand.pmnotes.ai/downloads/latest.dmg", { redirect: "manual" })).status).toBe(404);
+  });
+  it("redirects latest.apk to the newest APK in android.json and serves it as an APK", async () => {
+    const bucket = (baseEnv as Env).UPDATES!;
+    await bucket.delete("downloads/android.json");
+    expect((await raw("https://farhand.pmnotes.ai/downloads/latest.apk", { redirect: "manual" })).status).toBe(404);
+    await bucket.put("downloads/android.json", JSON.stringify({ latest: { version: "0.1.20", build: 130, apk: "Farhand-0.1.20-130.apk" } }));
+    await bucket.put("downloads/Farhand-0.1.20-130.apk", new Uint8Array([0x50, 0x4b]));
+    const latest = await raw("https://farhand.pmnotes.ai/downloads/latest.apk?src=site", { redirect: "manual" });
+    expect(latest.status).toBe(302);
+    expect(latest.headers.get("location")).toBe("/downloads/Farhand-0.1.20-130.apk?src=site");
+    const apk = await raw("https://farhand.pmnotes.ai/downloads/Farhand-0.1.20-130.apk");
+    expect(apk.headers.get("content-type")).toBe("application/vnd.android.package-archive");
+    expect((await raw("https://farhand.pmnotes.ai/downloads/android.json")).headers.get("cache-control")).toBe("max-age=300");
+    for (const bad of ["https://evil.example/x.apk", "../appcast.xml", "latest.apk", "x.dmg", 42]) {
+      await bucket.put("downloads/android.json", JSON.stringify({ latest: { apk: bad } }));
+      expect((await raw("https://farhand.pmnotes.ai/downloads/latest.apk", { redirect: "manual" })).status).toBe(404);
+    }
+    await bucket.put("downloads/android.json", "not json");
+    expect((await raw("https://farhand.pmnotes.ai/downloads/latest.apk", { redirect: "manual" })).status).toBe(404);
   });
   it("404s unknown API paths", async () => {
     const d = await loggedIn();
