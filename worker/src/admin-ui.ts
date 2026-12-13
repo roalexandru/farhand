@@ -19,6 +19,7 @@ export const ADMIN_HTML = `<!doctype html><html lang="en"><head><meta charset="u
 <section id="summary" class="hero"><div class="body"><p class="loading">Loading…</p></div></section>
 <section id="people"><h2>Who uses Farhand</h2><div class="body"></div></section>
 <section id="funnel"><h2>Where new users get stuck <small>last 30 days</small></h2><div class="body"></div></section>
+<section id="web"><h2>Website <small>last 30 days</small></h2><div class="body"></div></section>
 <section id="usage"><h2>How they use it</h2><div class="body"></div></section>
 <section id="quality"><h2>Connection quality <small>last 30 days, as seen by the viewer</small></h2><div class="body"></div></section>
 <section id="releases"><h2>Releases and stability</h2><div class="body"></div></section>
@@ -87,7 +88,7 @@ footer{color:var(--text-3);font-size:12px;border-top:1px solid var(--stroke);pad
 // Plain ES2017, no template literals (this file embeds it in one).
 export const ADMIN_JS = String.raw`(function () {
 "use strict";
-var NAV = [["summary", "Summary"], ["people", "Users"], ["funnel", "Onboarding"], ["usage", "Usage"], ["quality", "Quality"], ["releases", "Releases"], ["security", "Security"]];
+var NAV = [["summary", "Summary"], ["people", "Users"], ["funnel", "Onboarding"], ["web", "Website"], ["usage", "Usage"], ["quality", "Quality"], ["releases", "Releases"], ["security", "Security"]];
 var STATUS_LABEL = { good: "On track", watch: "Watch", bad: "Needs attention", none: "No data yet" };
 var SECTION_OF = { growth: "people", quality: "quality", stability: "releases", updates: "releases", cost: "quality", security: "security" };
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -236,6 +237,22 @@ function funnel(o) {
   if (f.inconsistent) notes.push("* Steps come from different places. The Mac app reports its own steps only from 0.1.2 on, and Macs installed from a local build never download a DMG, so early on a later step can be larger than the one before it, and some steps read 0 only because nobody has gone through them on 0.1.2 yet.");
   if (f.pair_failed) notes.push(plural(f.pair_failed, "pairing attempt") + " failed in the same period.");
   notes.forEach(function (t) { b.appendChild(el("p", { cls: "note", text: t })); });
+}
+
+// ---------------- website ----------------
+function web(o) {
+  var b = body("web"), w = o.web;
+  if (!w.views) { b.appendChild(empty("No page views counted yet. They appear once the site with the new analytics beacon is deployed.")); return; }
+  var clickN = w.clicks.reduce(function (a, c) { return a + c.n; }, 0);
+  b.appendChild(el("p", { cls: "lede", text: plural(w.views, "page view") + " and " + plural(clickN, "button click") + ". Bots, and visitors who block scripts, aren't counted." }));
+  var lab = function (r) { return nice(r.key); };
+  b.appendChild(el("div", { cls: "row" },
+    el("div", { cls: "card" }, el("h3", { text: "Pages" }), list(w.pages, function (r) { return r.key; }, function (r) { return r.n; })),
+    el("div", { cls: "card" }, el("h3", { text: "Where visitors came from" }), list(w.sources, lab, function (r) { return r.n; }))));
+  b.appendChild(el("div", { cls: "row" },
+    el("div", { cls: "card" }, el("h3", { text: "Clicks" }), w.clicks.length ? list(w.clicks, lab, function (r) { return r.n; }) : empty("None yet.")),
+    el("div", { cls: "card" }, el("h3", { text: "Devices" }), list(w.devices, lab, function (r) { return r.n; })),
+    el("div", { cls: "card" }, el("h3", { text: "Countries" }), list(w.countries, function (r) { return r.key; }, function (r) { return r.n; }))));
 }
 
 // ---------------- usage ----------------
@@ -427,7 +444,7 @@ api("whoami").then(function (who) {
   return Promise.all([api("overview"), who.ae_sql ? api("ae-quality").catch(function () { return null; }) : Promise.resolve(null)]);
 }).then(function (r) {
   var o = r[0];
-  [["summary", summary], ["people", people], ["funnel", funnel], ["usage", usage], ["quality", function (x) { quality(x, r[1]); }], ["releases", releases], ["security", security]].forEach(function (s) {
+  [["summary", summary], ["people", people], ["funnel", funnel], ["web", web], ["usage", usage], ["quality", function (x) { quality(x, r[1]); }], ["releases", releases], ["security", security]].forEach(function (s) {
     try { s[1](o); } catch (e) { var b = body(s[0]); b.appendChild(el("p", { cls: "err", text: "Couldn't draw this section: " + e.message })); }
   });
   document.getElementById("notes").appendChild(el("div", null,

@@ -375,3 +375,24 @@ describe("alerts", () => {
     expect(alerts.find((a) => a.key === "crash_rate:88.2.0")!.body).toContain("88.1.0");
   });
 });
+
+describe("website analytics beacon", () => {
+  const ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit Mobile/15E148";
+  const hit = (body: unknown, headers: Record<string, string> = { "User-Agent": ua }) =>
+    get("https://farhand.test/api/v1/web/hit", { method: "POST", body: JSON.stringify(body), headers, cf: { country: "RO" } });
+
+  it("counts page views by closed sets and clicks from an allowlist; drops bots and junk", async () => {
+    const before = await counterValue("web_view", "/android/|google|phone|RO");
+    expect((await hit({ p: "/android/", r: "https://www.google.com/search?q=x" })).status).toBe(204);
+    expect(await counterValue("web_view", "/android/|google|phone|RO")).toBe(before + 1);
+    await hit({ p: "/evil/" + Math.random(), r: "https://example.org/secret?token=1" });
+    expect(await counterValue("web_view", "other|other|phone|RO")).toBeGreaterThan(0);
+    await hit({ p: "/", e: "download_mac" });
+    expect(await counterValue("web_click", "download_mac|/|RO")).toBe(1);
+    await hit({ p: "/", e: "made_up_" + Math.random() });
+    await hit({ p: "/", r: "" }, { "User-Agent": "Googlebot/2.1" });
+    expect((await DB.prepare(`SELECT COUNT(*) AS n FROM daily_counters WHERE metric LIKE 'web_%' AND key LIKE '%made_up%'`).first<{ n: number }>())?.n).toBe(0);
+    expect(await counterValue("web_view", "/|direct|desktop|RO")).toBe(0);
+    expect((await hit("not json{")).status).toBe(204);
+  });
+});

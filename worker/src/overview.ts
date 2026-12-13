@@ -277,11 +277,28 @@ export async function overview(env: Env, now = Date.now(), days = 7) {
     top_ip_24h: top && top.n > 0 ? top : null,
   };
 
+  // ---- website (30 days; anonymous counters from POST /web/hit) ----
+  const webRows = await counters(db, "web_view", from30);
+  const sumBy = (rows: { key: string; value: number }[], i: number) => {
+    const m = new Map<string, number>();
+    for (const r of rows) { const k = r.key.split("|")[i] ?? "?"; m.set(k, (m.get(k) ?? 0) + r.value); }
+    return [...m].map(([key, n]) => ({ key, n })).sort((a, b) => b.n - a.n);
+  };
+  const clicks = await counters(db, "web_click", from30);
+  const web = {
+    views: total(webRows),
+    pages: sumBy(webRows, 0),
+    sources: sumBy(webRows, 1),
+    devices: sumBy(webRows, 2),
+    countries: sumBy(webRows, 3).slice(0, 10),
+    clicks: sumBy(clicks, 0),
+  };
+
   const verdicts = judge({ people, sessions, funnel, quality, stability, versions, cost, security });
   return {
     generated_at: now, days, from, to: today,
     headline: headline({ people, sessions, quality, stability, security, verdicts }),
-    verdicts, people, sessions, funnel, quality, stability, versions,
+    verdicts, people, sessions, funnel, web, quality, stability, versions,
     features: [...features].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n),
     countries, cost, security, targets: TARGETS,
   };

@@ -96,4 +96,18 @@
       })
       .catch(() => {});
   }
+
+  // Anonymous page-view and click counts (docs/telemetry.md, "Website"). No cookie, no storage, no IP or
+  // identifier is kept; the server adds one to a daily total. Skipped when the browser sends Do Not Track
+  // or Global Privacy Control.
+  const optOut = navigator.doNotTrack === "1" || window.doNotTrack === "1" || navigator.globalPrivacyControl === true;
+  const beacon = (body) => {
+    if (optOut || !navigator.sendBeacon || !/^https?:$/.test(location.protocol)) return;
+    try { navigator.sendBeacon("/api/v1/web/hit", JSON.stringify(body)); } catch (e) { /* analytics never breaks the page */ }
+  };
+  beacon({ p: location.pathname, r: document.referrer });
+  document.addEventListener("click", (e) => {
+    const el = e.target instanceof Element ? e.target.closest("[data-track]") : null;
+    if (el) beacon({ p: location.pathname, e: el.getAttribute("data-track") });
+  });
 })();
