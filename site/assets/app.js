@@ -21,6 +21,13 @@
     items.forEach((el) => el.classList.add("is-in"));
   }
 
+  // The phone menu closes when you pick something or press Escape.
+  const menu = document.querySelector(".menu");
+  if (menu) {
+    menu.addEventListener("click", (e) => { if (e.target.closest("a")) menu.open = false; });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.open = false; });
+  }
+
   // Accessible tabs for the input modes (arrow keys, Home/End).
   document.querySelectorAll("[data-tabs]").forEach((root) => {
     const tabs = [...root.querySelectorAll('[role="tab"]')];
@@ -48,7 +55,8 @@
   // releases.json the release script publishes. Without it the button still works
   // (/downloads/latest.dmg redirects to the newest DMG).
   const rows = document.querySelector("[data-releases-rows]");
-  if (rows && "fetch" in window) {
+  const dmgButtons = document.querySelectorAll("[data-latest-dmg]");
+  if ((rows || dmgButtons.length) && "fetch" in window) {
     fetch("/downloads/releases.json", { cache: "no-cache" })
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then(({ releases }) => {
@@ -60,10 +68,13 @@
           return isNaN(t) ? String(d) : t.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
         };
         const latest = valid[0];
-        const btn = document.querySelector("[data-latest-dmg]");
-        if (btn) { btn.href = "/downloads/" + latest.dmg + "?src=site"; btn.textContent = "Download for Mac · " + latest.version; }
+        for (const btn of dmgButtons) {
+          btn.href = "/downloads/" + latest.dmg + "?src=site";
+          if (btn.dataset.latestDmg === "version") btn.textContent = "Download for Mac · " + latest.version;
+        }
         const meta = document.querySelector("[data-latest-meta]");
         if (meta) meta.textContent = `Version ${latest.version} · ${day(latest.date)} · ${mb(latest.dmg_bytes)}`;
+        if (!rows) return;
         const limit = Number(rows.dataset.limit) || valid.length;
         const more = document.querySelector("[data-releases-more]");
         if (more && valid.length > limit) more.hidden = false;
