@@ -47,10 +47,16 @@ The emulator is `farhand-test` (Android 35, arm64). `adb install app/build/outpu
 | Require unlock to connect (BiometricPrompt) | ✅ written |
 | File transfer both ways (`fh-f`, Downloads/Farhand), get what's copied on the Mac, image clipboard | ✅ written |
 | Saved Mac passwords (Keystore key that needs fingerprint/face/screen lock), per-Mac Edit sheet, after-session choice | ✅ written |
-| Zoom detail (`SetViewport`) | ⏳ not yet |
-| Snapshots on the cards, telemetry, HEVC | ⏳ not yet |
+| Zoom detail (`SetViewport`): marker read from each frame, area drawn over the last whole frame (TextureViews) | ✅ written, core tested; not yet run against a real Mac |
+| Blurred Mac previews on the cards ("Mac Previews"), telemetry ("Share usage data", allowlist knows `android`), "Use HEVC video" (off by default, as on the iPhone) | ✅ emulator-tested (HEVC: colours look brighter against the stand-in host; check on a real Mac before turning it on by default) |
 
 "Written" means it compiles; check the progress log for what has been run on a device.
+
+### Testing on the emulator
+
+Debug builds may use a dev server on `localhost` (cleartext allowed only there, `app/src/debug`). Run `wrangler dev`
+on the Mac, `adb reverse tcp:8787 tcp:8787`, and pair with an invite whose server is `http://localhost:8787/api/v1`
+(a Debug Mac build or the headless Swift host). Release builds only talk to the official server over HTTPS.
 
 ## Google Play
 
