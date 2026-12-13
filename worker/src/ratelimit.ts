@@ -15,6 +15,8 @@ const MIN = 60_000;
 export const RULES = {
   /** POST /auth/challenge + /auth/token. A real device authenticates about once an hour. */
   authPerIp: { name: "auth_ip", limit: 30, windowMs: MIN },
+  /** POST /web/hit: one beacon per page view or click on the website. */
+  webPerIp: { name: "web_ip", limit: 120, windowMs: MIN },
   /** New device registrations (first /auth/token for a key). */
   registerPerIp: { name: "reg_ip", limit: 10, windowMs: 60 * MIN },
   /** Any authenticated route. */

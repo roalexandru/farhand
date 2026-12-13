@@ -19,6 +19,7 @@ import {
 import { autoBlock, findBlock, noteAuthOk, purgeTelemetry, securityLog } from "./security";
 import { handleBatch, handleDiagnostics, handlePreference } from "./telemetry";
 import { handleAdmin } from "./admin";
+import { handleWebHit } from "./webstats";
 import { runAlerts } from "./alerts";
 
 import { notPaired } from "./room";
@@ -75,6 +76,7 @@ export default {
 /** API paths and the methods each accepts. Anything else under /api/v1 is a 404. */
 const API_ROUTES: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
   [/^\/health$/, ["GET"]],
+  [/^\/web\/hit$/, ["POST"]],
   [/^\/auth\/(challenge|token)$/, ["POST"]],
   [/^\/auth\/apple$/, ["POST", "DELETE"]],
   [/^\/account$/, ["DELETE"]],
@@ -118,6 +120,10 @@ async function route(req: Request, env: Env, meta: ReqMeta, ctx?: ExecutionConte
   const ip = clientIp(req);
 
   if (p === "/health") return json({ ok: true, time_ms: Date.now() });
+  if (p === "/web/hit") {
+    await rateLimit(env, RULES.webPerIp, ip);
+    return handleWebHit(env, req, meta);
+  }
   if (p === "/auth/challenge") {
     await rateLimit(env, RULES.authPerIp, ip);
     return json(await issueChallenge(env));

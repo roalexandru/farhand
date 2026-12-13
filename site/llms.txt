@@ -1,0 +1,23 @@
+# Farhand
+
+> Farhand lets you control a Mac from an iPhone, iPad, Android phone or tablet, or another Mac. It shows the Mac's screen and sends taps, typing, files and clipboard back, on the same Wi-Fi or over the internet. Video and input travel peer to peer over WebRTC (encrypted), falling back to a Cloudflare TURN relay that cannot read them. There are no accounts: devices pair with a QR code plus a six-digit code typed on the Mac. The source is Apache-2.0 on GitHub.
+
+Key facts:
+- Mac app: macOS 14 or later, Apple silicon and Intel, Developer ID signed, updates itself. Download: https://farhand.pmnotes.ai/downloads/latest.dmg
+- iPhone and iPad app: iOS/iPadOS 17 or later (App Store release in progress).
+- Android app: Android 8 or later, signed APK download at https://farhand.pmnotes.ai/android/
+- No port forwarding, VPN or router changes needed. Router port mapping (PCP, NAT-PMP, UPnP) is used when available.
+- Every connection request is signed with per-device Ed25519 keys; a revoked device is disconnected immediately.
+- Built-in terminal: open a shell on the Mac from the phone, no screen recording permission needed.
+- Also: file transfer both ways, shared clipboard, multi-display, zoom detail, hide the Mac's screen during a session, Unlock button, wakes a sleeping Mac.
+- Free. No ads, no selling data. Anonymous usage data can be turned off in Settings.
+
+## Pages
+- [Home: features, setup, FAQ](https://farhand.pmnotes.ai/)
+- [Farhand for Android: download and install](https://farhand.pmnotes.ai/android/)
+- [All Mac versions](https://farhand.pmnotes.ai/releases/)
+- [Support](https://farhand.pmnotes.ai/support/)
+- [Privacy policy](https://farhand.pmnotes.ai/privacy/)
+
+## Source
+- [GitHub repository](https://github.com/roalexandru/farhand): code, protocol documentation and issue tracker

@@ -3,20 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Farhand: remote control for your Mac</title>
-  <meta name="description" content="Control a Mac from an iPhone, iPad, Android phone or another Mac, on the same network or over the internet, or open a shell on it from your phone.">
+  <title>Farhand: remote control for your Mac from iPhone, iPad and Android</title>
+  <meta name="description" content="Farhand shows your Mac's screen on your iPhone, iPad, Android phone or another Mac and sends your taps and typing back. Peer to peer, end-to-end encrypted, no account, with a built-in terminal.">
   <meta name="theme-color" content="#0B0D10">
   <meta name="color-scheme" content="dark">
   <link rel="canonical" href="https://farhand.pmnotes.ai/">
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Farhand: remote control for your Mac">
-  <meta property="og:description" content="Control a Mac from an iPhone, iPad, Android phone or another Mac, on the same network or over the internet, or open a shell on it from your phone.">
+  <meta property="og:title" content="Farhand: remote control for your Mac from iPhone, iPad and Android">
+  <meta property="og:description" content="Farhand shows your Mac's screen on your iPhone, iPad, Android phone or another Mac and sends your taps and typing back. Peer to peer, end-to-end encrypted, no account, with a built-in terminal.">
   <meta property="og:url" content="https://farhand.pmnotes.ai/">
   <meta property="og:image" content="https://farhand.pmnotes.ai/assets/og.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/assets/styles.css">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta property="og:site_name" content="Farhand">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Farhand controlling a Mac from an iPhone">
+  <meta name="twitter:title" content="Farhand: remote control for your Mac from iPhone, iPad and Android">
+  <meta name="twitter:description" content="Farhand shows your Mac's screen on your iPhone, iPad, Android phone or another Mac and sends your taps and typing back. Peer to peer, end-to-end encrypted, no account, with a built-in terminal.">
+  <meta name="twitter:image" content="https://farhand.pmnotes.ai/assets/og.png">
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://farhand.pmnotes.ai/#org","name":"Farhand","url":"https://farhand.pmnotes.ai/","logo":"https://farhand.pmnotes.ai/assets/icon.png","sameAs":["https://github.com/roalexandru/farhand","https://pmnotes.ai"]},{"@type":"WebSite","@id":"https://farhand.pmnotes.ai/#site","url":"https://farhand.pmnotes.ai/","name":"Farhand","description":"Farhand shows your Mac's screen on your iPhone, iPad, Android phone or another Mac and sends your taps and typing back. Peer to peer, end-to-end encrypted, no account, with a built-in terminal.","publisher":{"@id":"https://farhand.pmnotes.ai/#org"},"inLanguage":"en"},{"@type":"SoftwareApplication","@id":"https://farhand.pmnotes.ai/#app","name":"Farhand","url":"https://farhand.pmnotes.ai/","description":"Farhand shows your Mac's screen on your iPhone, iPad, Android phone or another Mac and sends your taps and typing back. Peer to peer, end-to-end encrypted, no account, with a built-in terminal.","applicationCategory":"UtilitiesApplication","operatingSystem":"macOS 14+, iOS 17+, iPadOS 17+, Android 8+","image":"https://farhand.pmnotes.ai/assets/og.png","screenshot":"https://farhand.pmnotes.ai/assets/shot-session.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.apache.org/licenses/LICENSE-2.0","downloadUrl":"https://farhand.pmnotes.ai/downloads/latest.dmg","publisher":{"@id":"https://farhand.pmnotes.ai/#org"},"featureList":["Control a Mac from iPhone, iPad, Android or another Mac","Peer-to-peer video and input over WebRTC","End-to-end encrypted, paired by QR code","No account needed","Terminal on your Mac from your phone","File transfer and shared clipboard","Hide the Mac's screen during a session"]},{"@type":"FAQPage","@id":"https://farhand.pmnotes.ai/#faq","mainEntity":[{"@type":"Question","name":"Do I need an account?","acceptedAnswer":{"@type":"Answer","text":"No. Pairing uses a QR code and a six-digit code, and each device keeps its own key. Sign in with Apple is optional."}},{"@type":"Question","name":"Does my screen go through your servers?","acceptedAnswer":{"@type":"Answer","text":"Usually not. Your phone and your Mac connect to each other, and the video goes straight from one to the other. Some networks block that, such as some mobile carriers and office Wi-Fi. Then a relay server run by Cloudflare passes the data along. The data is encrypted on your devices, and the relay doesn't have the key, so it can't see your screen or what you type. The session shows \"Relayed\" when this happens."}},{"@type":"Question","name":"Do I have to open ports or set up a VPN?","acceptedAnswer":{"@type":"Answer","text":"No. Farhand works through home routers, carrier networks and most firewalls without any configuration."}},{"@type":"Question","name":"Can someone take over my Mac with the QR code?","acceptedAnswer":{"@type":"Answer","text":"Not on their own. A pairing window is short-lived, and it only completes when the six-digit code from the new device is typed on the Mac. Paired devices are listed in the menu bar, where you can revoke any of them."}},{"@type":"Question","name":"What happens if I lose my connection mid-session?","acceptedAnswer":{"@type":"Answer","text":"The last frame stays on screen while Farhand reconnects, then the live picture resumes. Held keys and buttons are released on the Mac."}},{"@type":"Question","name":"Does the Mac need to stay awake?","acceptedAnswer":{"@type":"Answer","text":"The Mac has to be on and signed in. Farhand opens at login and keeps the display awake during a session."}}]}]}</script>
   <script src="/assets/app.js" defer></script>
 </head>
 <body>
@@ -311,7 +321,7 @@
             <h3>Farhand for Mac</h3>
             <p>Shares this Mac and can control other Macs. Updates itself.</p>
             <p class="req">macOS 14 Sonoma or later · Apple silicon and Intel</p>
-            <a class="btn" href="/downloads/latest.dmg?src=site" data-latest-dmg>Download for Mac</a>
+            <a class="btn" href="/downloads/latest.dmg?src=site" data-latest-dmg data-track="download_mac">Download for Mac</a>
             <p class="dl__meta" data-latest-meta></p>
           </article>
           <article class="dl__card reveal">
@@ -326,7 +336,7 @@
             <h3>Farhand for Android</h3>
             <p>Phones, tablets and foldables. The same features as on iPhone, and it updates itself.</p>
             <p class="req">Android 8 or later · <a href="/android/">How to install</a></p>
-            <a class="btn" href="/android/">Download for Android</a>
+            <a class="btn" href="/android/" data-track="download_android">Download for Android</a>
           </article>
         </div>
         <div class="releases" id="releases" data-releases hidden>

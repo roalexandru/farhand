@@ -78,6 +78,10 @@ Status: **built (2026-11-27)**: Worker endpoints, D1 tables, security log, block
 
 The apps queue events on disk, send at most once a minute plus on going to the background, and drop them after 7 days offline. The server books an event's daily totals on today or yesterday whatever its timestamp says, adds at most 100 per `feature` event, and files batches from builds that aren't users' under a separate **dev channel**: Debug builds (`app_version` "dev", `AppVersion.isDebugBuild`), test runs ("test") and any version that was never published in `releases.json` (iPhone releases share the Mac's version numbers). Dev-channel events go to the Analytics Engine dataset `farhand_events_dev` (same layout) and to daily counters named `dev:<metric>` with the version shown as `dev`; crash reports from them are only counted (`dev:diagnostic`), not stored. No product number reads either, so telemetry can be tried from a Debug build. A device can't rewrite past days or grow the table. The endpoint is `POST /api/v1/telemetry` (JSON, signed in with the device token, at most 50 events per batch and 64 KB per request, rate-limited per device). Events with an unknown name or field are rejected.
 
+## Website
+
+`site/assets/app.js` sends one `POST /api/v1/web/hit` beacon per page view (`{p, r}`) and one per click on an element with `data-track` (`{p, e}`). `worker/src/webstats.ts` adds to `daily_counters`: `web_view` (`page|referrer group|device class|country`) and `web_click` (`event|page|country`). Every key part comes from a closed set (known pages, referrer groups, `phone|tablet|desktop`, allowlisted events), so a caller can't create unbounded rows. Bots are dropped by User-Agent. No cookie, no storage, no IP, no per-visitor data; the script skips Do Not Track and Global Privacy Control. Shown in /admin under Website. Limits: crawlers and visitors without JavaScript aren't counted, and unique visitors aren't available by design. Change the privacy page when this changes.
+
 ## Storage
 
 | Store | Holds | Retention |
