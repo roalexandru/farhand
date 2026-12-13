@@ -1,0 +1,449 @@
+package ai.pmnotes.farhand.android.ui
+
+import ai.pmnotes.farhand.android.farhand
+import ai.pmnotes.farhand.android.rtc.WebRtc
+import ai.pmnotes.farhand.android.session.KeyMap
+import ai.pmnotes.farhand.android.session.SessionModel
+import ai.pmnotes.farhand.core.ClientPhase
+import ai.pmnotes.farhand.core.HID
+import ai.pmnotes.farhand.core.TouchAction
+import ai.pmnotes.farhand.core.TouchInterpreter
+import ai.pmnotes.farhand.core.TouchMode
+import android.app.Activity
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mouse
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.viewmodel.compose.viewModel
+import farhand.v1.Datachannel as D
+import farhand.v1.Peer
+import kotlinx.coroutines.delay
+import org.webrtc.RendererCommon
+import org.webrtc.SurfaceViewRenderer
+
+@Composable
+fun SessionScreen(hostId: String, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val fh = ctx.farhand
+    val model: SessionModel = viewModel()
+    LaunchedEffect(hostId) { model.start(hostId, terminalOnly = false) }
+
+    // Keep the screen on and the session full-screen and dark, whatever the system theme.
+    DisposableEffect(Unit) {
+        val w = (ctx as Activity).window
+        if (fh.settings.keepScreenOn) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
+    val phase = model.phase
+    BackHandler { model.end(); onClose() }
+
+    var toolbarOpen by remember { mutableStateOf(true) }
+    var keyboard by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(if (fh.settings.directTouch) TouchMode.DIRECT else TouchMode.TRACKPAD) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    var showUnlock by remember { mutableStateOf(false) }
+
+    Box(Modifier.fillMaxSize().background(Stage)) {
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+            val density = LocalDensity.current
+            val viewW = with(density) { maxWidth.toPx() }
+            val viewH = with(density) { maxHeight.toPx() }
+            val d = model.display
+            // The remote frame, fitted into the view (letterboxed), then zoomed and panned locally.
+            val aspect = if (d != null && d.widthPx > 0 && d.heightPx > 0) d.widthPx.toFloat() / d.heightPx else 16f / 10f
+            val fitW = minOf(viewW, viewH * aspect)
+            val fitH = fitW / aspect
+            val ox = (viewW - fitW) / 2; val oy = (viewH - fitH) / 2
+
+            val interpreter = remember { TouchInterpreter({ model.onTouch(it) }) }
+            interpreter.mode = mode
+            interpreter.remoteWidthPt = (d?.widthPt ?: 1440).toFloat()
+            interpreter.remoteHeightPt = (d?.heightPt ?: 900).toFloat()
+            interpreter.setGeometry(viewW, viewH, fitW * zoom, fitH * zoom)
+            interpreter.toRemote = { x, y ->
+                // Undo the local zoom and pan, then the letterbox.
+                val cx = viewW / 2; val cy = viewH / 2
+                val ux = (x - cx - pan.x) / zoom + cx; val uy = (y - cy - pan.y) / zoom + cy
+                ((ux - ox) / fitW).coerceIn(0f, 1f) to ((uy - oy) / fitH).coerceIn(0f, 1f)
+            }
+
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y
+            }) {
+                VideoView(model, Modifier.fillMaxSize())
+            }
+
+            // The touch surface.
+            Box(Modifier.fillMaxSize().pointerInput(mode) {
+                awaitEachGesture {
+                    val first = awaitFirstDown(requireUnconsumed = false)
+                    interpreter.down(first.id.value.toInt(), first.position.x, first.position.y, first.uptimeMillis)
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val now = ev.changes.firstOrNull()?.uptimeMillis ?: 0L
+                        for (c in ev.changes) {
+                            val id = c.id.value.toInt()
+                            when {
+                                c.pressed && !c.previousPressed -> interpreter.down(id, c.position.x, c.position.y, c.uptimeMillis)
+                                !c.pressed && c.previousPressed -> interpreter.up(id, c.uptimeMillis)
+                                c.pressed -> interpreter.move(id, c.position.x, c.position.y, c.uptimeMillis)
+                            }
+                            c.consume()
+                        }
+                        interpreter.tick(now)
+                        if (ev.changes.none { it.pressed }) break
+                    }
+                }
+            })
+
+            LaunchedEffect(Unit) {
+                // Long-press timer for the interpreter.
+                while (true) { delay(50); interpreter.tick(android.os.SystemClock.uptimeMillis()) }
+            }
+            val zoomSink = remember { mutableStateOf<(TouchAction) -> Unit>({}) }
+            zoomSink.value = { a ->
+                if (a is TouchAction.Zoom) {
+                    val nz = (zoom * a.scale).coerceIn(1f, 5f)
+                    val cx = viewW / 2; val cy = viewH / 2
+                    pan = if (nz == 1f) Offset.Zero else Offset(
+                        (a.focusX - cx - (a.focusX - cx - pan.x) * nz / zoom).coerceIn(-viewW * (nz - 1) / 2, viewW * (nz - 1) / 2),
+                        (a.focusY - cy - (a.focusY - cy - pan.y) * nz / zoom).coerceIn(-viewH * (nz - 1) / 2, viewH * (nz - 1) / 2),
+                    )
+                    zoom = nz
+                } else model.onTouch(a)
+            }
+            // Pinch zooms the local view; everything else goes to the Mac.
+            interpreter.emit = { a -> zoomSink.value(a) }
+        }
+
+        StatusOverlay(phase, model.hostStatus, model.features.unlock, model.endMessage, onUnlock = { showUnlock = true },
+            onClose = { model.stop(); onClose() }, onReconnect = { model.reconnect() })
+
+        Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            if (keyboard) KeyStrip(model)
+            Toolbar(
+                open = toolbarOpen, onToggle = { toolbarOpen = !toolbarOpen }, model = model, mode = mode,
+                onMode = { mode = it; fh.settings.setDirectTouch(it == TouchMode.DIRECT) },
+                keyboard = keyboard, onKeyboard = { keyboard = !keyboard },
+                onEnd = { model.end(); onClose() }, onResetZoom = { zoom = 1f; pan = Offset.Zero },
+            )
+        }
+
+        if (keyboard) SoftKeyboardSink(model, ctrlAsCmd = fh.settings.ctrlAsCommand)
+    }
+
+    if (showUnlock) UnlockDialog(onDismiss = { showUnlock = false }, onUnlock = { pw -> model.unlock(pw); showUnlock = false })
+}
+
+@Composable
+private fun VideoView(model: SessionModel, modifier: Modifier) {
+    val track = model.videoTrack
+    var renderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+    AndroidView(modifier = modifier, factory = { c ->
+        SurfaceViewRenderer(c).apply {
+            init(WebRtc.eglBase.eglBaseContext, null)
+            setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+            setEnableHardwareScaler(true)
+            renderer = this
+        }
+    }, onRelease = { it.release() })
+    DisposableEffect(track, renderer) {
+        val r = renderer
+        if (track != null && r != null) track.addSink(r)
+        onDispose { if (track != null && r != null) runCatching { track.removeSink(r) } }
+    }
+}
+
+@Composable
+private fun StatusOverlay(
+    phase: ClientPhase, status: D.HostStatus, canUnlock: Boolean, endMessage: String,
+    onUnlock: () -> Unit, onClose: () -> Unit, onReconnect: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
+        when (phase) {
+            is ClientPhase.Connecting, ClientPhase.Idle -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = Color.White)
+                Spacer(Modifier.height(12.dp))
+                Text((phase as? ClientPhase.Connecting)?.stage ?: "Connecting…", color = Color.White)
+            }
+            ClientPhase.Reconnecting -> Pill(Modifier.align(Alignment.TopCenter).padding(top = 12.dp)) {
+                CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp)); Text("Reconnecting…", color = Color.White)
+            }
+            is ClientPhase.Failed, is ClientPhase.Ended -> {
+                val text = when (phase) {
+                    is ClientPhase.Failed -> phase.message
+                    is ClientPhase.Ended -> when (phase.reason) {
+                        Peer.EndReason.END_REASON_HOTKEY -> "The session was ended on the Mac."
+                        Peer.EndReason.END_REASON_REVOKED -> "The Mac removed this device."
+                        Peer.EndReason.END_REASON_HOST_PAUSED -> "Sharing was paused on the Mac."
+                        Peer.EndReason.END_REASON_REPLACED -> "Another session took over."
+                        Peer.EndReason.END_REASON_ERROR -> endMessage.ifEmpty { "The connection to the Mac was lost." }
+                        else -> "The session ended."
+                    }
+                    else -> ""
+                }
+                AlertDialog(
+                    onDismissRequest = onClose,
+                    title = { Text(if (phase is ClientPhase.Failed) "Couldn't connect" else "Session ended") },
+                    text = { Text(text) },
+                    confirmButton = { TextButton(onClick = onClose) { Text("OK") } },
+                )
+            }
+            ClientPhase.Live -> if (status.screenLocked && canUnlock) {
+                Pill(Modifier.align(Alignment.TopCenter).padding(top = 12.dp)) {
+                    Icon(Icons.Filled.Lock, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp)); Text("Mac is locked", color = Color.White)
+                    TextButton(onClick = onUnlock) { Text("Unlock", color = Amber) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Pill(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Surface(modifier, shape = RoundedCornerShape(50), color = StageControl) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) { content() }
+    }
+}
+
+@Composable
+private fun Toolbar(
+    open: Boolean, onToggle: () -> Unit, model: SessionModel, mode: TouchMode, onMode: (TouchMode) -> Unit,
+    keyboard: Boolean, onKeyboard: () -> Unit, onEnd: () -> Unit, onResetZoom: () -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    var menu by remember { mutableStateOf(false) }
+    Surface(shape = RoundedCornerShape(28.dp), color = StageControl, contentColor = Color.White) {
+        Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onToggle) { Icon(if (open) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess, if (open) "Hide toolbar" else "Show toolbar") }
+            AnimatedVisibility(open) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onKeyboard) { Icon(Icons.Filled.Keyboard, "Keyboard", tint = if (keyboard) Amber else Color.White) }
+                    IconButton(onClick = { onMode(if (mode == TouchMode.TRACKPAD) TouchMode.DIRECT else TouchMode.TRACKPAD) }) {
+                        Icon(if (mode == TouchMode.TRACKPAD) Icons.Filled.Mouse else Icons.Filled.TouchApp,
+                            if (mode == TouchMode.TRACKPAD) "Trackpad mode, switch to touch" else "Touch mode, switch to trackpad")
+                    }
+                    IconButton(onClick = { clipboard.getText()?.text?.let { model.type(it) } }) { Icon(Icons.Filled.ContentPaste, "Paste (types the copied text)") }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Tune, "Session options") }
+                        SessionMenu(model, expanded = menu, onDismiss = { menu = false }, onResetZoom = onResetZoom,
+                            onSendClipboard = { clipboard.getText()?.text?.let { model.sendClipboard(it) } })
+                    }
+                    IconButton(onClick = onEnd) { Icon(Icons.Filled.Close, "End session", tint = Color(0xFFFF6B6B)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionMenu(model: SessionModel, expanded: Boolean, onDismiss: () -> Unit, onResetZoom: () -> Unit, onSendClipboard: () -> Unit) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        Text("Quality", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        listOf(Peer.QualityPreset.QUALITY_PRESET_AUTO to "Auto", Peer.QualityPreset.QUALITY_PRESET_HIGH to "High",
+            Peer.QualityPreset.QUALITY_PRESET_BALANCED to "Balanced", Peer.QualityPreset.QUALITY_PRESET_LOW to "Low").forEach { (p, label) ->
+            DropdownMenuItem(text = { Text((if (model.quality == p) "✓ " else "   ") + label) }, onClick = { model.setQuality(p); onDismiss() })
+        }
+        val list = model.displayList
+        if (model.features.displaySelect && list != null && list.displaysCount > 1) {
+            HorizontalDivider()
+            Text("Display", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            list.displaysList.forEach { d ->
+                DropdownMenuItem(text = { Text((if (d.displayId == list.currentDisplayId) "✓ " else "   ") + d.name.ifEmpty { "Display ${d.displayId}" }) },
+                    onClick = { model.selectDisplay(d.displayId); onDismiss() })
+            }
+        }
+        if (model.features.resolution && list != null && list.modesCount > 0) {
+            HorizontalDivider()
+            Text("Resolution", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            DropdownMenuItem(text = { Text("The Mac's own") }, onClick = { model.setResolution(null); onDismiss() })
+            list.modesList.take(6).forEach { m ->
+                DropdownMenuItem(text = { Text("${m.widthPt} × ${m.heightPt}" + if (m.hidpi) " (HiDPI)" else "") }, onClick = { model.setResolution(m); onDismiss() })
+            }
+        }
+        if (model.features.privacyScreen) {
+            HorizontalDivider()
+            val on = model.privacy != D.PrivacyScreen.PRIVACY_SCREEN_OFF
+            DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.VisibilityOff, null) },
+                text = { Text(if (on) "Show Mac's Screen" else "Hide Mac's Screen") },
+                onClick = { model.setPrivacy(if (on) D.PrivacyScreen.PRIVACY_SCREEN_OFF else D.PrivacyScreen.PRIVACY_SCREEN_FROSTED); onDismiss() })
+        }
+        HorizontalDivider()
+        DropdownMenuItem(text = { Text("Send Clipboard to Mac") }, onClick = { onSendClipboard(); onDismiss() })
+        DropdownMenuItem(text = { Text("Reset Zoom") }, onClick = { onResetZoom(); onDismiss() })
+        DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.Refresh, null) }, text = { Text("Reconnect") }, onClick = { model.reconnect(); onDismiss() })
+    }
+}
+
+/** Esc, Tab, modifiers (sticky until the next key), arrows and the function row, above the keyboard. */
+@Composable
+private fun KeyStrip(model: SessionModel) {
+    val held = remember { mutableStateOf(setOf<Int>()) }
+    fun tap(usage: Int) {
+        model.tapKey(usage, held.value.toList())
+        held.value = emptySet()
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("⌃" to HID.LEFT_CONTROL, "⌥" to HID.LEFT_ALT, "⌘" to HID.LEFT_GUI, "⇧" to HID.LEFT_SHIFT).forEach { (label, u) ->
+            FilterChip(selected = u in held.value, onClick = { held.value = if (u in held.value) held.value - u else held.value + u },
+                label = { Text(label) })
+        }
+        listOf("esc" to HID.ESCAPE, "tab" to HID.TAB, "←" to HID.LEFT, "↑" to HID.UP, "↓" to HID.DOWN, "→" to HID.RIGHT,
+            "⌫" to HID.BACKSPACE, "⌦" to HID.DELETE_FORWARD, "home" to HID.HOME, "end" to HID.END, "pg↑" to HID.PAGE_UP, "pg↓" to HID.PAGE_DOWN,
+        ).plus((1..12).map { "F$it" to HID.F1 + it - 1 }).forEach { (label, u) ->
+            AssistChip(onClick = { tap(u) }, label = { Text(label) },
+                colors = AssistChipDefaults.assistChipColors(containerColor = StageControl, labelColor = Color.White))
+        }
+    }
+}
+
+/**
+ * An invisible text field that holds the soft keyboard and turns what it types into TextInput (layout-independent,
+ * works with any IME, emoji included); deletions become Backspace. Hardware keys go as HID key events.
+ */
+@Composable
+private fun SoftKeyboardSink(model: SessionModel, ctrlAsCmd: Boolean) {
+    val sentinel = "​​"
+    var value by remember { mutableStateOf(TextFieldValue(sentinel, TextRange(sentinel.length))) }
+    val focus = remember { FocusRequester() }
+    val kb = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { focus.requestFocus(); kb?.show() }
+    BasicTextField(
+        value = value,
+        onValueChange = { v ->
+            val old = value.text
+            val new = v.text
+            when {
+                new.length < old.length -> repeat(old.length - new.length) { model.tapKey(HID.BACKSPACE) }
+                new.length > old.length && new.startsWith(old) -> model.type(new.substring(old.length))
+                new != old -> model.type(new.replace("​", ""))
+            }
+            value = TextFieldValue(sentinel, TextRange(sentinel.length))
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Send, autoCorrectEnabled = false),
+        keyboardActions = KeyboardActions(onSend = { model.tapKey(HID.RETURN) }),
+        modifier = Modifier.size(1.dp).graphicsLayer { alpha = 0f }.focusRequester(focus).onPreviewKeyEvent { e ->
+            val code = e.key.nativeKeyCode
+            val usage = KeyMap.usage(code) ?: return@onPreviewKeyEvent false
+            if (e.nativeKeyEvent.isPrintingKey && !e.nativeKeyEvent.isCtrlPressed && !e.nativeKeyEvent.isMetaPressed && !e.nativeKeyEvent.isAltPressed) {
+                return@onPreviewKeyEvent false // let the IME produce the character (keeps the user's layout)
+            }
+            val u = if (ctrlAsCmd) KeyMap.swapCtrlCmd(usage) else usage
+            when (e.type) {
+                KeyEventType.KeyDown -> model.key(u, true, repeat = e.nativeKeyEvent.repeatCount > 0)
+                KeyEventType.KeyUp -> model.key(u, false)
+            }
+            true
+        },
+    )
+}
+
+@Composable
+private fun UnlockDialog(onDismiss: () -> Unit, onUnlock: (String) -> Unit) {
+    var pw by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { pw = ""; onDismiss() },
+        title = { Text("Unlock the Mac") },
+        text = {
+            Column {
+                Text("Farhand types the password into the Mac's lock screen. It isn't saved.")
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(pw, { pw = it.take(1024) }, label = { Text("Mac password") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (pw.isNotEmpty()) { onUnlock(pw); pw = "" } }))
+            }
+        },
+        confirmButton = { Button(onClick = { onUnlock(pw); pw = "" }, enabled = pw.isNotEmpty()) { Text("Unlock") } },
+        dismissButton = { TextButton(onClick = { pw = ""; onDismiss() }) { Text("Cancel") } },
+    )
+}

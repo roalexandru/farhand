@@ -1,0 +1,4 @@
+-keep class org.webrtc.** { *; }
+-keep class farhand.v1.** { *; }
+-dontwarn org.bouncycastle.**
+-dontwarn org.slf4j.**

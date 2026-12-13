@@ -1,0 +1,68 @@
+package ai.pmnotes.farhand.android
+
+import ai.pmnotes.farhand.android.ui.FarhandTheme
+import ai.pmnotes.farhand.android.ui.HomeScreen
+import ai.pmnotes.farhand.android.ui.PairScreen
+import ai.pmnotes.farhand.android.ui.SessionScreen
+import ai.pmnotes.farhand.android.ui.SettingsScreen
+import ai.pmnotes.farhand.android.ui.TerminalScreen
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.fragment.app.FragmentActivity
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import android.net.Uri
+
+class MainActivity : FragmentActivity() {
+    /** A pairing link that opened the app (the QR's universal link). */
+    private var pendingInvite by mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        pendingInvite = inviteFrom(intent)
+        setContent {
+            FarhandTheme {
+                val nav = rememberNavController()
+                LaunchedEffect(pendingInvite) {
+                    val link = pendingInvite ?: return@LaunchedEffect
+                    pendingInvite = null
+                    nav.navigate("pair?link=${Uri.encode(link)}") { launchSingleTop = true }
+                }
+                NavHost(nav, startDestination = "home") {
+                    composable("home") {
+                        HomeScreen(
+                            onConnect = { id -> nav.navigate("session/$id") },
+                            onTerminal = { id -> nav.navigate("terminal/$id") },
+                            onPair = { nav.navigate("pair") },
+                            onSettings = { nav.navigate("settings") },
+                        )
+                    }
+                    composable("pair?link={link}", arguments = listOf(navArgument("link") { type = NavType.StringType; nullable = true; defaultValue = null })) {
+                        PairScreen(initialLink = it.arguments?.getString("link"), onDone = { nav.popBackStack() })
+                    }
+                    composable("session/{id}") { SessionScreen(it.arguments?.getString("id").orEmpty(), onClose = { nav.popBackStack() }) }
+                    composable("terminal/{id}") { TerminalScreen(it.arguments?.getString("id").orEmpty(), onClose = { nav.popBackStack() }) }
+                    composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        inviteFrom(intent)?.let { pendingInvite = it }
+    }
+
+    private fun inviteFrom(i: Intent?): String? =
+        i?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString?.takeIf { it.contains("#") }
+}

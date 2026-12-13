@@ -26,7 +26,7 @@ enum class TouchMode { TRACKPAD, DIRECT }
  * Direct mode: the cursor jumps to the finger; taps click there, a drag drags.
  */
 class TouchInterpreter(
-    private val emit: (TouchAction) -> Unit,
+    var emit: (TouchAction) -> Unit,
     var mode: TouchMode = TouchMode.TRACKPAD,
     /** Remote display size in points; scroll deltas are in these. */
     var remoteWidthPt: Float = 1440f,
