@@ -38,6 +38,8 @@ apple/      project.yml (XcodeGen; Farhand.xcodeproj is generated, never committ
   Apps/iOSUITests         on-demand XCUITest end to end against the VM host (scripts/e2e-vm.sh)
   E2E                     on-demand end-to-end package: FarhandE2EAgent (runs in the test VM, drives
                           the Mac side) + FarhandVMTests (FarhandCore client against the real Mac app)
+android/    Android client (docs/android.md): core/ (plain Kotlin, tested against protocol/test-vectors)
+            and app/ (Compose + Material 3, libwebrtc); builds on BotDisk (/Volumes/BotDisk/Android/env.sh)
 scripts/    test-all.sh, e2e-vm.sh, store-shots.sh, build-apps.sh, deploy-worker.sh, release-mac.sh, release-ios.sh, codegen.sh,
             pull-iphone-metrics.sh, make-icons.swift, site/ (screenshot staging)
 docs/       plan.md (decisions), progress.md (log + MVP table), setup.md (deploy from scratch),

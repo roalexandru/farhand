@@ -57,6 +57,25 @@ for _ in $(seq 1 60); do curl -fsS -X POST "http://127.0.0.1:$PORT/api/v1/auth/c
   && pass "pair + SAS + signed session + video + revoke: $(grep -o 'METRIC.*' "$LOG/live.log" | tr '\n' ' ')" \
   || fail "live worker test" "$LOG/live.log"
 
+echo "Android"
+# Tooling lives on BotDisk (docs/android.md). Core tests need only a JDK; the app build needs the SDK.
+[ -f /Volumes/BotDisk/Android/env.sh ] && source /Volumes/BotDisk/Android/env.sh
+if command -v java >/dev/null 2>&1; then
+  (cd "$ROOT/android" && ./gradlew --no-daemon -q :core:test) > "$LOG/android-core.log" 2>&1 \
+    && pass "Android core: protocol vectors, pairing, session, terminal" || fail "Android core tests" "$LOG/android-core.log"
+  if [ -n "${ANDROID_HOME:-}" ]; then
+    [ -f "$ROOT/android/local.properties" ] || echo "sdk.dir=$ANDROID_HOME" > "$ROOT/android/local.properties"
+    (cd "$ROOT/android" && ./gradlew --no-daemon :app:assembleDebug) > "$LOG/android-app.log" 2>&1 || fail "Android app build" "$LOG/android-app.log"
+    warns=$( (grep -E '^w: ' "$LOG/android-app.log" || true) | sort -u | wc -l | tr -d ' ')
+    [ "$warns" = "0" ] || fail "Android app has $warns warnings" "$LOG/android-app.log"
+    pass "Android app builds with 0 warnings"
+  else
+    printf '  - Android app build skipped (no Android SDK)\n'
+  fi
+else
+  printf '  - Android skipped (no JDK)\n'
+fi
+
 echo "Release checks"
 "$ROOT/scripts/release-mac.sh" --self-test > "$LOG/release-selftest.log" 2>&1 && pass "release-mac self-test" || fail "release-mac self-test" "$LOG/release-selftest.log"
 
