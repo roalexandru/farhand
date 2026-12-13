@@ -177,6 +177,15 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
         } else showUnlock = true
     }
 
+    val SessionToolbar: @Composable () -> Unit = {
+        Toolbar(
+            open = toolbarOpen, onToggle = { toolbarOpen = !toolbarOpen }, model = model, mode = mode,
+            onMode = { mode = it; fh.settings.updateDirectTouch(it == TouchMode.DIRECT) },
+            keyboard = keyboard, onKeyboard = { keyboard = !keyboard; if (keyboard) fh.feature("keyboard_opened") },
+            onEnd = { model.end(); onClose() }, onResetZoom = { zoom = 1f; pan = Offset.Zero },
+        )
+    }
+
     Box(Modifier.fillMaxSize().background(Stage)) {
         // Clipped: a zoomed picture never runs under the status bar or the keyboard.
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().clipToBounds()) {
@@ -301,16 +310,18 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
                     TextButton(onClick = { model.cancelTransfers() }) { Text("Cancel", color = Amber) }
                 }
             }
-            if (keyboard) KeyStrip(model)
-            // Room for the toolbar when it sits at the bottom.
-            Spacer(Modifier.height(if (fh.settings.toolbarPlacement.y >= 0.99f) 56.dp else 0.dp))
+            // With the keyboard up the toolbar docks right above the key strip, so neither covers the other.
+            if (keyboard) {
+                SessionToolbar()
+                Spacer(Modifier.height(8.dp))
+                KeyStrip(model)
+            }
         }
 
         // The toolbar floats and drags anywhere (the iPhone's FloatingBar): kept as a fraction of the free room, so it
         // survives rotation and folding; it snaps to the centre line and the bottom. A drag that starts on a button
         // never presses it (the drag consumes the gesture past the touch slop).
-        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
-            .padding(bottom = if (keyboard) 52.dp else 0.dp)) {
+        if (!keyboard) BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             val density = LocalDensity.current
             val cw = with(density) { maxWidth.toPx() }; val ch = with(density) { maxHeight.toPx() }
             val margin = with(density) { 10.dp.toPx() }; val snap = with(density) { 24.dp.toPx() }
@@ -332,12 +343,7 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
                         onDragCancel = { drag = null },
                     ) { change, amount -> change.consume(); drag = drag?.plus(amount) }
                 }) {
-                Toolbar(
-                    open = toolbarOpen, onToggle = { toolbarOpen = !toolbarOpen }, model = model, mode = mode,
-                    onMode = { mode = it; fh.settings.updateDirectTouch(it == TouchMode.DIRECT) },
-                    keyboard = keyboard, onKeyboard = { keyboard = !keyboard; if (keyboard) fh.feature("keyboard_opened") },
-                    onEnd = { model.end(); onClose() }, onResetZoom = { zoom = 1f; pan = Offset.Zero },
-                )
+                SessionToolbar()
             }
         }
 
