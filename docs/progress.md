@@ -3,6 +3,12 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Android client started (2026-12-13) ⏳ not tested against a real Mac yet
+
+- **What exists** (`android/`, `docs/android.md`): `core` (plain Kotlin: identity, pairing with the bound ceremony and SAS, signed peer messages and their verifier, REST and signaling clients, trust store, session state machine, touch interpreter, terminal emulator, file transfer with `HostFileGate`) and `app` (Compose + Material 3: home with per-Mac menu and Edit sheet, QR/link pairing, session screen with zoom/pan, key strip, unlock with saved passwords behind biometrics, privacy screen, display/quality/resolution, clipboard and files, terminal, settings). Protocol gains `PLATFORM_ANDROID = 5` (Worker, Swift enum, Worker test).
+- **Evidence:** `:core:test` 20 passed (protocol test vectors incl. pairing SAS "475344"). `:app:assembleDebug` on the Mac mini (tooling on BotDisk) with no `e:`/`w:` lines; APK targets API 36 and passes the 16 KB page-size check. Emulator (Pixel 7, Android 35): installs, launches, empty home in light and dark, Settings, Add a Mac rejects a bad link.
+- **Not yet:** pairing and sessions need the Worker deployed with `PLATFORM_ANDROID`; zoom detail, card snapshots, telemetry and HEVC are still to do. Google Play: release script and upload-key setup written (`scripts/release-android.sh`, docs/setup.md 🔑), no Play account or key yet.
+
 ## App Store preparation for the iPhone app (2026-12-11) ⏳ not run on a Mac yet
 
 - **Support page** `site/support/` (contact through GitHub issues and private vulnerability reports, setup steps, common problems), linked from the site's and the privacy page's footers. Checked in Chromium at 1280 px and 375 px. Goes live with the next `scripts/deploy-worker.sh`.
