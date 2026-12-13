@@ -49,7 +49,7 @@ dependencies {
     implementation("androidx.core:core-splashscreen:1.0.1")
     // WebRTC for Android (Apache-2.0 build of libwebrtc), pinned exactly like the Apple apps' pins.
     implementation("io.github.webrtc-sdk:android:150.7871.10")
-    // Scan the pairing QR without asking for camera permission (Google's code scanner).
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // QR scanning for pairing (Apache-2.0; no Google Play services needed).
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

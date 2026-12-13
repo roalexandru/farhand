@@ -70,28 +70,6 @@ class WebRtcPeerLink(
 
     override val isConnected: Boolean get() = state == PeerConnection.PeerConnectionState.CONNECTED
 
-    init {
-        val servers = ice.servers.map {
-            PeerConnection.IceServer.builder(it.urls).apply { it.username?.let(::setUsername); it.credential?.let(::setPassword) }.createIceServer()
-        }
-        val cfg = PeerConnection.RTCConfiguration(servers).apply {
-            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
-            iceTransportsType = if (ice.forceRelay) PeerConnection.IceTransportsType.RELAY else PeerConnection.IceTransportsType.ALL
-            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
-        }
-        pc = factory.createPeerConnection(cfg, observer) ?: error("Couldn't create the peer connection")
-        val p = pc!!
-        val t = p.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
-            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
-        preferH264(t)
-        unreliable = p.createDataChannel("fh-u", DataChannel.Init().apply { ordered = false; maxRetransmits = 0 })
-        reliable = p.createDataChannel("fh-r", DataChannel.Init().apply { ordered = true })
-        files = p.createDataChannel("fh-f", DataChannel.Init().apply { ordered = true })
-        reliable!!.registerObserver(channelObserver(reliable = true))
-        unreliable!!.registerObserver(channelObserver(reliable = false))
-        files!!.registerObserver(channelObserver(reliable = false, isFiles = true))
-    }
 
     private fun preferH264(t: RtpTransceiver) {
         try {
@@ -143,6 +121,29 @@ class WebRtcPeerLink(
             val msg = Channel.decode(copy(buffer.data)) ?: return
             events.onChannelMessage(msg)
         }
+    }
+
+    init {
+        val servers = ice.servers.map {
+            PeerConnection.IceServer.builder(it.urls).apply { it.username?.let(::setUsername); it.credential?.let(::setPassword) }.createIceServer()
+        }
+        val cfg = PeerConnection.RTCConfiguration(servers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            iceTransportsType = if (ice.forceRelay) PeerConnection.IceTransportsType.RELAY else PeerConnection.IceTransportsType.ALL
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+        }
+        pc = factory.createPeerConnection(cfg, observer) ?: error("Couldn't create the peer connection")
+        val p = pc!!
+        val t = p.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
+        preferH264(t)
+        unreliable = p.createDataChannel("fh-u", DataChannel.Init().apply { ordered = false; maxRetransmits = 0 })
+        reliable = p.createDataChannel("fh-r", DataChannel.Init().apply { ordered = true })
+        files = p.createDataChannel("fh-f", DataChannel.Init().apply { ordered = true })
+        reliable!!.registerObserver(channelObserver(reliable = true))
+        unreliable!!.registerObserver(channelObserver(reliable = false))
+        files!!.registerObserver(channelObserver(reliable = false, isFiles = true))
     }
 
     /** Receives `fh-f` frames (file transfer). */

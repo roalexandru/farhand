@@ -52,9 +52,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import androidx.activity.compose.rememberLauncherForActivityResult
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 
 /** Device IDs are shown one way everywhere: 16 uppercase hex digits in groups of four. */
 fun fingerprint(deviceId: String): String = deviceId.take(16).uppercase().chunked(4).joinToString(" ")
@@ -88,11 +88,10 @@ fun PairScreen(initialLink: String?, onDone: () -> Unit) {
         }
     }
 
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { result -> result.contents?.let(::accept) }
     fun scan() {
-        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-        GmsBarcodeScanning.getClient(ctx, options).startScan()
-            .addOnSuccessListener { code -> code.rawValue?.let(::accept) }
-            .addOnFailureListener { error = "The camera scanner isn't available. Copy the link on the Mac and paste it here." }
+        scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the code on your Mac")
+            .setBeepEnabled(false).setOrientationLocked(false))
     }
 
     fun start(invite: PairingInvite) {
