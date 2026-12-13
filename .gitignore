@@ -47,3 +47,11 @@ DerivedData/
 # Claude Code agent worktrees and per-user settings (local only)
 .claude/worktrees/
 .claude/settings.local.json
+
+# Android
+android/.gradle/
+android/**/build/
+android/local.properties
+android/.kotlin/
+*.keystore
+*.jks
