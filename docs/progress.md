@@ -3,6 +3,11 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Website: UX and marketing pass (2026-12-14) ⏳ not deployed
+
+- **Changed:** hero leads with Mac and Android downloads (iPhone marked as coming), new "Your Mac, wherever you are" section, features in three groups, closing call to action, a footer on every page, a phone menu, the GitHub link, three more FAQ entries (also in the FAQ structured data), search titles and descriptions, a new social preview image (`scripts/site/render-og.sh`), and less empty space on the inner pages.
+- **Evidence:** checked in the browser pane at 1280×900 and 375×812 against a local server with the live release lists.
+
 ## Android ships from the website, signed and self-updating (2026-12-13) ⏳ not published yet
 
 - **Decided:** Android is distributed as a signed APK from farhand.pmnotes.ai (`/android/`, `/downloads/latest.apk`), not Google Play (a new Play account needs a 14-day, 12-tester closed test). Release signing key created on BotDisk with the user's OK; certificate `32:85:3F:…:3F:47` pinned in `android/signing-cert.sha256` and in the Worker's `ANDROID_CERT_SHA256` (assetlinks.json).
