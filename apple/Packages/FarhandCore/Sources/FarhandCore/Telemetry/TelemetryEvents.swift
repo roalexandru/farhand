@@ -19,7 +19,8 @@ public enum TelemetryEventName: String, CaseIterable, Codable, Sendable {
 }
 
 public enum TelemetryPlatform: String, CaseIterable, Codable, Sendable {
-    case mac, ios, ipados
+    /// `android` is sent only by the Android client (android/); listed so the schema test matches events.json.
+    case mac, ios, ipados, android
 }
 
 public enum OnboardingStep: String, CaseIterable, Codable, Sendable {
@@ -37,13 +38,14 @@ public enum TelemetryRole: String, CaseIterable, Codable, Sendable {
 }
 
 public enum TelemetryPeerPlatform: String, CaseIterable, Codable, Sendable {
-    case mac, ios, ipados, unknown
+    case mac, ios, ipados, unknown, android
 
     /// From a TrustedPeer's platform (FHPlatform raw value). iPads register as iOS.
     public init(fhPlatform raw: Int) {
         switch FHPlatform(rawValue: raw) {
         case .macos?: self = .mac
         case .ios?: self = .ios
+        case .android?: self = .android
         default: self = .unknown
         }
     }

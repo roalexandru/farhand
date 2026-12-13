@@ -57,6 +57,7 @@ class WebRtcPeerLink(
     ice: IceConfig,
     private val events: PeerLinkEvents,
     private val onTrack: (VideoTrack) -> Unit,
+    private val useHevc: Boolean = false,
 ) : PeerLink {
     private val factory = WebRtc.factory(context)
     private var pc: PeerConnection? = null
@@ -71,12 +72,18 @@ class WebRtcPeerLink(
     override val isConnected: Boolean get() = state == PeerConnection.PeerConnectionState.CONNECTED
 
 
-    private fun preferH264(t: RtpTransceiver) {
+    /**
+     * H.264 first; H.265 ahead of it only with "Use HEVC video" on, and otherwise left out, so the Mac's answer
+     * can't pick it (the Mac answers HEVC whenever the offer lists it).
+     */
+    private fun preferCodecs(t: RtpTransceiver) {
         try {
             val caps = factory.getRtpReceiverCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs
+            val hevc = caps.filter { it.name.equals("H265", true) }
             val h264 = caps.filter { it.name.equals("H264", true) }
-            val rest = caps.filterNot { it.name.equals("H264", true) }
-            if (h264.isNotEmpty()) t.setCodecPreferences(h264 + rest)
+            val rest = caps.filterNot { it.name.equals("H264", true) || it.name.equals("H265", true) }
+            val ordered = (if (useHevc) hevc else emptyList()) + h264 + rest
+            if (ordered.isNotEmpty()) t.setCodecPreferences(ordered)
         } catch (_: Throwable) { /* the default order still works; the Mac answers with what both ends have */ }
     }
 
@@ -140,7 +147,7 @@ class WebRtcPeerLink(
         val p = pc!!
         val t = p.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
             RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
-        preferH264(t)
+        preferCodecs(t)
         unreliable = p.createDataChannel("fh-u", DataChannel.Init().apply { ordered = false; maxRetransmits = 0 })
         reliable = p.createDataChannel("fh-r", DataChannel.Init().apply { ordered = true })
         files = p.createDataChannel("fh-f", DataChannel.Init().apply { ordered = true })
@@ -221,8 +228,12 @@ class WebRtcPeerLink(
     }
 }
 
-class WebRtcPeerLinkFactory(private val context: Context, private val onTrack: (VideoTrack) -> Unit) : PeerLinkFactory {
+class WebRtcPeerLinkFactory(
+    private val context: Context,
+    private val useHevc: Boolean = false,
+    private val onTrack: (VideoTrack) -> Unit,
+) : PeerLinkFactory {
     @Volatile var current: WebRtcPeerLink? = null
     override fun create(ice: IceConfig, events: PeerLinkEvents): PeerLink =
-        WebRtcPeerLink(context, ice, events, onTrack).also { current = it }
+        WebRtcPeerLink(context, ice, events, onTrack, useHevc).also { current = it }
 }

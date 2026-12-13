@@ -27,6 +27,12 @@ class Settings(context: Context) {
         private set
     var keepScreenOn by mutableStateOf(p.getBoolean("keepScreenOn", true))
         private set
+    /** "Use HEVC video": off by default, as on the iPhone (the Mac answers H.265 only when the offer lists it). */
+    var useHevc by mutableStateOf(p.getBoolean("useHevc", false))
+        private set
+    /** "Share usage data" (docs/telemetry.md): on by default, with the notice on the empty home screen. */
+    var usageData by mutableStateOf(p.getBoolean("usageData", true))
+        private set
 
     /** What Macs and the server see. Android gives apps the model name ("Pixel 9"), but an owner-chosen name wins. */
     fun effectiveDeviceName(): String =
@@ -43,6 +49,8 @@ class Settings(context: Context) {
     fun updateDirectTouch(v: Boolean) { directTouch = v; p.edit().putBoolean("directTouch", v).apply() }
     fun updateCtrlAsCommand(v: Boolean) { ctrlAsCommand = v; p.edit().putBoolean("ctrlAsCommand", v).apply() }
     fun updateKeepScreenOn(v: Boolean) { keepScreenOn = v; p.edit().putBoolean("keepScreenOn", v).apply() }
+    fun updateUseHevc(v: Boolean) { useHevc = v; p.edit().putBoolean("useHevc", v).apply() }
+    fun updateUsageData(v: Boolean) { usageData = v; p.edit().putBoolean("usageData", v).apply() }
 
     // Per-Mac choices (Edit… on the iPhone): kept on this device only.
     fun macName(hostId: String): String? = p.getString("mac.$hostId.name", null)

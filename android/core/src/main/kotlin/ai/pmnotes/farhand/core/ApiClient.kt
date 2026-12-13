@@ -126,6 +126,12 @@ class ApiClient(
         return b.build()
     }
 
+    /** Telemetry (docs/telemetry.md): one batch `{app, events}`; answers `{accepted, rejected}`. */
+    suspend fun telemetryBatch(body: JSONObject): JSONObject = request("POST", "/telemetry", body)
+
+    /** Telemetry: this device's "Share usage data" switch. */
+    suspend fun telemetryPreference(enabled: Boolean) { request("PUT", "/telemetry/preference", JSONObject().put("enabled", enabled)) }
+
     /** Deletes this device from the server (README §2 `DELETE /device`). */
     suspend fun deleteDevice() { request("DELETE", "/device") }
 
