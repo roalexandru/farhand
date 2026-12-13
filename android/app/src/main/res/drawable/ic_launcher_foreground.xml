@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A hand-shaped placeholder: replace with the exported brand mark (scripts/make-icons.swift draws the Apple one). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M40,70 L40,46 Q40,42 44,42 Q48,42 48,46 L48,40 Q48,36 52,36 Q56,36 56,40 L56,42 Q56,38 60,38 Q64,38 64,42 L64,46 Q64,42 68,44 Q70,45 70,48 L70,64 Q70,76 58,78 L52,78 Q44,78 40,70 Z" />
+</vector>

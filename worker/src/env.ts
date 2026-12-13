@@ -16,6 +16,8 @@ export interface Env {
   APPLE_REQUIRE_NONCE?: string;
   /** Apple developer team id, used in apple-app-site-association. */
   APPLE_TEAM_ID?: string;
+  /** Android signing certificate SHA-256 (AA:BB:…, comma-separated for several), used in assetlinks.json. */
+  ANDROID_CERT_SHA256?: string;
   /** Optional R2 bucket with appcast.xml and downloads/* for Sparkle updates. */
   UPDATES?: R2Bucket;
   /** Overridable for tests. */

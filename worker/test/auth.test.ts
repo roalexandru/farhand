@@ -12,6 +12,12 @@ describe("device auth", () => {
     expect(me).toMatchObject({ device_id: d.id, name: "Alex's iPhone", platform: "PLATFORM_IOS" });
   });
 
+  it("registers an Android device", async () => {
+    const d = await login(await newDevice("Pixel 9", "PLATFORM_ANDROID"));
+    const me = (await (await api("/me", {}, d.token)).json()) as { platform: string };
+    expect(me.platform).toBe("PLATFORM_ANDROID");
+  });
+
   it("rejects a signature over a different challenge", async () => {
     const d = await newDevice();
     const { challenge } = (await (await api("/auth/challenge", { method: "POST", body: "{}" })).json()) as { challenge: string };

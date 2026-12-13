@@ -35,6 +35,7 @@ const PLATFORM_NUM: Record<string, Platform> = {
   PLATFORM_IOS: Platform.IOS,
   PLATFORM_WINDOWS: Platform.WINDOWS,
   PLATFORM_WEB: Platform.WEB,
+  PLATFORM_ANDROID: Platform.ANDROID,
 };
 
 export default {
@@ -442,6 +443,7 @@ type PageHandler = (env: Env, req: Request, meta: ReqMeta, ctx?: ExecutionContex
 /** The handler for a public (non-API) path, if `path` is one. */
 function publicPage(path: string): PageHandler | null {
   if (path === "/.well-known/apple-app-site-association") return aasa;
+  if (path === "/.well-known/assetlinks.json") return assetLinks;
   if (path === "/pair" || path === "/pair/") return pairLandingPage;
   if (path === "/appcast.xml" || path.startsWith("/downloads/")) return (env, req, meta, ctx) => updateFile(env, path.slice(1), req, meta, ctx);
   return null;
@@ -457,6 +459,20 @@ function aasa(env: Env): Response {
         details: [{ appIDs: [`${team}.ai.pmnotes.farhand.ios`, `${team}.ai.pmnotes.farhand.mac`], components: [{ "/": "/pair*" }] }],
       },
     },
+    200,
+    { "Cache-Control": "public, max-age=3600" },
+  );
+}
+
+/**
+ * Android App Links for /pair: names the Android app and its signing certificate (ANDROID_CERT_SHA256, the
+ * colon-separated SHA-256 that `apksigner verify --print-certs` shows). Without it, nothing is served.
+ */
+function assetLinks(env: Env): Response {
+  const certs = (env.ANDROID_CERT_SHA256 ?? "").split(",").map((c) => c.trim().toUpperCase()).filter((c) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(c));
+  if (!certs.length) throw new HttpError(404, "not_found");
+  return json(
+    [{ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: "ai.pmnotes.farhand.android", sha256_cert_fingerprints: certs } }],
     200,
     { "Cache-Control": "public, max-age=3600" },
   );
@@ -495,6 +511,7 @@ async function updateFile(env: Env, key: string, req: Request, meta: ReqMeta, ct
   if (!env.UPDATES || key.includes("..")) throw new HttpError(404, "not_found");
   const src = new URL(req.url).searchParams.get("src");
   if (key === "downloads/latest.dmg") return latestDmg(env.UPDATES, src);
+  if (key === "downloads/latest.apk") return latestApk(env.UPDATES, src);
   const obj = await env.UPDATES.get(key);
   if (!obj) throw new HttpError(404, "not_found");
   if (req.method === "GET") {
@@ -516,11 +533,12 @@ const UPDATE_TYPES: Record<string, string> = {
   json: "application/json",
   zip: "application/zip",
   dmg: "application/x-apple-diskimage",
+  apk: "application/vnd.android.package-archive",
 };
 
 /**
  * Anonymous counters for the funnel and version adoption (daily_counters):
- *   download      file|src|country   GET of a DMG or ZIP (src = "site" from the website button, else "other")
+ *   download      file|src|country   GET of a DMG, ZIP or APK (src = "site" from the website button, else "other")
  *   update_check  version|country    GET of appcast.xml; version from Sparkle's User-Agent ("Farhand/0.1.1 Sparkle/2.10.1")
  * HEAD requests and the release list are not counted. Anyone can send these requests,
  * so every part of a key comes from a closed set: a file that exists in the bucket, a
@@ -533,7 +551,7 @@ async function countUpdateFetch(env: Env, key: string, src: string | null, req: 
     const ua = /(?:^|\s)Farhand\/(\S+)/.exec(req.headers.get("User-Agent") ?? "")?.[1];
     const version = ua === undefined || !APP_VERSION_RE.test(ua) ? "unknown" : await releasedVersion(env, ua);
     await bumpCounters(env.DB, [counter("update_check", `${version}|${country}`)]);
-  } else if (/^downloads\/[A-Za-z0-9._-]+\.(dmg|zip)$/.test(key)) {
+  } else if (/^downloads\/[A-Za-z0-9._-]+\.(dmg|zip|apk)$/.test(key)) {
     const file = key.slice("downloads/".length);
     await bumpCounters(env.DB, [counter("download", `${file}|${src === "site" ? "site" : "other"}|${country}`)]);
   }
@@ -553,4 +571,22 @@ async function latestDmg(bucket: R2Bucket, src: string | null = null): Promise<R
   if (typeof dmg !== "string" || !/^[A-Za-z0-9._-]+\.dmg$/.test(dmg) || dmg === "latest.dmg") throw new HttpError(404, "not_found");
   const query = src && /^[A-Za-z0-9_-]{1,32}$/.test(src) ? `?src=${src}` : "";
   return new Response(null, { status: 302, headers: { location: `/downloads/${dmg}${query}`, "cache-control": "no-store" } });
+}
+
+/**
+ * Redirects to the newest Android APK named in downloads/android.json (written by release-android.sh, which the app
+ * also reads to update itself). Keeps ?src= for counting.
+ */
+async function latestApk(bucket: R2Bucket, src: string | null = null): Promise<Response> {
+  const list = await bucket.get("downloads/android.json");
+  if (!list) throw new HttpError(404, "not_found");
+  let apk: unknown;
+  try {
+    apk = ((await list.json()) as { latest?: { apk?: unknown } }).latest?.apk;
+  } catch {
+    throw new HttpError(404, "not_found");
+  }
+  if (typeof apk !== "string" || !/^[A-Za-z0-9._-]+\.apk$/.test(apk) || apk === "latest.apk") throw new HttpError(404, "not_found");
+  const query = src && /^[A-Za-z0-9_-]{1,32}$/.test(src) ? `?src=${src}` : "";
+  return new Response(null, { status: 302, headers: { location: `/downloads/${apk}${query}`, "cache-control": "no-store" } });
 }

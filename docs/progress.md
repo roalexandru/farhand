@@ -3,6 +3,28 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Android ships from the website, signed and self-updating (2026-12-13) ⏳ not published yet
+
+- **Decided:** Android is distributed as a signed APK from farhand.pmnotes.ai (`/android/`, `/downloads/latest.apk`), not Google Play (a new Play account needs a 14-day, 12-tester closed test). Release signing key created on BotDisk with the user's OK; certificate `32:85:3F:…:3F:47` pinned in `android/signing-cert.sha256` and in the Worker's `ANDROID_CERT_SHA256` (assetlinks.json).
+- **Added:** `scripts/release-android.sh` (core tests, `assembleRelease`, apksigner + pin + package/version checks, `PUBLISH=1` uploads APK then `android.json`); self-update (`Updater`: daily check, size + SHA-256 + package + version + certificate checks, PackageInstaller; silent on Android 12+ once Farhand is its own installer, never during a session); Worker `latest.apk`, APK counting, assetlinks; site Android card and install guide (Samsung Auto Blocker).
+- **Fixed in the release build:** R8 removed `org.jni_zero` (crash on every connect); `UPDATE_PACKAGES_WITHOUT_USER_ACTION` was missing (silent updates asked).
+- **Evidence (emulator, release build 0.1.20-153):** pairing, session, terminal, QR scanner; update banner, first update asks once, later updates install silently and never while a session is open (against a local server, test-only build). Phone, Pixel Tablet and Pixel Fold retests of the movable toolbar, tablet-width Settings/Add a Mac and the After-session list pass. Worker vitest 178 passed; `:core:test` passed.
+- **Known:** HEVC on Android washes out light greys (setting experimental, off). Not tried on a real Android device.
+
+## Android client: every iPhone feature, emulator end to end (2026-12-13) ⏳ not yet against the real Mac app
+
+- **Added:** zoom detail (core `ZoomDetail`/`ZoomDetailController`/`ViewportMarker`, checked against `viewport_marker` vectors; app `VideoRouter` + TextureViews), blurred Mac previews on the cards, telemetry (`TelemetryClient`, `session_quality`/`session_video`, "Share usage data"; `events.json` and the Swift telemetry enums now list `android`), "Use HEVC video" (off by default). Debug builds may use a dev server on localhost.
+- **Fixed after the first emulator run:** crashes on Scan Code and Send Files (fragment 1.2.5 from biometric), doubled letters on fast typing (now a direct IME connection), Ctrl+C left C held, key-strip modifiers ignored by typed letters and hardware keys, cropped picture, dark status bar icons in sessions, cards stuck on "Checking…", terminal rotation crash, diagonal two-finger drags read as pinches, preview shown only after restart, sideways scanner.
+- **Evidence (emulator, Pixel 7 / Android 35, against `wrangler dev` and the headless Swift host):** pairing with the 6-digit code, video fitted in portrait and landscape, pinch zoom, tap/move/right click/scroll, fast typing once in session and terminal, Ctrl+C and ⌘C, clipboard Mac → phone, Get What's Copied, Send Files (content matches), terminal, lock pill and unlock, saved Mac password with a fingerprint, "Require unlock to connect", Edit sheet, card preview, telemetry batch 202 and preference 204. `:core:test` 25 passed; `:app:assembleDebug` with no `e:` lines.
+- **Not yet run:** the real Mac app (the test VM didn't fit in memory), so zoom detail, the privacy screen and the after-session choice are untested; HEVC colours looked brighter against the stand-in host (off by default).
+- **Google Play:** the old developer account was closed for inactivity in 2021; a support request to reopen it was sent 2026-12-13.
+
+## Android client started (2026-12-13) ⏳ not tested against a real Mac yet
+
+- **What exists** (`android/`, `docs/android.md`): `core` (plain Kotlin: identity, pairing with the bound ceremony and SAS, signed peer messages and their verifier, REST and signaling clients, trust store, session state machine, touch interpreter, terminal emulator, file transfer with `HostFileGate`) and `app` (Compose + Material 3: home with per-Mac menu and Edit sheet, QR/link pairing, session screen with zoom/pan, key strip, unlock with saved passwords behind biometrics, privacy screen, display/quality/resolution, clipboard and files, terminal, settings). Protocol gains `PLATFORM_ANDROID = 5` (Worker, Swift enum, Worker test).
+- **Evidence:** `:core:test` 20 passed (protocol test vectors incl. pairing SAS "475344"). `:app:assembleDebug` on the Mac mini (tooling on BotDisk) with no `e:`/`w:` lines at 0d0b835 (before the release signing config); APK targets API 36 and passes the 16 KB page-size check. Emulator (Pixel 7, Android 35): installs, launches, empty home in light and dark, Settings, Add a Mac rejects a bad link.
+- **Not yet:** pairing and sessions need the Worker deployed with `PLATFORM_ANDROID`; zoom detail, card snapshots, telemetry and HEVC are still to do. Google Play: release script and upload-key setup written (`scripts/release-android.sh`, docs/setup.md 🔑), no Play account or key yet.
+
 ## App Store preparation for the iPhone app (2026-12-11) ⏳ not run on a Mac yet
 
 - **Support page** `site/support/` (contact through GitHub issues and private vulnerability reports, setup steps, common problems), linked from the site's and the privacy page's footers. Checked in Chromium at 1280 px and 375 px. Goes live with the next `scripts/deploy-worker.sh`.

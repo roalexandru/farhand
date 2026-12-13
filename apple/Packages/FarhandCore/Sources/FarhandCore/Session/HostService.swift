@@ -200,6 +200,7 @@ public struct PendingPairing: Equatable, Sendable {
         case .macos: "Mac"
         case .windows: "Windows PC"
         case .web: "Web browser"
+        case .android: "Android device"
         default: "Unknown device type"
         }
     }

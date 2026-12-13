@@ -12,7 +12,8 @@
       "enum": [
         "mac",
         "ios",
-        "ipados"
+        "ipados",
+        "android"
       ]
     },
     "version": {
@@ -71,7 +72,8 @@
           "mac",
           "ios",
           "ipados",
-          "unknown"
+          "unknown",
+          "android"
         ],
         "kind": [
           "screen",

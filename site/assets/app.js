@@ -81,4 +81,19 @@
       })
       .catch(() => {});
   }
+
+  // Android: the version and size on the download buttons, from the android.json the release script publishes.
+  // Without it the buttons still work (/downloads/latest.apk redirects to the newest APK).
+  const apkButtons = document.querySelectorAll("[data-latest-apk]");
+  if (apkButtons.length && "fetch" in window) {
+    fetch("/downloads/android.json", { cache: "no-cache" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then(({ latest }) => {
+        if (!latest || typeof latest.apk !== "string" || !/^[A-Za-z0-9._-]+\.apk$/.test(latest.apk)) return;
+        apkButtons.forEach((b) => { b.textContent = "Download for Android · " + latest.version; });
+        const meta = document.querySelector("[data-latest-apk-meta]");
+        if (meta && latest.bytes) meta.textContent = `Version ${latest.version} · ${(latest.bytes / 1048576).toFixed(1)} MB · Android 8 or later`;
+      })
+      .catch(() => {});
+  }
 })();

@@ -11,7 +11,7 @@ import { RULES, rateLimit } from "./ratelimit";
 export const CHALLENGE_TTL_MS = 2 * 60 * 1000;
 export const TOKEN_TTL_MS = 60 * 60 * 1000;
 export const AUTH_DOMAIN = "farhand/v1/auth";
-export const PLATFORMS = ["PLATFORM_MACOS", "PLATFORM_IOS", "PLATFORM_WINDOWS", "PLATFORM_WEB"] as const;
+export const PLATFORMS = ["PLATFORM_MACOS", "PLATFORM_IOS", "PLATFORM_WINDOWS", "PLATFORM_WEB", "PLATFORM_ANDROID"] as const;
 
 function secret(env: Env): string {
   if (!env.TOKEN_SECRET || env.TOKEN_SECRET.length < 32) throw new HttpError(500, "misconfigured", "TOKEN_SECRET missing");
