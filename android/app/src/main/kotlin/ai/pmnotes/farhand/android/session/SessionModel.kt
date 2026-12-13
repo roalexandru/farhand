@@ -362,7 +362,8 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
         session = null
         videoTrack?.let { t -> runCatching { t.removeSink(router) } }
         videoTrack = null
-        router.whole = null; router.area = null
+        // The views stay attached to the router (start() calls stop() after they were created); they detach
+        // themselves when released.
         zoom.reset()
         runCatching {
             (getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(network)

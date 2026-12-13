@@ -169,6 +169,13 @@ class MacTypingTarget(private val model: SessionModel, private val ctrlAsCmd: ()
                     if (c != 0) model.type(String(Character.toChars(c)))
                     return true
                 }
+                // A modifier held on the key strip applies to the next hardware key too (⌘ on the strip, then C).
+                val held = model.sticky
+                if (held.isNotEmpty() && HID.modifierBit(usage) == 0) {
+                    if (e.repeatCount == 0) model.tapKey(usage, held.toList())
+                    model.clearSticky()
+                    return true
+                }
                 down.add(usage)
                 model.key(usage, true, repeat = e.repeatCount > 0)
             }
