@@ -3,6 +3,11 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Website: app screenshots on the site (2026-12-14) ⏳ not deployed
+
+- **Added:** a "Farhand on Mac, iPhone and Android" section: captures of the apps with made-up Macs and files (`site/assets/shots/`, WebP), and the Mac menu drawn in HTML. The Android page shows the app beside the download button. Screenshot URLs are in the structured data and the sitemap.
+- **Sources:** Mac from `scripts/ux-tour.sh`, Android from the emulator store shots, iPhone home from a Simulator with `-FarhandDemoMacs` (names changed for the capture only).
+
 ## Website: UX and marketing pass (2026-12-14) ⏳ not deployed
 
 - **Changed:** hero leads with Mac and Android downloads (iPhone marked as coming), new "Your Mac, wherever you are" section, features in three groups, closing call to action, a footer on every page, a phone menu, the GitHub link, three more FAQ entries (also in the FAQ structured data), search titles and descriptions, a new social preview image (`scripts/site/render-og.sh`), and less empty space on the inner pages.
