@@ -2,6 +2,7 @@ package ai.pmnotes.farhand.android.ui
 
 import ai.pmnotes.farhand.android.FarhandApp
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,10 +41,23 @@ fun MacSettingsSheet(fh: FarhandApp, hostId: String, onDismiss: () -> Unit, onFo
     var after by remember { mutableIntStateOf(s.macAfterSession(hostId)) }
     var privacy by remember { mutableIntStateOf(s.macPrivacy(hostId)) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding()) {
-            Text("Edit Mac", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(16.dp))
+    fun save() {
+        s.setMacName(hostId, name.trim())
+        s.setMacQuality(hostId, quality)
+        s.setMacAfterSession(hostId, after)
+        s.setMacPrivacy(hostId, privacy)
+        onDismiss()
+    }
+    // Opens fully, with Save in its header, so it's never below the fold.
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+            Text("Edit Mac", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Button(onClick = { save() }) { Text("Save") }
+        }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().imePadding()) {
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(name, { name = it.take(40) }, label = { Text("Name on this device") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
             Choice("Start sessions at", listOf("Auto", "High", "Balanced", "Low"), quality) { quality = it }
@@ -54,17 +68,7 @@ fun MacSettingsSheet(fh: FarhandApp, hostId: String, onDismiss: () -> Unit, onFo
             Choice("Mac's own screen during a session", listOf("Visible", "Frosted", "Hidden"), privacy) { privacy = it }
 
             Spacer(Modifier.height(24.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onForget) { Text("Forget This Mac…", color = MaterialTheme.colorScheme.error) }
-                Spacer(Modifier.weight(1f))
-                Button(onClick = {
-                    s.setMacName(hostId, name.trim())
-                    s.setMacQuality(hostId, quality)
-                    s.setMacAfterSession(hostId, after)
-                    s.setMacPrivacy(hostId, privacy)
-                    onDismiss()
-                }) { Text("Save") }
-            }
+            TextButton(onClick = onForget) { Text("Forget This Mac…", color = MaterialTheme.colorScheme.error) }
             Spacer(Modifier.height(16.dp))
         }
     }

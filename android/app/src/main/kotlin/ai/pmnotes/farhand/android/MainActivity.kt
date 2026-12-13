@@ -32,6 +32,8 @@ class MainActivity : FragmentActivity() {
         pendingInvite = inviteFrom(intent)
         setContent {
             FarhandTheme {
+                val dark = androidx.compose.foundation.isSystemInDarkTheme()
+                LaunchedEffect(dark) { ai.pmnotes.farhand.android.ui.SystemBars.systemTheme(this@MainActivity, dark) }
                 val nav = rememberNavController()
                 LaunchedEffect(pendingInvite) {
                     val link = pendingInvite ?: return@LaunchedEffect

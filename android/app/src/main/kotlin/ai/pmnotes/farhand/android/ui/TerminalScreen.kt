@@ -91,12 +91,8 @@ fun TerminalScreen(hostId: String, onClose: () -> Unit) {
     // The terminal stays dark whatever the system theme: light status bar icons.
     val activity = LocalContext.current as android.app.Activity
     androidx.compose.runtime.DisposableEffect(Unit) {
-        val bars = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        val wasLight = bars.isAppearanceLightStatusBars
-        val wasLightNav = bars.isAppearanceLightNavigationBars
-        bars.isAppearanceLightStatusBars = false
-        bars.isAppearanceLightNavigationBars = false
-        onDispose { bars.isAppearanceLightStatusBars = wasLight; bars.isAppearanceLightNavigationBars = wasLightNav }
+        SystemBars.enterStage(activity)
+        onDispose { SystemBars.leaveStage(activity) }
     }
 
     // Landscape on a phone with the keyboard up leaves little height: the title bar gives way to the terminal.
@@ -208,7 +204,9 @@ private fun TerminalKeys(model: SessionModel, ctrl: Boolean, onCtrl: () -> Unit)
         .horizontalScroll(rememberScrollState()).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         val chip = AssistChipDefaults.assistChipColors(containerColor = StageControl, labelColor = TermFg)
         AssistChip(onClick = { model.terminalInput(byteArrayOf(0x1B)) }, label = { Text("esc") }, colors = chip)
-        FilterChip(selected = ctrl, onClick = onCtrl, label = { Text("ctrl") })
+        FilterChip(selected = ctrl, onClick = onCtrl, label = { Text("ctrl") },
+            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(containerColor = StageControl, labelColor = TermFg,
+                selectedContainerColor = Amber, selectedLabelColor = Color.Black))
         AssistChip(onClick = { model.terminalInput(byteArrayOf(0x09)) }, label = { Text("tab") }, colors = chip)
         AssistChip(onClick = { model.terminalInput(byteArrayOf(0x03)) }, label = { Text("^C") }, colors = chip)
         listOf("←" to 'D', "↑" to 'A', "↓" to 'B', "→" to 'C').forEach { (l, c) ->

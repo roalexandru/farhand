@@ -14,6 +14,7 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import ai.pmnotes.farhand.android.data.SavedMacPasswords
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.foundation.selection.toggleable
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -134,15 +135,10 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
     DisposableEffect(Unit) {
         val w = (ctx as Activity).window
         if (fh.settings.keepScreenOn) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val bars = WindowCompat.getInsetsController(w, w.decorView)
-        val wasLight = bars.isAppearanceLightStatusBars
-        val wasLightNav = bars.isAppearanceLightNavigationBars
-        bars.isAppearanceLightStatusBars = false
-        bars.isAppearanceLightNavigationBars = false
+        SystemBars.enterStage(ctx as Activity)
         onDispose {
             w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            bars.isAppearanceLightStatusBars = wasLight
-            bars.isAppearanceLightNavigationBars = wasLightNav
+            SystemBars.leaveStage(ctx as Activity)
         }
     }
 
@@ -261,7 +257,22 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
                         (a.focusY - cy - (a.focusY - cy - pan.y) * nz / zoom).coerceIn(-viewH * (nz - 1) / 2, viewH * (nz - 1) / 2),
                     )
                     zoom = nz
-                } else model.onTouch(a)
+                } else {
+                    model.onTouch(a)
+                    // Trackpad mode, zoomed in: the view follows the pointer, so it never leaves the screen.
+                    if (a is TouchAction.Move && zoom > 1.01f && mode == TouchMode.TRACKPAD) {
+                        val cx = viewW / 2; val cy = viewH / 2
+                        val sx = cx + pan.x + (ox + a.x * fitW - cx) * zoom
+                        val sy = cy + pan.y + (oy + a.y * fitH - cy) * zoom
+                        val mx = viewW * 0.15f; val my = viewH * 0.15f
+                        val dx = when { sx < mx -> mx - sx; sx > viewW - mx -> (viewW - mx) - sx; else -> 0f }
+                        val dy = when { sy < my -> my - sy; sy > viewH - my -> (viewH - my) - sy; else -> 0f }
+                        if (dx != 0f || dy != 0f) {
+                            val lx = viewW * (zoom - 1) / 2; val ly = viewH * (zoom - 1) / 2
+                            pan = Offset((pan.x + dx).coerceIn(-lx, lx), (pan.y + dy).coerceIn(-ly, ly))
+                        }
+                    }
+                }
             }
             // Pinch zooms the local view; everything else goes to the Mac.
             interpreter.emit = { a -> zoomSink.value(a) }
@@ -483,6 +494,8 @@ private fun KeyStrip(model: SessionModel) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf("⌃" to HID.LEFT_CONTROL, "⌥" to HID.LEFT_ALT, "⌘" to HID.LEFT_GUI, "⇧" to HID.LEFT_SHIFT).forEach { (label, u) ->
             FilterChip(selected = u in model.sticky, onClick = { model.toggleSticky(u) },
+                colors = FilterChipDefaults.filterChipColors(containerColor = StageControl, labelColor = Color.White,
+                    selectedContainerColor = Amber, selectedLabelColor = Color.Black),
                 label = { Text(label) })
         }
         listOf("esc" to HID.ESCAPE, "tab" to HID.TAB, "←" to HID.LEFT, "↑" to HID.UP, "↓" to HID.DOWN, "→" to HID.RIGHT,

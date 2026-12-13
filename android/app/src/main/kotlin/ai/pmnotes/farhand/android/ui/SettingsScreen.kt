@@ -61,7 +61,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             Section("Network")
             Toggle("Always relay", "Send everything through Farhand's relay server instead of directly. Slower, hides your address from the Mac's network.",
                 s.alwaysRelay, s::updateAlwaysRelay)
-            Toggle("Use HEVC video", "Sharper text at the same speed when the Mac supports it. Turn off if the picture stays black.",
+            Toggle("Use HEVC video", "Experimental. Sharper text at the same speed when the Mac supports it; light colours may look too bright on some phones.",
                 s.useHevc, s::updateUseHevc)
 
             Section("Privacy")

@@ -45,6 +45,12 @@ class KeyboardSinkView(context: Context) : View(context) {
 
     override fun onCheckIsTextEditor() = true
 
+    // Leaving the session or terminal takes the soft keyboard with it.
+    override fun onDetachedFromWindow() {
+        hideKeyboard()
+        super.onDetachedFromWindow()
+    }
+
     override fun onCreateInputConnection(out: EditorInfo): InputConnection {
         out.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         out.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or

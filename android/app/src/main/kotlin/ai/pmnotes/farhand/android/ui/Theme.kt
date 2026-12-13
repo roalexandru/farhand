@@ -31,3 +31,23 @@ fun FarhandTheme(content: @Composable () -> Unit) {
     }
     MaterialTheme(colorScheme = scheme, content = content)
 }
+
+/**
+ * Status and navigation bar icon colour. Session and terminal screens are always dark ("stage"), the rest follow
+ * the system theme, also when it changes while the app is open (the activity handles uiMode itself).
+ */
+object SystemBars {
+    private var stage = 0
+    private var dark = false
+
+    fun systemTheme(activity: android.app.Activity, systemDark: Boolean) { dark = systemDark; apply(activity) }
+    fun enterStage(activity: android.app.Activity) { stage++; apply(activity) }
+    fun leaveStage(activity: android.app.Activity) { stage = maxOf(0, stage - 1); apply(activity) }
+
+    private fun apply(activity: android.app.Activity) {
+        val c = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        val lightIcons = stage > 0 || dark
+        c.isAppearanceLightStatusBars = !lightIcons
+        c.isAppearanceLightNavigationBars = !lightIcons
+    }
+}
