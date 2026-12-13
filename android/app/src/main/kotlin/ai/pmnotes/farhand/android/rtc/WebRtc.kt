@@ -117,8 +117,11 @@ class WebRtcPeerLink(
             if (ch?.state() == DataChannel.State.CLOSED && reliable) events.onReliableChannelClosed()
         }
         override fun onMessage(buffer: DataChannel.Buffer) {
-            if (buffer.binary.not() || isFiles) { if (isFiles) fileSink?.invoke(copy(buffer.data)); return }
+            if (!buffer.binary) return
             val msg = Channel.decode(copy(buffer.data)) ?: return
+            // File messages travel only on fh-f, and nothing else travels there (README §6 Files).
+            val isFileKind = msg.hasFileOffer() || msg.hasFileChunk() || msg.hasFileEnd() || msg.hasFileCancel() || msg.hasFileRequest()
+            if (isFileKind != isFiles) return
             events.onChannelMessage(msg)
         }
     }
@@ -145,9 +148,6 @@ class WebRtcPeerLink(
         unreliable!!.registerObserver(channelObserver(reliable = false))
         files!!.registerObserver(channelObserver(reliable = false, isFiles = true))
     }
-
-    /** Receives `fh-f` frames (file transfer). */
-    @Volatile var fileSink: ((ByteArray) -> Unit)? = null
 
     private fun copy(b: ByteBuffer): ByteArray = ByteArray(b.remaining()).also { b.get(it) }
 

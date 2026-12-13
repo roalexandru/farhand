@@ -12,6 +12,13 @@ import ai.pmnotes.farhand.core.TouchMode
 import android.app.Activity
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -205,8 +212,20 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
         StatusOverlay(phase, model.hostStatus, model.features.unlock, model.endMessage, onUnlock = { showUnlock = true },
             onClose = { model.stop(); onClose() }, onReconnect = { model.reconnect() })
 
+        val snackbar = remember { SnackbarHostState() }
+        LaunchedEffect(model.notice) { model.notice?.let { snackbar.showSnackbar(it); model.notice = null } }
         Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
+            SnackbarHost(snackbar)
+            model.transfer?.let { t ->
+                Pill(Modifier.padding(bottom = 8.dp)) {
+                    Column {
+                        Text((if (t.sending) "Sending " else "Receiving ") + t.name, color = Color.White, maxLines = 1)
+                        LinearProgressIndicator(progress = { if (t.size == 0L) 1f else t.done.toFloat() / t.size }, modifier = Modifier.width(200.dp))
+                    }
+                    TextButton(onClick = { model.cancelTransfers() }) { Text("Cancel", color = Amber) }
+                }
+            }
             if (keyboard) KeyStrip(model)
             Toolbar(
                 open = toolbarOpen, onToggle = { toolbarOpen = !toolbarOpen }, model = model, mode = mode,
@@ -327,7 +346,15 @@ private fun Toolbar(
 
 @Composable
 private fun SessionMenu(model: SessionModel, expanded: Boolean, onDismiss: () -> Unit, onResetZoom: () -> Unit, onSendClipboard: () -> Unit) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) model.sendFiles(uris) }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (model.features.files) {
+            DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.UploadFile, null) }, text = { Text("Send Files to Mac…") },
+                onClick = { picker.launch(arrayOf("*/*")); onDismiss() })
+            DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.Download, null) }, text = { Text("Get What's Copied on Mac") },
+                onClick = { model.getMacClipboard(); onDismiss() })
+            HorizontalDivider()
+        }
         Text("Quality", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         listOf(Peer.QualityPreset.QUALITY_PRESET_AUTO to "Auto", Peer.QualityPreset.QUALITY_PRESET_HIGH to "High",
             Peer.QualityPreset.QUALITY_PRESET_BALANCED to "Balanced", Peer.QualityPreset.QUALITY_PRESET_LOW to "Low").forEach { (p, label) ->

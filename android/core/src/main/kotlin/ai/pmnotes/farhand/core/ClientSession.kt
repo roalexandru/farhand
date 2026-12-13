@@ -55,6 +55,7 @@ interface ClientSessionListener {
     fun onPhase(phase: ClientPhase)
     fun onMessage(m: D.ChannelMessage)
     fun onChannelsOpen() {}
+    fun onFileEvent(e: FileEvent) {}
 }
 
 /**
@@ -104,6 +105,10 @@ class ClientSession(
     private var moveSeq = 0
     private var lastFrames: Long? = null
     private var restartAnsweredAtMs: Long? = null
+    private var transfer: FileTransfer? = null
+    private val fileGate = HostFileGate()
+    /** Where received files go; set by the app. */
+    @Volatile var incomingStore: IncomingStore? = null
 
     @Volatile var phase: ClientPhase = ClientPhase.Idle
         private set
@@ -166,6 +171,7 @@ class ClientSession(
         }
         l?.close()
         link = null
+        transfer?.close(); transfer = null
         // Give the signed end a moment to leave before closing the socket.
         scope.launch { delay(300); signaling.stop() }
         started = false
@@ -193,6 +199,29 @@ class ClientSession(
         send(Channel.quality(preset))
     }
 
+    fun sendFiles(items: List<FileSource>) = post { transfer?.send(items) }
+
+    /** "Send me what is copied on the Mac" (README §6 FileRequest). */
+    fun requestHostClipboard() = post {
+        val l = link ?: return@post
+        if (l.sendFile(Channel.encode(Channel.fileRequest())!!)) fileGate.requested()
+    }
+
+    fun cancelTransfers() = post { transfer?.cancelAll() }
+
+    private fun makeTransfer(l: PeerLink): FileTransfer {
+        val t = FileTransfer(
+            sendMessage = { m -> Channel.encode(m)?.let { l.sendFile(it) } ?: false },
+            bufferedAmount = { l.filesBufferedAmount },
+            schedule = { ms, f -> scope.launch { delay(ms); f() } },
+            events = { e -> listener.onFileEvent(e) },
+        )
+        t.incomingStore = incomingStore
+        // Only what this client asked for: a paired Mac can't fill the device or replace its clipboard at will.
+        t.refusal = { offer -> fileGate.refusal(offer, options.clipboardSync) }
+        return t
+    }
+
     // endregion
 
     // region negotiation
@@ -208,6 +237,8 @@ class ClientSession(
         options = options.toBuilder().setForceRelay(effective.forceRelay).build()
         val l = linkFactory.create(effective, this)
         link = l
+        transfer?.close()
+        transfer = makeTransfer(l)
         offerSent = false
         if (phase != ClientPhase.Reconnecting) setPhase(ClientPhase.Connecting("Starting secure session…"))
         scope.launch {
@@ -435,6 +466,16 @@ class ClientSession(
                 }
                 D.ChannelMessage.KindCase.DISPLAY -> display = m.display
                 D.ChannelMessage.KindCase.HOST_FEATURES -> hostFeatures = m.hostFeatures
+                D.ChannelMessage.KindCase.FILE_OFFER, D.ChannelMessage.KindCase.FILE_CHUNK,
+                D.ChannelMessage.KindCase.FILE_END, D.ChannelMessage.KindCase.FILE_CANCEL -> {
+                    when (m.kindCase) {
+                        D.ChannelMessage.KindCase.FILE_CHUNK, D.ChannelMessage.KindCase.FILE_END -> fileGate.activity()
+                        D.ChannelMessage.KindCase.FILE_CANCEL -> if (m.fileCancel.id == 0) fileGate.answered()
+                        else -> {}
+                    }
+                    transfer?.handle(m)
+                    return@post
+                }
                 else -> {}
             }
             listener.onMessage(m)

@@ -6,6 +6,12 @@ import ai.pmnotes.farhand.core.Channel
 import ai.pmnotes.farhand.core.ClientPhase
 import ai.pmnotes.farhand.core.ClientSession
 import ai.pmnotes.farhand.core.ClientSessionListener
+import ai.pmnotes.farhand.core.FileEvent
+import ai.pmnotes.farhand.android.data.DownloadsStore
+import ai.pmnotes.farhand.android.data.UriSource
+import android.net.Uri
+import androidx.core.content.FileProvider
+import java.io.File
 import ai.pmnotes.farhand.core.HID
 import ai.pmnotes.farhand.core.SignalingClient
 import ai.pmnotes.farhand.core.TouchAction
@@ -50,6 +56,8 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
     val terminal = TerminalBuffer(80, 24)
     var terminalVersion by mutableLongStateOf(0L); private set
     var terminalExited by mutableStateOf<String?>(null); private set
+    /** The file being sent or received, for the progress chip. */
+    var transfer by mutableStateOf<FileEvent.Progress?>(null); private set
 
     private var modifiers = 0
     private val network = object : ConnectivityManager.NetworkCallback() {
@@ -81,6 +89,7 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
         linkFactory = factory
         terminal.reply = { bytes -> Channel.terminalInputs(bytes).forEach { session?.send(it) } }
         val s = ClientSession(h, fh.identity, SignalingClient(api, h.deviceId), { api.iceConfig() }, factory, listener, options)
+        s.incomingStore = DownloadsStore(getApplication())
         session = s
         s.connect()
         (getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
@@ -88,6 +97,8 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val listener = object : ClientSessionListener {
+        override fun onFileEvent(e: FileEvent) { android.os.Handler(android.os.Looper.getMainLooper()).post { onFile(e) } }
+
         override fun onPhase(phase: ClientPhase) {
             this@SessionModel.phase = phase
             display = session?.display ?: display
@@ -126,6 +137,40 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    private fun onFile(e: FileEvent) {
+        when (e) {
+            is FileEvent.Progress -> transfer = if (e.done >= e.size) null else e
+            is FileEvent.Received -> { transfer = null; notice = "Saved ${e.name} to ${e.location}." }
+            is FileEvent.Sent -> { transfer = null; if (e.index + 1 == e.count) notice = if (e.count == 1) "Sent ${e.name}." else "Sent ${e.count} files." }
+            is FileEvent.Failed -> { transfer = null; notice = "${e.name}: ${e.reason}" }
+            is FileEvent.Notice -> notice = e.text
+            is FileEvent.ReceivedClipboard -> putLocalImage(e.data, e.mimeType)
+        }
+    }
+
+    private fun putLocalImage(data: ByteArray, mime: String) {
+        val app = getApplication<Application>()
+        val dir = File(app.cacheDir, "clipboard").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val ext = when (mime) { "image/png" -> "png"; "image/jpeg" -> "jpg"; "image/tiff" -> "tiff"; else -> "bin" }
+        val f = File(dir, "mac-clipboard.$ext").apply { writeBytes(data) }
+        val uri = FileProvider.getUriForFile(app, app.packageName + ".files", f)
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newUri(app.contentResolver, "Image from Mac", uri))
+        notice = "The Mac's image is on the clipboard."
+    }
+
+    fun sendFiles(uris: List<Uri>) {
+        val app = getApplication<Application>()
+        val sources = uris.map { UriSource(app, it) }
+        val unknown = sources.filter { it.size < 0 }
+        if (unknown.isNotEmpty()) notice = "Couldn't read the size of ${unknown.first().name}."
+        val ok = sources.filter { it.size >= 0 }
+        if (ok.isNotEmpty()) session?.sendFiles(ok)
+    }
+
+    fun getMacClipboard() = session?.requestHostClipboard()
+    fun cancelTransfers() = session?.cancelTransfers()
 
     private fun putLocalClipboard(text: String) {
         val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

@@ -207,3 +207,64 @@ class TouchAndIceTest {
         }
     }
 }
+
+class FileTransferTest {
+    private class MemStore : IncomingStore {
+        val saved = HashMap<String, ByteArray>()
+        override fun freeSpace(): Long? = null
+        override fun create(name: String, mimeType: String) = object : IncomingFile {
+            val buf = java.io.ByteArrayOutputStream()
+            override val output = buf
+            override fun commit(): String { saved[name] = buf.toByteArray(); return "Downloads/$name" }
+            override fun discard() {}
+        }
+    }
+
+    @Test fun sendsAndReceivesWithHashCheck() {
+        val data = Rand.bytes(200_000)
+        lateinit var receiver: FileTransfer
+        lateinit var sender: FileTransfer
+        val got = ArrayList<FileEvent>()
+        val sent = ArrayList<FileEvent>()
+        // The "host" side receives with even/odd swapped: simulate by having the receiver see the sender's odd ids.
+        val store = MemStore()
+        receiver = FileTransfer({ m -> senderView(sender, m); true }, { 0 }, { _, f -> f() }, { got += it })
+        receiver.incomingStore = store
+        sender = FileTransfer({ m -> receiverHostView(receiver, m); true }, { 0 }, { _, f -> f() }, { sent += it })
+        sender.send(listOf(BytesSource("../../evil.txt", data, "text/plain")))
+        assertTrue(got.any { it is FileEvent.Received }, "got=$got sent=$sent")
+        assertTrue(store.saved["evil.txt"]!!.contentEquals(data))
+        assertTrue(sent.any { it is FileEvent.Sent })
+    }
+
+    private fun senderView(s: FileTransfer, m: farhand.v1.Datachannel.ChannelMessage) {
+        val b = m.toBuilder()
+        if (m.hasFileEnd()) b.setFileEnd(m.fileEnd.toBuilder().setId(m.fileEnd.id - 1))
+        if (m.hasFileCancel()) b.setFileCancel(m.fileCancel.toBuilder().setId(m.fileCancel.id - 1))
+        s.handle(b.build())
+    }
+
+    /** Rewrites odd (client) ids to even (host) ids so one class can stand in for both ends. */
+    private fun receiverHostView(r: FileTransfer, m: farhand.v1.Datachannel.ChannelMessage) {
+        val b = m.toBuilder()
+        when {
+            m.hasFileOffer() -> b.setFileOffer(m.fileOffer.toBuilder().setId(m.fileOffer.id + 1))
+            m.hasFileChunk() -> b.setFileChunk(m.fileChunk.toBuilder().setId(m.fileChunk.id + 1))
+            m.hasFileEnd() -> b.setFileEnd(m.fileEnd.toBuilder().setId(m.fileEnd.id + 1))
+        }
+        r.handle(b.build())
+    }
+
+    @Test fun gateRefusesUnrequestedFiles() {
+        var t = 1_000L
+        val g = HostFileGate { t }
+        val offer = farhand.v1.Datachannel.FileOffer.newBuilder().setId(2).setCount(2).setIndex(0).build()
+        assertTrue(g.refusal(offer, clipboardShared = true) != null)
+        g.requested(); t += 2_000
+        assertEquals(null, g.refusal(offer, true))
+        t += 5_000
+        assertEquals(null, g.refusal(offer.toBuilder().setId(4).setIndex(1).build(), true))
+        assertTrue(g.refusal(offer.toBuilder().setId(6).setIndex(0).build(), true) != null)
+        assertEquals("evil.txt", FileName.sanitize("../../.evil.txt"))
+    }
+}

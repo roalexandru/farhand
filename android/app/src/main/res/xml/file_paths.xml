@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Images from the Mac's clipboard, handed to the system clipboard by content URI. -->
+    <cache-path name="clipboard" path="clipboard/" />
+</paths>
