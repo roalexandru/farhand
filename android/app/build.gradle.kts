@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     id("com.android.application") version "8.11.1"
     id("org.jetbrains.kotlin.android") version "2.0.21"
@@ -21,7 +24,7 @@ android {
     // The upload key never lives in the repo: scripts/release-android.sh points FARHAND_UPLOAD_PROPERTIES at a
     // properties file on BotDisk (storeFile, storePassword, keyAlias, keyPassword). Play App Signing holds the app key.
     val uploadProps = System.getenv("FARHAND_UPLOAD_PROPERTIES")?.let { path ->
-        java.util.Properties().apply { java.io.File(path).inputStream().use { load(it) } }
+        Properties().apply { File(path).inputStream().use { load(it) } }
     }
     signingConfigs {
         if (uploadProps != null) create("upload") {
