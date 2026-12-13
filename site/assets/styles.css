@@ -326,3 +326,51 @@ p { margin: 0; }
 .legal strong { color: var(--text); }
 .legal a:not(.btn) { color: var(--accent); }
 .legal-nav .btn { margin-left: auto; }
+
+/* Android install guide */
+.guide__hero { margin-bottom: 56px; }
+.guide__cta { margin: 28px 0 22px; }
+.guide__cta .dl__meta { margin-top: 12px; }
+.chips { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.chips li { margin: 0; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--stroke-2); color: var(--text-2); font-size: 14px; line-height: 1.4; }
+.gsteps { list-style: none; padding: 0; margin: 24px 0 12px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+.gstep { position: relative; margin: 0; background: var(--surface); border: 1px solid var(--stroke); border-radius: var(--radius); padding: 20px 20px 24px; }
+.gstep h3 { margin: 0 0 8px; font-size: 20px; }
+.gstep p { margin: 0; font-size: 15px; line-height: 1.55; }
+.gstep__art { height: 170px; margin-bottom: 18px; border-radius: 14px; display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: radial-gradient(circle at 50% 30%, rgba(45, 212, 191, .12), transparent 65%), var(--raised); }
+.mock { width: 100%; max-width: 280px; background: var(--surface); border: 1px solid var(--stroke-2); border-radius: 16px; padding: 16px; box-shadow: 0 16px 40px -12px rgba(0, 0, 0, .8); }
+.mock__bar { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); margin-bottom: 14px; }
+.mock__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.mock__title { font-weight: 650; font-size: 14px; color: var(--text); margin-bottom: 14px; line-height: 1.35; }
+.mock__row { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.mock__btn { display: inline-flex; align-items: center; justify-content: center; padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 650; color: var(--text-2); background: rgba(255, 255, 255, .06); }
+.mock__btn--tap { background: var(--accent); color: #062421; box-shadow: 0 0 0 4px rgba(45, 212, 191, .22); }
+.mock__bar + .mock__btn { display: flex; padding: 12px; }
+.mock__label { margin-right: auto; font-size: 14px; color: var(--text); }
+.mock__switch { position: relative; width: 44px; height: 24px; border-radius: 999px; background: var(--accent); box-shadow: 0 0 0 4px rgba(45, 212, 191, .22); }
+.mock__switch::after { content: ""; position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; background: #062421; }
+.mock__note { margin-top: 12px; font-size: 12px; color: var(--text-2); }
+.guide__note { font-size: 13px; color: var(--text-2); margin: 0 0 40px; }
+.callout { background: var(--surface); border: 1px solid var(--stroke); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 20px 24px; margin: 0 0 8px; }
+.callout h3 { margin: 0 0 6px; font-size: 20px; }
+.callout p { margin: 0; }
+.faqs details { border-bottom: 1px solid var(--stroke); padding: 14px 0; }
+.faqs summary { cursor: pointer; font-weight: 650; color: var(--text); }
+.faqs p { margin: 10px 0 0; }
+@media (max-width: 720px) { .gsteps { grid-template-columns: 1fr; } .legal h1 { font-size: 36px; } }
+.guide .eyebrow, .guide__hero .eyebrow { margin-bottom: 14px; }
+.gstep h3, .callout h3 { color: var(--text); }
+.faqs.faq > * { max-width: none; }
+.faqs.faq details { padding: 4px 0; }
+.faqs.faq p { color: var(--text-2); padding-bottom: 12px; }
+.jump { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; }
+.legal .jump a { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--stroke-2); color: var(--text); text-decoration: none; font-size: 14px; }
+.legal .jump a:hover { border-color: var(--accent); }
+.cards3 { list-style: none; padding: 0; margin: 16px 0 10px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.legal .cards3 li { margin: 0; display: flex; flex-direction: column; gap: 6px; background: var(--surface); border: 1px solid var(--stroke); border-radius: var(--radius); padding: 18px; font-size: 15px; line-height: 1.5; }
+.cards3__icon { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: rgba(45, 212, 191, .14); color: var(--accent); font-weight: 750; margin-bottom: 4px; }
+.numlist { list-style: none; counter-reset: n; padding: 0; }
+.legal .numlist li { counter-increment: n; position: relative; padding: 14px 16px 14px 56px; margin: 10px 0; background: var(--surface); border: 1px solid var(--stroke); border-radius: 14px; }
+.numlist li::before { content: counter(n); position: absolute; left: 16px; top: 14px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #062421; font-weight: 750; font-size: 13px; }
+@media (max-width: 720px) { .cards3 { grid-template-columns: 1fr; } }
