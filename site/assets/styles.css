@@ -324,5 +324,5 @@ p { margin: 0; }
 .legal p, .legal li { color: var(--text-2); line-height: 1.65; }
 .legal li { margin: 8px 0; }
 .legal strong { color: var(--text); }
-.legal a { color: var(--accent); }
+.legal a:not(.btn) { color: var(--accent); }
 .legal-nav .btn { margin-left: auto; }
