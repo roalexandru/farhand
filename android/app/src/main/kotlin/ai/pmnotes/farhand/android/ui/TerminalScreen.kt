@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -77,7 +78,7 @@ private val TermBg = Color(0xFF0E1014)
 /** Taps on the terminal: bring the soft keyboard back. */
 private val focusTaps = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TerminalScreen(hostId: String, onClose: () -> Unit) {
     val model: SessionModel = viewModel()
@@ -96,17 +97,20 @@ fun TerminalScreen(hostId: String, onClose: () -> Unit) {
         onDispose { bars.isAppearanceLightStatusBars = wasLight; bars.isAppearanceLightNavigationBars = wasLightNav }
     }
 
+    // Landscape on a phone with the keyboard up leaves little height: the title bar gives way to the terminal.
+    val short = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 500
+    val imeUp = androidx.compose.foundation.layout.WindowInsets.isImeVisible
     Scaffold(
         containerColor = TermBg,
         topBar = {
-            TopAppBar(
+            if (!(short && imeUp)) TopAppBar(
                 title = { Text(model.terminal.title.ifEmpty { displayName(fh, hostId) }, color = TermFg, maxLines = 1) },
                 navigationIcon = { IconButton(onClick = { model.end(); onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close terminal", tint = TermFg) } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = TermBg),
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
+        Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize().imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (val p = model.phase) {
                     is ClientPhase.Connecting, ClientPhase.Idle ->
@@ -198,7 +202,7 @@ private fun TerminalInputSink(model: SessionModel, focus: FocusRequester, ctrl: 
 private fun TerminalKeys(model: SessionModel, ctrl: Boolean, onCtrl: () -> Unit) {
     val app = model.terminal.applicationCursorKeys
     fun arrow(c: Char) = (if (app) "\u001BO$c" else "\u001B[$c").toByteArray()
-    Row(Modifier.fillMaxWidth().background(TermBg).windowInsetsPadding(WindowInsets.safeDrawing.let { it })
+    Row(Modifier.fillMaxWidth().background(TermBg).windowInsetsPadding(WindowInsets.safeDrawing.only(androidx.compose.foundation.layout.WindowInsetsSides.Horizontal))
         .horizontalScroll(rememberScrollState()).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         val chip = AssistChipDefaults.assistChipColors(containerColor = StageControl, labelColor = TermFg)
         AssistChip(onClick = { model.terminalInput(byteArrayOf(0x1B)) }, label = { Text("esc") }, colors = chip)

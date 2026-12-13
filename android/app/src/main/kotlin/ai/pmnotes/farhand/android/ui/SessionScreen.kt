@@ -14,6 +14,7 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import ai.pmnotes.farhand.android.data.SavedMacPasswords
 import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.selection.toggleable
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -509,8 +510,10 @@ private fun UnlockDialog(onDismiss: () -> Unit, onUnlock: (String, Boolean) -> U
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { if (pw.isNotEmpty()) { onUnlock(pw, keep); pw = "" } }))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = keep, onCheckedChange = { keep = it })
+                // The whole row toggles, label included.
+                Row(Modifier.fillMaxWidth().toggleable(value = keep, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = { keep = it }),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = keep, onCheckedChange = null)
                     Text("Save on this device")
                 }
             }
