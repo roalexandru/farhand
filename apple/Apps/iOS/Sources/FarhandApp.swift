@@ -25,7 +25,16 @@ final class Services {
                 ClientDirectory.HostRow(peer: TrustedPeer(deviceID: "0123456789abcdef\(name.count)", ed25519: Data(), x25519: Data(),
                                                           name: name, platform: FHPlatform.macos.rawValue), online: online)
             }
-            directory.showDemo(hosts: [row("ALEXANDRU-ROMAN-CQL02FXYZ", true), row("Alexandru's Mac Mini", true), row("Old MacBook", false)])
+            let rows = [row("Mac mini", true), row("MacBook Pro", true), row("iMac", false)]
+            // `FARHAND_DEMO_PREVIEWS=<folder>`: `<Mac name>.png` in it becomes that Mac's preview.
+            if let folder = ProcessInfo.processInfo.environment["FARHAND_DEMO_PREVIEWS"] {
+                for row in rows {
+                    if let image = UIImage(contentsOfFile: "\(folder)/\(row.peer.name).png")?.cgImage {
+                        SnapshotStore.save(image, hostID: row.peer.deviceID)
+                    }
+                }
+            }
+            directory.showDemo(hosts: rows)
         }
         #endif
     }

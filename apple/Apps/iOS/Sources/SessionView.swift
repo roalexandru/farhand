@@ -614,7 +614,7 @@ struct LockedPill: View {
 struct DemoSessionView: View {
     @StateObject private var model = RemoteSessionModel(
         host: TrustedPeer(deviceID: String(repeating: "0", count: 32), ed25519: Data(count: 32), x25519: Data(count: 32),
-                          name: "Studio Mac", platform: FHPlatform.macos.rawValue),
+                          name: "Mac mini", platform: FHPlatform.macos.rawValue),
         makeSession: { fatalError("demo only") })
     @State private var expanded = true
     @State private var keyboardUp = false
@@ -638,7 +638,7 @@ struct DemoSessionView: View {
 struct DemoUnlockView: View {
     @StateObject private var model = RemoteSessionModel(
         host: TrustedPeer(deviceID: String(repeating: "0", count: 32), ed25519: Data(count: 32), x25519: Data(count: 32),
-                          name: "Studio Mac", platform: FHPlatform.macos.rawValue),
+                          name: "Mac mini", platform: FHPlatform.macos.rawValue),
         makeSession: { fatalError("demo only") })
 
     var body: some View {

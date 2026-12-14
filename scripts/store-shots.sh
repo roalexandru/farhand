@@ -82,7 +82,7 @@ worker_up() {
 host_up() {   # log name
   rm -rf "$OUT/host"; mkdir -p "$OUT/host"
   FARHAND_MANUAL_HOST="$OUT/host" FARHAND_WORKER_URL="http://127.0.0.1:$PORT/api/v1" FARHAND_DEMO_FRAME="$FRAME" \
-    FARHAND_HOST_NAME="Studio Mac" FARHAND_MANUAL_SECONDS=900 \
+    FARHAND_HOST_NAME="Mac mini" FARHAND_MANUAL_SECONDS=900 \
     xcrun xctest -XCTest FarhandHostTests.ManualHostTests "$HOSTTESTS" > "$LOGS/host-$1.log" 2>&1 &
   HOSTPID=$!
   for _ in {1..600}; do [[ -s "$OUT/host/invite.txt" ]] && return; sleep 0.5; done

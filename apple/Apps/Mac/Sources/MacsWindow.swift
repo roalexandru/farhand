@@ -1,5 +1,6 @@
 import FarhandClient
 import FarhandCore
+import ImageIO
 import FarhandHost
 import SwiftUI
 
@@ -465,13 +466,13 @@ struct AddMacTile: View {
 /// `-FarhandMacsDemo`). No network, no trust store.
 enum DemoData {
     static func row(_ name: String, _ online: Bool?, seen: TimeInterval = 0, platform: FHPlatform = .macos) -> ClientDirectory.HostRow {
-        let peer = TrustedPeer(deviceID: "demo-\(name)", ed25519: Data(), x25519: Data(), name: name, platform: platform.rawValue)
+        let peer = TrustedPeer(deviceID: "demo-" + name.replacingOccurrences(of: " ", with: "-"), ed25519: Data(), x25519: Data(), name: name, platform: platform.rawValue)
         return ClientDirectory.HostRow(peer: peer, online: online, lastSeen: seen > 0 ? Date().addingTimeInterval(-seen) : nil)
     }
 
-    static let macs = [row("Studio", true), row("Office iMac", true), row("Old MacBook", false, seen: 3 * 86400), row("Mac mini", nil)]
-    static let more = [row("Alex's MacBook Pro", true), row("Render Mac Pro", false, seen: 9 * 86400),
-                       row("Kitchen iMac", true), row("Lab Mac mini", true)]
+    static let macs = [row("Mac mini", true), row("MacBook Pro", true), row("iMac", false, seen: 3 * 86400)]
+    static let more = [row("Mac Studio", true), row("Mac Pro", false, seen: 9 * 86400),
+                       row("iMac Pro", true), row("MacBook Air", true)]
     static let iPhone = TrustedPeer(deviceID: "demo-iphone", ed25519: Data(), x25519: Data(), name: "Alex's iPhone", platform: FHPlatform.ios.rawValue)
     static let iPad = TrustedPeer(deviceID: "demo-ipad", ed25519: Data(), x25519: Data(), name: "Alex's iPad", platform: FHPlatform.ios.rawValue)
 
@@ -486,16 +487,28 @@ enum DemoData {
                 record(iPhone, .terminal, ago: 3 * 86400, minutes: 3, .internet)]
     }
 
+    /// `-FarhandDemoPreviews <folder>`: `<Mac name>.png` in it becomes that Mac's preview,
+    /// stored and blurred like a real one.
+    static func loadPreviews(_ folder: String) {
+        for row in macs {
+            let url = URL(fileURLWithPath: folder).appendingPathComponent("\(row.peer.name).png")
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { continue }
+            SnapshotStore.save(image, hostID: row.peer.deviceID)
+        }
+    }
+
     /// Applies the demo launch arguments (any `-Key value`, or `defaults write`).
     @MainActor static func apply(_ s: AppServices) {
         let d = UserDefaults.standard
         if d.bool(forKey: "FarhandDemoMacs") || d.string(forKey: "FarhandDemoMacs") == "many" {
+            if let folder = d.string(forKey: "FarhandDemoPreviews") { loadPreviews(folder) }
             // "many": enough Macs for the search field.
             s.directory.showDemo(hosts: d.string(forKey: "FarhandDemoMacs") == "many" ? macs + more : macs)
             s.host.showDemo(clients: [iPhone, iPad], sessions: sessions)
         }
         switch d.string(forKey: "FarhandDemoAddMac") {
-        case "confirm": s.directory.showDemo(hosts: nil, pending: ClientDirectory.demoPending(hostName: "Studio"))
+        case "confirm": s.directory.showDemo(hosts: nil, pending: ClientDirectory.demoPending(hostName: "Mac mini"))
         case "code": s.directory.showDemo(hosts: nil, phase: .showCode("482913"))
         case "connecting": s.directory.showDemo(hosts: nil, phase: .connecting)
         default: break
@@ -521,7 +534,7 @@ struct MacsDemoGrid: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 20)], alignment: .leading, spacing: 24) {
-                ForEach(rows) { MacCard(row: $0, selected: $0.peer.name == "Studio", connect: {}, terminal: {}, forget: {}) }
+                ForEach(rows) { MacCard(row: $0, selected: $0.peer.name == "Mac mini", connect: {}, terminal: {}, forget: {}) }
             }
             .padding(20)
         }

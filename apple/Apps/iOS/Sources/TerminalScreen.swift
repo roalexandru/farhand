@@ -663,7 +663,7 @@ struct TerminalDemoLaunch: ViewModifier {
 
     func body(content: Content) -> some View {
         content.fullScreenCover(isPresented: $showing) {
-            TerminalScreen(model: TerminalSessionModel(hostName: "Studio") {
+            TerminalScreen(model: TerminalSessionModel(hostName: "Mac mini") {
                 DemoTerminalLink(script: ["ls", "git status", "colors"]
                                  + (ProcessInfo.processInfo.arguments.contains("-FarhandTerminalDemoExit") ? ["exit"] : []))
             }) { showing = false }

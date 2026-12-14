@@ -741,9 +741,3 @@ main.guide > .section:first-of-type { margin-top: 8px; margin-bottom: 40px; }
 .pick { position: relative; }
 .pick.is-yours { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 24px 60px -30px rgba(45, 212, 191, .6); }
 .pick.is-yours::before { content: "Your device"; position: absolute; top: -11px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 2px 12px; border-radius: 99px; background: var(--accent); color: #062421; font-size: 12px; font-weight: 700; }
-/* screenshots swipe sideways on a phone instead of stacking */
-@media (max-width: 720px) {
-  .gallery { flex-wrap: nowrap; justify-content: flex-start; align-items: center; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 16px; gap: 14px; margin: 0 -16px; padding: 0 16px 14px; }
-  .gshot, .gallery--mac .gshot { flex: 0 0 62%; width: auto; scroll-snap-align: start; }
-  .gshot--wide, .gallery--mac .gshot { flex-basis: 86%; }
-}

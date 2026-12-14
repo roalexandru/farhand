@@ -32,24 +32,10 @@
       : /Macintosh/.test(ua) ? "mac" : "other";
     // Other systems get the Mac buttons (that's the computer Farhand controls) with their own note.
     const buttons = os === "other" ? "mac" : os;
-    const phone = os === "android" || os === "ios";
-    for (const el of osBlocks) {
-      // The Mac page has two states only: on a phone, or anywhere you can use the download.
-      if (osBlocks.some((b) => b.dataset.os === "phone")) el.hidden = (el.dataset.os === "phone") !== phone;
-      else el.hidden = el.dataset.os !== (el.tagName === "DIV" ? buttons : os);
-    }
+    for (const el of osBlocks) el.hidden = el.dataset.os !== (el.tagName === "DIV" ? buttons : os);
     document.documentElement.dataset.os = os;
     // Mark the card for this device. On Windows or Linux none of the three is "yours".
     document.querySelector(`[data-os-card="${os}"]`)?.classList.add("is-yours");
-  }
-
-  for (const btn of document.querySelectorAll("[data-copy]")) {
-    btn.addEventListener("click", () => {
-      const link = btn.dataset.copy;
-      const show = (text) => { btn.textContent = text; };
-      if (navigator.clipboard) navigator.clipboard.writeText(link).then(() => show("Link copied"), () => show(link));
-      else show(link);
-    });
   }
 
   // The phone menu closes when you pick something or press Escape.
