@@ -96,7 +96,7 @@ final class FarhandStoreShots: XCTestCase {
         let vouch = app.buttons["sas-confirm"]
         if vouch.waitForExistence(timeout: 3) { vouch.tap() }
         let done = app.buttons["Done"]
-        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio Mac")).firstMatch
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Mac mini")).firstMatch
         try eventually(20, "paired: the Mac is listed") {
             if done.exists { done.tap() }
             return card.exists && !app.staticTexts["sas-code"].exists

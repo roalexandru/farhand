@@ -239,7 +239,7 @@ struct FarhandMacApp: App {
 
         #if DEBUG
         Window("Terminal Demo", id: "terminal-demo") {
-            TerminalWindow(model: TerminalSessionModel(hostName: "Studio") {
+            TerminalWindow(model: TerminalSessionModel(hostName: "Mac mini") {
                 DemoTerminalLink(script: ["ls", "colors"])
             })
         }

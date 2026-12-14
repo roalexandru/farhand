@@ -3,7 +3,13 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
-## Website: a clean home page and a page per platform (2026-12-14) ⏳ not deployed
+## Website: screenshots reshot, iPhone fixes (2026-12-14) ⏳ not deployed
+
+- **Reshot with plain Mac names:** the Your Macs window with screen previews, a Mac controlling another Mac (test VM against a headless demo host), the iPhone home, pairing and terminal, and the Android home, Mac settings and terminal.
+- **Fixed:** the "you're on a phone" note on `/mac/` is gone; screenshots stack on phones again.
+- **For screenshots (Debug builds):** `-FarhandDemoPreviews <folder>` (Mac) and `FARHAND_DEMO_PREVIEWS` (iOS) give the demo Macs previews.
+
+## Website: a clean home page and a page per platform (2026-12-14) ✅ deployed (b65c070, live pages checked)
 
 - **Home:** centred hero with a looping HTML/CSS demo (a tap on the phone ticks a box on the Mac), six small animated scenes, a card per platform, the connection diagram and the FAQ. The long feature lists and gesture tables moved off it.
 - **Review (Opus, 2026-12-14):** app mockups redrawn from the real screens, no DMG links for phones, install help beside the Android button, Android tablets detected (emulated only), and smaller fixes to contrast, motion, the diagram and structured data.
@@ -11,13 +17,13 @@ bottom tracks each acceptance check and the evidence for it.
 - **New:** `/mac/` and `/ios/`, and a full gallery on `/android/`, each with screenshots (made-up data), setup steps, downloads and links. Sitemap, `llms.txt` and the page-view counter know the new pages.
 - **Evidence:** every page at 390 px and 1280 px against a local server: no broken images, no sideways scrolling, no unlabeled buttons.
 
-## Website: app screenshots on the site (2026-12-14) ⏳ not deployed
+## Website: app screenshots on the site (2026-12-14) ✅ deployed (b65c070, live pages checked)
 
 - **Added:** a "Farhand on Mac, iPhone and Android" section: captures of the apps with made-up Macs and files (`site/assets/shots/`, WebP), and the Mac menu drawn in HTML. The Android page shows the app beside the download button. Screenshot URLs are in the structured data and the sitemap.
 - **Drawn in code:** the hero (Mac desktop and iPhone session) and the Android page's session are vector copies (`scripts/site/ui-replicas.py` → `site/assets/ui/`), compared by eye with the captures.
 - **Sources:** Mac from `scripts/ux-tour.sh`, Android from the emulator store shots, iPhone home from a Simulator with `-FarhandDemoMacs` (names changed for the capture only).
 
-## Website: UX and marketing pass (2026-12-14) ⏳ not deployed
+## Website: UX and marketing pass (2026-12-14) ✅ deployed (b65c070, live pages checked)
 
 - **Changed:** hero leads with Mac and Android downloads (iPhone marked as coming), new "Your Mac, wherever you are" section, features in three groups, closing call to action, a footer on every page, a phone menu, the GitHub link, three more FAQ entries (also in the FAQ structured data), search titles and descriptions, a new social preview image (`scripts/site/render-og.sh`), and less empty space on the inner pages.
 - **Evidence:** checked in the browser pane at 1280×900 and 375×812 against a local server with the live release lists.
