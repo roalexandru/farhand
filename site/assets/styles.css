@@ -466,3 +466,38 @@ p { margin: 0; }
   .guide__hero { grid-template-columns: 1fr; justify-items: start; }
   .guide__hero > .droid { justify-self: center; max-width: 220px; }
 }
+
+/* Compact app strip: one screen per platform */
+.trio { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 28px; align-items: end; }
+.trio__item { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.trio__item > img { width: 100%; height: auto; border-radius: 12px; box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .85); }
+.trio__item .phone--sm, .trio__item .droid { max-width: 200px; }
+.trio__item figcaption { color: var(--text-2); font-size: 14px; font-weight: 600; }
+@media (max-width: 720px) {
+  .trio { grid-template-columns: 1fr 1fr; gap: 16px; }
+  .trio__item:first-child { grid-column: 1 / -1; }
+  .trio__item .phone--sm, .trio__item .droid { max-width: 130px; }
+  .step__art { height: 220px; }
+  .term__shot .phone, .modes__shot .phone--sm { max-width: 190px; }
+}
+
+/* Lean phone layout: text first, fewer pictures */
+@media (max-width: 720px) {
+  .section { padding: 56px 0; }
+  .section__head { margin-bottom: 24px; }
+  .steps { gap: 10px; }
+  .step { padding: 16px 16px 16px 58px; }
+  .step .step__art { display: none; }
+  .step .step__n { top: 16px; left: 16px; }
+  .step h3 { font-size: 18px; margin-bottom: 2px; }
+  .step p { font-size: 15px; }
+  .features { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .feat { padding: 14px; display: block; }
+  .feat__icon { display: none; }
+  .feat h4 { font-size: 15px; margin-bottom: 4px; }
+  .feat p { font-size: 13px; }
+  .term__shot, #security .diagram, .modes__shot { display: none; }
+  .dl { gap: 10px; }
+  .dl__card { padding: 18px; }
+  .dl__icon { display: none; }
+}
