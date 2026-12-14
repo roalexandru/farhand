@@ -18,7 +18,7 @@
   <meta property="og:url" content="https://farhand.pmnotes.ai/">
   <meta property="og:image" content="https://farhand.pmnotes.ai/assets/og.png?v=2">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/assets/styles.css?v=9">
+  <link rel="stylesheet" href="/assets/styles.css?v=13">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta property="og:site_name" content="Farhand">
   <meta property="og:locale" content="en_US">
@@ -29,7 +29,7 @@
   <meta name="twitter:description" content="Free, open-source remote desktop for your Mac. See the screen and control it from iPhone, iPad, Android or another Mac. Encrypted, no account, no port forwarding.">
   <meta name="twitter:image" content="https://farhand.pmnotes.ai/assets/og.png?v=2">
   <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://farhand.pmnotes.ai/#org","name":"Farhand","url":"https://farhand.pmnotes.ai/","logo":"https://farhand.pmnotes.ai/assets/icon.png","sameAs":["https://github.com/roalexandru/farhand","https://pmnotes.ai"]},{"@type":"WebSite","@id":"https://farhand.pmnotes.ai/#site","url":"https://farhand.pmnotes.ai/","name":"Farhand","description":"Free, open-source remote desktop for your Mac. See the screen and control it from iPhone, iPad, Android or another Mac. Encrypted, no account, no port forwarding.","publisher":{"@id":"https://farhand.pmnotes.ai/#org"},"inLanguage":"en"},{"@type":"SoftwareApplication","@id":"https://farhand.pmnotes.ai/#app","name":"Farhand","url":"https://farhand.pmnotes.ai/","description":"Free, open-source remote desktop for your Mac. See the screen and control it from iPhone, iPad, Android or another Mac. Encrypted, no account, no port forwarding.","applicationCategory":"UtilitiesApplication","operatingSystem":"macOS 14+, iOS 17+, iPadOS 17+, Android 8+","image":"https://farhand.pmnotes.ai/assets/og.png?v=2","screenshot":["https://farhand.pmnotes.ai/assets/shots/farhand-mac-your-macs-window.webp","https://farhand.pmnotes.ai/assets/shots/farhand-iphone-paired-macs.webp","https://farhand.pmnotes.ai/assets/shots/farhand-android-paired-macs.webp"],"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.apache.org/licenses/LICENSE-2.0","downloadUrl":"https://farhand.pmnotes.ai/downloads/latest.dmg","publisher":{"@id":"https://farhand.pmnotes.ai/#org"},"featureList":["Control a Mac from iPhone, iPad, Android or another Mac","Peer-to-peer video and input over WebRTC","End-to-end encrypted, paired by QR code","No account needed","Terminal on your Mac from your phone","File transfer and shared clipboard","Hide the Mac's screen during a session"]},{"@type":"FAQPage","@id":"https://farhand.pmnotes.ai/#faq","mainEntity":[{"@type":"Question","name":"Is Farhand free?","acceptedAnswer":{"@type":"Answer","text":"Yes. Farhand is free, has no ads, and its source code is on GitHub under the Apache 2.0 license."}},{"@type":"Question","name":"How is it different from Screen Sharing or VNC?","acceptedAnswer":{"@type":"Answer","text":"Apple's Screen Sharing works between Macs. Farhand also works from iPhone, iPad and Android, over the internet without port forwarding or a VPN, with touch controls made for a phone and a terminal built in."}},{"@type":"Question","name":"Do I need an account?","acceptedAnswer":{"@type":"Answer","text":"No. Pairing uses a QR code and a six-digit code, and each device keeps its own key. Sign in with Apple is optional."}},{"@type":"Question","name":"Does my screen go through your servers?","acceptedAnswer":{"@type":"Answer","text":"Usually not. Your phone and your Mac connect to each other, and the video goes straight from one to the other. Some networks block that, such as some mobile carriers and office Wi-Fi. Then a relay server run by Cloudflare passes the data along. The data is encrypted on your devices, and the relay doesn't have the key, so it can't see your screen or what you type. The session shows \"Relayed\" when this happens."}},{"@type":"Question","name":"Do I have to open ports or set up a VPN?","acceptedAnswer":{"@type":"Answer","text":"No. Farhand works through home routers, carrier networks and most firewalls without any configuration."}},{"@type":"Question","name":"Can someone take over my Mac with the QR code?","acceptedAnswer":{"@type":"Answer","text":"Not on their own. A pairing window is short-lived, and it only completes when the six-digit code from the new device is typed on the Mac. Paired devices are listed in the menu bar, where you can revoke any of them."}}]}]}</script>
-  <script src="/assets/app.js?v=5" defer></script>
+  <script src="/assets/app.js?v=10" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -41,12 +41,12 @@
         <span>Farhand</span>
       </a>
       <nav aria-label="Sections">
-        <ul class="nav__links"><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#terminal">Terminal</a></li><li><a href="#security">Security</a></li><li><a href="#faq">FAQ</a></li><li><a href="https://github.com/roalexandru/farhand" data-track="github">GitHub</a></li></ul>
+        <ul class="nav__links"><li><a href="/mac/">Mac</a></li><li><a href="/iphone/">iPhone</a></li><li><a href="/android/">Android</a></li><li><a href="#faq">FAQ</a></li><li><a href="https://github.com/roalexandru/farhand" data-track="github">GitHub</a></li></ul>
       </nav>
-      <a class="btn btn--sm" href="#download">Download</a>
+      <a class="btn btn--sm" href="#download">Get Farhand</a>
       <details class="menu">
         <summary aria-label="Menu"><span aria-hidden="true"></span></summary>
-        <ul><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#terminal">Terminal</a></li><li><a href="#security">Security</a></li><li><a href="#faq">FAQ</a></li><li><a href="/support/">Support</a></li><li><a href="https://github.com/roalexandru/farhand" data-track="github">GitHub</a></li></ul>
+        <ul><li><a href="/mac/">Mac</a></li><li><a href="/iphone/">iPhone</a></li><li><a href="/android/">Android</a></li><li><a href="#faq">FAQ</a></li><li><a href="/support/">Support</a></li><li><a href="https://github.com/roalexandru/farhand" data-track="github">GitHub</a></li></ul>
       </details>
     </div>
   </header>
@@ -61,10 +61,14 @@
           <h1>Control your Mac <span class="grad">from your phone.</span></h1>
           <p class="lede">See and use your Mac from iPhone, iPad, Android or another Mac. On your Wi&#8209;Fi or anywhere else.</p>
           <div class="cta">
-            <a class="btn" href="/downloads/latest.dmg?src=site" data-latest-dmg data-track="download_mac">Download for Mac</a>
-            <a class="btn btn--ghost" href="/android/" data-track="download_android">Get the Android app</a>
+            <a class="btn" data-for="default" href="/downloads/latest.dmg?src=site" data-latest-dmg data-track="download_mac">Download for Mac</a>
+            <a class="btn btn--ghost" data-for="default" href="/android/">Get the Android app</a>
+            <a class="btn" data-for="android" href="/downloads/latest.apk?src=site" data-latest-apk data-track="download_android">Download for Android</a>
+            <span class="btn btn--soon" data-for="ios" aria-disabled="true">iPhone app: App Store soon</span>
+            <a class="btn btn--ghost" data-for="android ios" href="/mac/">Get the Mac app</a>
           </div>
-          <p class="hero__note">iPhone and iPad app coming to the App Store.</p>
+          <p class="hero__note" data-for="default">iPhone and iPad app coming to the App Store.</p>
+          <p class="hero__note" data-for="android ios">Install Farhand on the Mac you want to control, too.</p>
           <ul class="hero__facts">
             <li><strong>No account</strong> needed</li>
             <li><strong>No port forwarding</strong> or VPN</li>
@@ -77,12 +81,14 @@
             <div class="mac__screen">
               <img src="/assets/ui/mac-desktop.svg" alt="" width="1920" height="1080">
               <div class="pill-controlled"><span class="pulse"></span>Controlled from iPhone</div>
+              <span class="cursor" aria-hidden="true"></span>
             </div>
             <div class="mac__chin"></div>
             <div class="mac__stand"></div>
           </div>
           <div class="phone phone--land">
             <img src="/assets/ui/iphone-session.svg" alt="The Farhand iPhone app showing the Mac's screen in landscape" width="1800" height="828">
+            <span class="tap" aria-hidden="true"></span>
           </div>
         </div>
       </div>
@@ -107,22 +113,22 @@
         </header>
         <ol class="steps">
           <li class="step reveal">
-            <div class="step__art step__art--mac"><img src="/assets/shot-mac-setup.png" alt="Farhand's Mac setup checklist: Screen Recording, Accessibility, Open at login" width="1040" height="1024" loading="lazy"></div>
+            <div class="step__art step__art--ui"><div class="macmenu" role="img" aria-label="The Farhand menu in the Mac menu bar: pause sharing, pair a new device, paired devices, and the Macs you can connect to"><div class="macmenu__bar" aria-hidden="true"><span class="macmenu__on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V11M11 6a1.5 1.5 0 0 1 3 0v5M14 7.5a1.5 1.5 0 0 1 3 0v6c0 4-2.500 7-6 7-2.8 0-4-1.200-5.500-3.500L4 13.500c-.8-1.300 1-2.600 2.2-1.300L8 14"/></svg></span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6"/><path d="M15 15l5 5"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="3.500"/><rect x="3" y="13" width="18" height="7" rx="3.500"/><circle cx="7" cy="7.500" r="1.500"/><circle cx="17" cy="16.500" r="1.500"/></svg><span>Wed Dec 9&nbsp; 12:39 PM</span></div><ul class="macmenu__list" aria-hidden="true"><li class="macmenu__head"><span>This Mac</span></li><li class="is-off"><span>Sharing On</span></li><li><span>Pause Sharing</span></li><li><span>Pair New Device…</span></li><li class="macmenu__sub"><span>Paired Devices</span><span class="macmenu__key">›</span></li><li class="macmenu__head macmenu__rule"><span>Connect To</span></li><li><span>Mac mini</span></li><li><span>Office iMac</span></li><li class="is-off"><span>Old MacBook<small>Offline</small></span></li><li class="macmenu__rule"><span>Your Macs…</span><span class="macmenu__key">⌘0</span></li></ul></div></div>
             <span class="step__n">1</span>
             <h3>Install Farhand on your Mac</h3>
             <p>It lives in the menu bar.</p>
           </li>
           <li class="step reveal">
-            <div class="step__art"><div class="phone phone--sm"><img src="/assets/shot-pair.png" alt="The iPhone app asking: Pair with Studio Mac?" width="1206" height="2622" loading="lazy"></div></div>
+            <div class="step__art step__art--ui"><div class="mini mini--pair" aria-hidden="true"><p class="mini__title">Pair New Device</p><div class="qrwrap"><div class="qr"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i></div><span class="scan"></span></div><p class="mini__note">Scan with Farhand on your phone</p></div></div>
             <span class="step__n">2</span>
-            <h3>Scan the code with your phone</h3>
-            <p><em>Pair New Device</em> on the Mac shows a QR code.</p>
+            <h3>Scan the code</h3>
+            <p>Choose <em>Pair New Device</em> and scan it with your phone.</p>
           </li>
           <li class="step reveal">
-            <div class="step__art"><div class="phone phone--sm"><img src="/assets/shot-code.png" alt="The iPhone app showing a six-digit code to type on the Mac" width="1206" height="2622" loading="lazy"></div></div>
+            <div class="step__art step__art--ui"><div class="mini mini--code" aria-hidden="true"><p class="mini__title">Enter the code from your phone</p><div class="digits"><b>4</b><b>8</b><b>1</b><b>2</b><b>0</b><b>7</b></div><span class="mini__btn">Pair</span></div></div>
             <span class="step__n">3</span>
-            <h3>Type the code on your Mac</h3>
-            <p>Then tap the Mac to connect.</p>
+            <h3>Confirm on the Mac</h3>
+            <p>Type the six digits your phone shows.</p>
           </li>
         </ol>
       </div>
@@ -224,7 +230,11 @@
     <!-- TERMINAL -->
     <section class="section" id="terminal">
       <div class="wrap sec sec--flip">
-        <div class="term__shot reveal"><div class="phone phone--sm"><img src="/assets/shot-terminal.png" alt="Terminal on iPhone: a shell on the Mac named Studio, with ls and git status output and a key row for esc, ctrl, tab and the arrows" width="1206" height="2622" loading="lazy"></div></div>
+        <div class="term__shot reveal"><div class="term" role="img" aria-label="Farhand terminal on a phone: a shell on the Mac running git status and a build">
+          <div class="term__bar"><span class="term__dot"></span>Studio <small>Terminal</small></div>
+          <pre class="term__body"><span class="l"><b>~ ›</b> cd Projects/site</span><span class="l"><b>site ›</b> git status</span><span class="l o">On branch main</span><span class="l r">  modified:   index.html</span><span class="l"><b>site ›</b> npm run build</span><span class="l g">✓ built in 1.2s</span><span class="l"><b>site ›</b> <i class="caret"></i></span></pre>
+          <div class="term__keys"><span>esc</span><span>ctrl</span><span>tab</span><span>←</span><span>↑</span><span>↓</span><span>→</span></div>
+        </div></div>
         <div class="sec__copy">
           <h2>A shell on your Mac, from your phone</h2>
           <p class="sub">Your login shell, over the same encrypted connection. No SSH setup, no open ports.</p>
@@ -288,29 +298,28 @@
     <section class="section section--alt" id="download">
       <div class="wrap">
         <header class="section__head">
-          <h2>Download Farhand</h2>
-          <p class="sub">Free. Mac app on the Mac, phone app on your phone.</p>
+          <h2>Get Farhand</h2>
+          <p class="sub">Free. Install it on the Mac, then on your phone.</p>
         </header>
         <div class="dl">
-          <article class="dl__card reveal">
+          <a class="dl__card dl__card--link reveal" href="/mac/" data-os-card="mac">
             <div class="dl__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
-            <h3>Farhand for Mac</h3>
-                        <p class="req">macOS 14 Sonoma or later · Apple silicon and Intel</p>
-            <a class="btn" href="/downloads/latest.dmg?src=site" data-latest-dmg="version" data-track="download_mac">Download for Mac</a>
-            <p class="dl__meta"><span data-latest-meta></span> <a href="/releases/">All versions</a></p>
-          </article>
-          <article class="dl__card reveal">
+            <h3>Mac</h3>
+            <p class="req">macOS 14 or later</p>
+            <span class="dl__go">Download →</span>
+          </a>
+          <a class="dl__card dl__card--link reveal" href="/iphone/" data-os-card="ios">
             <div class="dl__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 5h3"/></svg></div>
-            <h3>Farhand for iPhone and iPad</h3>
-                        <p class="req">iOS 17 / iPadOS 17 or later</p>
-            <span class="btn btn--soon" aria-disabled="true">Coming to the App Store</span>
-          </article>
-          <article class="dl__card reveal">
+            <h3>iPhone and iPad</h3>
+            <p class="req">iOS 17 or later · App Store soon</p>
+            <span class="dl__go">See the app →</span>
+          </a>
+          <a class="dl__card dl__card--link reveal" href="/android/" data-os-card="android">
             <div class="dl__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10 18.5h4"/></svg></div>
-            <h3>Farhand for Android</h3>
-                        <p class="req">Android 8 or later · <a href="/android/">How to install</a></p>
-            <a class="btn" href="/android/" data-track="download_android">Download for Android</a>
-          </article>
+            <h3>Android</h3>
+            <p class="req">Android 8 or later</p>
+            <span class="dl__go">Download →</span>
+          </a>
         </div>
       </div>
     </section>
@@ -357,7 +366,7 @@
         <a class="brand" href="/"><img src="/assets/icon.png" alt="" width="22" height="22"><span>Farhand</span></a>
         <p>Remote desktop for your Mac, from iPhone, iPad, Android or another Mac.</p>
       </div>
-      <nav aria-label="Download"><p class="foot__h">Download</p><ul><li><a href="/downloads/latest.dmg?src=site" data-track="download_mac">Mac app</a></li><li><a href="/android/">Android app</a></li><li><a href="/releases/">All versions</a></li></ul></nav>
+      <nav aria-label="Download"><p class="foot__h">Get Farhand</p><ul><li><a href="/mac/">Mac</a></li><li><a href="/iphone/">iPhone and iPad</a></li><li><a href="/android/">Android</a></li><li><a href="/releases/">All Mac versions</a></li></ul></nav>
       <nav aria-label="Help"><p class="foot__h">Help</p><ul><li><a href="/support/">Support</a></li><li><a href="/#faq">FAQ</a></li><li><a href="/privacy/">Privacy</a></li></ul></nav>
       <nav aria-label="Project"><p class="foot__h">Project</p><ul><li><a href="https://github.com/roalexandru/farhand" data-track="github">GitHub</a></li><li><a href="https://pmnotes.ai">pmnotes.ai</a></li></ul></nav>
     </div>

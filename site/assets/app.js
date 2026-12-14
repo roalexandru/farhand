@@ -2,6 +2,13 @@
 (() => {
   document.documentElement.classList.add("js");
 
+  // Which download to lead with: Android and iPhone/iPad visitors get their own app first.
+  const ua = navigator.userAgent || "";
+  const ipad = navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+  const os = /Android/i.test(ua) ? "android" : /iPhone|iPad|iPod/.test(ua) || ipad ? "ios" : "";
+  if (os) document.documentElement.classList.add("os-" + os);
+  document.querySelectorAll("[data-os-card]").forEach((c) => c.classList.toggle("is-yours", c.dataset.osCard === (os || "mac")));
+
   // Nav border once the page scrolls.
   const nav = document.querySelector(".nav");
   const onScroll = () => nav && nav.classList.toggle("is-scrolled", window.scrollY > 8);

@@ -14,6 +14,8 @@ Key facts:
 
 ## Pages
 - [Home: features, setup, FAQ](https://farhand.pmnotes.ai/)
+- [Farhand for Mac: download](https://farhand.pmnotes.ai/mac/)
+- [Farhand for iPhone and iPad](https://farhand.pmnotes.ai/iphone/)
 - [Farhand for Android: download and install](https://farhand.pmnotes.ai/android/)
 - [All Mac versions](https://farhand.pmnotes.ai/releases/)
 - [Support](https://farhand.pmnotes.ai/support/)
