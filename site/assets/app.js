@@ -21,6 +21,20 @@
     items.forEach((el) => el.classList.add("is-in"));
   }
 
+  // Offer the download that fits this device. Without the script the Mac one shows.
+  // An iPad asks for desktop sites and calls itself a Mac, so touch points tell them apart.
+  const osBlocks = [...document.querySelectorAll(".os[data-os]")];
+  if (osBlocks.length) {
+    const ua = navigator.userAgent;
+    const os = /Android/i.test(ua) ? "android"
+      : /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios"
+      : /Macintosh/.test(ua) ? "mac" : "other";
+    // Other systems get the Mac buttons (that's the computer Farhand controls) with their own note.
+    const buttons = os === "other" ? "mac" : os;
+    for (const el of osBlocks) el.hidden = el.dataset.os !== (el.tagName === "DIV" ? buttons : os);
+    document.documentElement.dataset.os = os;
+  }
+
   // The phone menu closes when you pick something or press Escape.
   const menu = document.querySelector(".menu");
   if (menu) {

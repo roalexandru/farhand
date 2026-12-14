@@ -674,3 +674,7 @@ main.guide > .section .others { max-width: 760px; }
 main .section--tight:has(> .others) { padding: 24px 0 56px; }
 main.guide { padding-bottom: 0; }
 @media (max-width: 720px) { .gallery--mac .gshot img { max-height: none; width: 100%; } }
+
+/* The download that fits the visitor's device (app.js) */
+.os[hidden] { display: none; }
+@media (max-width: 980px) { :root[data-os="android"] .pick:nth-child(3), :root[data-os="ios"] .pick:nth-child(2) { order: -1; } }
