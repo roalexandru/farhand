@@ -6,6 +6,7 @@ bottom tracks each acceptance check and the evidence for it.
 ## Website: a clean home page and a page per platform (2026-12-14) ⏳ not deployed
 
 - **Home:** centred hero with a looping HTML/CSS demo (a tap on the phone ticks a box on the Mac), six small animated scenes, a card per platform, the connection diagram and the FAQ. The long feature lists and gesture tables moved off it.
+- **Review (Opus, 2026-12-14):** app mockups redrawn from the real screens, no DMG links for phones, install help beside the Android button, Android tablets detected (emulated only), and smaller fixes to contrast, motion, the diagram and structured data.
 - **Downloads by device:** the home page offers the Mac, Android or iPhone choice from the browser's user agent (Mac without script); checked as Mac, iPhone, iPad, Android and Windows.
 - **New:** `/mac/` and `/ios/`, and a full gallery on `/android/`, each with screenshots (made-up data), setup steps, downloads and links. Sitemap, `llms.txt` and the page-view counter know the new pages.
 - **Evidence:** every page at 390 px and 1280 px against a local server: no broken images, no sideways scrolling, no unlabeled buttons.
