@@ -3,6 +3,12 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Website: a clean home page and a page per platform (2026-12-14) ⏳ not deployed
+
+- **Home:** centred hero with a looping HTML/CSS demo (a tap on the phone ticks a box on the Mac), six small animated scenes, a card per platform, the connection diagram and the FAQ. The long feature lists and gesture tables moved off it.
+- **New:** `/mac/` and `/ios/`, and a full gallery on `/android/`, each with screenshots (made-up data), setup steps, downloads and links. Sitemap, `llms.txt` and the page-view counter know the new pages.
+- **Evidence:** every page at 390 px and 1280 px against a local server: no broken images, no sideways scrolling, no unlabeled buttons.
+
 ## Website: app screenshots on the site (2026-12-14) ⏳ not deployed
 
 - **Added:** a "Farhand on Mac, iPhone and Android" section: captures of the apps with made-up Macs and files (`site/assets/shots/`, WebP), and the Mac menu drawn in HTML. The Android page shows the app beside the download button. Screenshot URLs are in the structured data and the sitemap.
