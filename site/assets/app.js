@@ -39,6 +39,8 @@
       else el.hidden = el.dataset.os !== (el.tagName === "DIV" ? buttons : os);
     }
     document.documentElement.dataset.os = os;
+    // Mark the card for this device. On Windows or Linux none of the three is "yours".
+    document.querySelector(`[data-os-card="${os}"]`)?.classList.add("is-yours");
   }
 
   for (const btn of document.querySelectorAll("[data-copy]")) {
