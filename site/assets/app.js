@@ -21,6 +21,37 @@
     items.forEach((el) => el.classList.add("is-in"));
   }
 
+  // Offer the download that fits this device. Without the script the Mac one shows.
+  // An iPad asks for desktop sites and calls itself a Mac, so touch points tell them apart.
+  const osBlocks = [...document.querySelectorAll(".os[data-os]")];
+  if (osBlocks.length) {
+    const ua = navigator.userAgent;
+    // An Android tablet asks for desktop sites too, as a Linux computer with a touch screen.
+    const os = /Android/i.test(ua) || (/Linux/.test(ua) && !/CrOS/.test(ua) && navigator.maxTouchPoints > 1) ? "android"
+      : /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios"
+      : /Macintosh/.test(ua) ? "mac" : "other";
+    // Other systems get the Mac buttons (that's the computer Farhand controls) with their own note.
+    const buttons = os === "other" ? "mac" : os;
+    const phone = os === "android" || os === "ios";
+    for (const el of osBlocks) {
+      // The Mac page has two states only: on a phone, or anywhere you can use the download.
+      if (osBlocks.some((b) => b.dataset.os === "phone")) el.hidden = (el.dataset.os === "phone") !== phone;
+      else el.hidden = el.dataset.os !== (el.tagName === "DIV" ? buttons : os);
+    }
+    document.documentElement.dataset.os = os;
+    // Mark the card for this device. On Windows or Linux none of the three is "yours".
+    document.querySelector(`[data-os-card="${os}"]`)?.classList.add("is-yours");
+  }
+
+  for (const btn of document.querySelectorAll("[data-copy]")) {
+    btn.addEventListener("click", () => {
+      const link = btn.dataset.copy;
+      const show = (text) => { btn.textContent = text; };
+      if (navigator.clipboard) navigator.clipboard.writeText(link).then(() => show("Link copied"), () => show(link));
+      else show(link);
+    });
+  }
+
   // The phone menu closes when you pick something or press Escape.
   const menu = document.querySelector(".menu");
   if (menu) {

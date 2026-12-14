@@ -9,7 +9,8 @@
   <meta name="color-scheme" content="dark">
   <link rel="canonical" href="https://farhand.pmnotes.ai/android/">
   <link rel="icon" type="image/png" href="/favicon.png">
-  <link rel="stylesheet" href="/assets/styles.css?v=5">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/assets/styles.css?v=9">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Farhand">
@@ -22,13 +23,20 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="nav is-scrolled legal-nav" id="top">
+  <header class="nav" id="top">
     <div class="wrap nav__inner">
       <a class="brand" href="/" aria-label="Farhand home">
         <img src="/assets/icon.png" alt="" width="28" height="28">
         <span>Farhand</span>
       </a>
+      <nav aria-label="Pages">
+        <ul class="nav__links"><li><a href="/mac/">Mac</a></li><li><a href="/ios/">iPhone &amp; iPad</a></li><li><a href="/android/" aria-current="page">Android</a></li><li><a href="/support/">Support</a></li><li><a href="https://github.com/roalexandru/farhand" data-track="github">GitHub</a></li></ul>
+      </nav>
       <a class="btn btn--sm" href="/#download">Download</a>
+      <details class="menu">
+        <summary aria-label="Menu"><span aria-hidden="true"></span></summary>
+        <ul><li><a href="/mac/">Mac</a></li><li><a href="/ios/">iPhone &amp; iPad</a></li><li><a href="/android/" aria-current="page">Android</a></li><li><a href="/support/">Support</a></li><li><a href="https://github.com/roalexandru/farhand" data-track="github">GitHub</a></li></ul>
+      </details>
     </div>
   </header>
 
@@ -50,6 +58,24 @@
         <div class="droid"><img src="/assets/ui/android-session.svg" alt="Farhand for Android controlling a Mac, with the keyboard and Mac modifier keys" width="1080" height="1920"></div>
       </header>
 
+    </div>
+
+    <section class="section section--alt" id="screenshots">
+      <div class="wrap">
+        <header class="section__head section__head--center"><h2>Screenshots</h2></header>
+        <div class="gallery gallery--android">
+          <figure class="gshot"><a class="gframe gframe--device" href="/assets/shots/farhand-android-paired-macs.webp"><img src="/assets/shots/farhand-android-paired-macs.webp" alt="Farhand for Android: a paired Mac shown as online with a preview" width="675" height="1200" loading="lazy"></a><figcaption>Your Macs</figcaption></figure>
+          <figure class="gshot"><a class="gframe gframe--device" href="/assets/shots/farhand-android-remote-mac-keyboard.webp"><img src="/assets/shots/farhand-android-remote-mac-keyboard.webp" alt="Android remote desktop session with a Mac, keyboard and Mac modifier keys" width="675" height="1200" loading="lazy"></a><figcaption>Keyboard and Mac keys</figcaption></figure>
+          <figure class="gshot"><a class="gframe gframe--device" href="/assets/shots/farhand-android-zoom.webp"><img src="/assets/shots/farhand-android-zoom.webp" alt="Zoomed in on a Mac window from an Android phone" width="675" height="1200" loading="lazy"></a><figcaption>Zoom in</figcaption></figure>
+          <figure class="gshot"><a class="gframe gframe--device" href="/assets/shots/farhand-android-terminal.webp"><img src="/assets/shots/farhand-android-terminal.webp" alt="Farhand terminal on Android connected to a Mac" width="675" height="1200" loading="lazy"></a><figcaption>Terminal</figcaption></figure>
+          <figure class="gshot"><a class="gframe gframe--device" href="/assets/shots/farhand-android-add-mac.webp"><img src="/assets/shots/farhand-android-add-mac.webp" alt="Add a Mac screen on Android with Scan Code and Paste Link" width="675" height="1200" loading="lazy"></a><figcaption>Pair a Mac</figcaption></figure>
+          <figure class="gshot"><a class="gframe gframe--device" href="/assets/shots/farhand-android-mac-settings.webp"><img src="/assets/shots/farhand-android-mac-settings.webp" alt="Per-Mac settings on Android: quality and what happens after a session" width="675" height="1200" loading="lazy"></a><figcaption>Settings for each Mac</figcaption></figure>
+          <figure class="gshot gshot--wide"><a class="gframe gframe--device" href="/assets/shots/farhand-android-tablet-session.webp"><img src="/assets/shots/farhand-android-tablet-session.webp" alt="A Mac desktop controlled from an Android tablet" width="1400" height="875" loading="lazy"></a><figcaption>On a tablet</figcaption></figure>
+        </div>
+      </div>
+    </section>
+
+    <div class="wrap">
       <h2 id="install">Install in 4 steps</h2>
       <ol class="gsteps">
         <li class="gstep">
@@ -58,7 +84,6 @@
           </div>
           <span class="step__n">1</span>
           <h3>Tap Download</h3>
-          <p>Open this page on your Android device and tap the button above.</p>
         </li>
         <li class="gstep">
           <div class="gstep__art" aria-hidden="true">
@@ -89,12 +114,7 @@
 
       <div class="callout">
         <h3>Then pair your Mac</h3>
-        <p>Open Farhand and tap <strong>Pair a Mac</strong>. Scan the code your Mac shows in its menu bar menu under <strong>Pair New Device…</strong>. You need <a href="/downloads/latest.dmg?src=android-page">Farhand for Mac</a> (macOS 14 or later) first. <a href="/support/#setup">Getting started</a></p>
-      </div>
-
-      <div class="apps apps--pair">
-        <figure class="shot"><div class="droid"><img src="/assets/shots/farhand-android-add-mac.webp" alt="The Add a Mac screen in Farhand for Android, with Scan Code and Paste Link" width="675" height="1200" loading="lazy"></div><figcaption>Scan the code your Mac shows</figcaption></figure>
-        <figure class="shot"><div class="droid"><img src="/assets/shots/farhand-android-paired-macs.webp" alt="A paired Mac, online, in Farhand for Android" width="675" height="1200" loading="lazy"></div><figcaption>Tap your Mac to connect</figcaption></figure>
+        <p>Open Farhand and tap <strong>Pair a Mac</strong>. Scan the code your Mac shows in its menu bar menu under <strong>Pair New Device…</strong>. You need <a href="/mac/">Farhand for Mac</a> (macOS 14 or later) first. <a href="/support/#setup">Getting started</a></p>
       </div>
 
       <h2 id="help">If something doesn't work</h2>
@@ -107,6 +127,7 @@
           <p>Each version's SHA-256 checksum is in <a href="/downloads/android.json">the release list</a>. The app checks it, and the signing certificate, before installing an update.</p></details>
       </div>
     </div>
+    <section class="section section--tight"><div class="wrap others"><a class="other" href="/mac/"><b>Farhand for Mac →</b><span>The app on the Mac you control</span></a><a class="other" href="/ios/"><b>iPhone and iPad →</b><span>Coming to the App Store</span></a></div></section>
   </main>
 
   <footer class="foot">
@@ -115,12 +136,13 @@
         <a class="brand" href="/"><img src="/assets/icon.png" alt="" width="22" height="22"><span>Farhand</span></a>
         <p>Remote desktop for your Mac, from iPhone, iPad, Android or another Mac.</p>
       </div>
-      <nav aria-label="Download"><p class="foot__h">Download</p><ul><li><a href="/downloads/latest.dmg?src=site" data-track="download_mac">Mac app</a></li><li><a href="/android/">Android app</a></li><li><a href="/releases/">All versions</a></li></ul></nav>
+      <nav aria-label="Apps"><p class="foot__h">Apps</p><ul><li><a href="/mac/">Farhand for Mac</a></li><li><a href="/ios/">iPhone and iPad</a></li><li><a href="/android/">Android</a></li><li><a href="/releases/">All Mac versions</a></li></ul></nav>
       <nav aria-label="Help"><p class="foot__h">Help</p><ul><li><a href="/support/">Support</a></li><li><a href="/#faq">FAQ</a></li><li><a href="/privacy/">Privacy</a></li></ul></nav>
       <nav aria-label="Project"><p class="foot__h">Project</p><ul><li><a href="https://github.com/roalexandru/farhand" data-track="github">GitHub</a></li><li><a href="https://pmnotes.ai">pmnotes.ai</a></li></ul></nav>
     </div>
     <p class="wrap foot__small">Mac, iPhone, iPad and macOS are trademarks of Apple Inc. Android is a trademark of Google LLC.</p>
   </footer>
-  <script src="/assets/app.js?v=5" defer></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Farhand for Android","url":"https://farhand.pmnotes.ai/android/","applicationCategory":"UtilitiesApplication","operatingSystem":"Android 8+","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://farhand.pmnotes.ai/downloads/latest.apk","screenshot":["https://farhand.pmnotes.ai/assets/shots/farhand-android-paired-macs.webp","https://farhand.pmnotes.ai/assets/shots/farhand-android-remote-mac-keyboard.webp","https://farhand.pmnotes.ai/assets/shots/farhand-android-zoom.webp","https://farhand.pmnotes.ai/assets/shots/farhand-android-terminal.webp","https://farhand.pmnotes.ai/assets/shots/farhand-android-add-mac.webp","https://farhand.pmnotes.ai/assets/shots/farhand-android-mac-settings.webp","https://farhand.pmnotes.ai/assets/shots/farhand-android-tablet-session.webp"]}</script>
+  <script src="/assets/app.js?v=9" defer></script>
 </body>
 </html>

@@ -13,7 +13,9 @@ Key facts:
 - Free. No ads, no selling data. Anonymous usage data can be turned off in Settings.
 
 ## Pages
-- [Home: features, setup, FAQ](https://farhand.pmnotes.ai/)
+- [Home: what it does, downloads, FAQ](https://farhand.pmnotes.ai/)
+- [Farhand for Mac: screenshots, setup and download](https://farhand.pmnotes.ai/mac/)
+- [Farhand for iPhone and iPad: screenshots and features](https://farhand.pmnotes.ai/ios/)
 - [Farhand for Android: download and install](https://farhand.pmnotes.ai/android/)
 - [All Mac versions](https://farhand.pmnotes.ai/releases/)
 - [Support](https://farhand.pmnotes.ai/support/)

@@ -5,7 +5,7 @@
 import { bumpCounters, counter, type ReqMeta } from "./analytics";
 import type { Env } from "./env";
 
-const PAGES = new Set(["/", "/android/", "/support/", "/privacy/", "/releases/"]);
+const PAGES = new Set(["/", "/mac/", "/ios/", "/android/", "/support/", "/privacy/", "/releases/"]);
 /** Buttons and links worth counting. */
 export const WEB_EVENTS = new Set(["appstore", "download_mac", "download_android", "github", "support_issues"]);
 
