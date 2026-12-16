@@ -7,6 +7,7 @@ import { isUserBuild, resetAnalyticsCaches, utcDay } from "../src/analytics";
 import { resetAccessCertCache } from "../src/admin";
 import { ALERT, SUMMARY_HOUR_UTC, checkAlerts, composeMime, runAlerts, type MessageFactory } from "../src/alerts";
 import { resetBlockCache } from "../src/security";
+import { overview } from "../src/overview";
 import { b64url } from "../src/crypto";
 import { randomIp, raw } from "./helpers";
 
@@ -373,6 +374,20 @@ describe("alerts", () => {
     expect(keys).toContain("crash_rate:88.2.0");
     expect(keys).toContain("relayed_share");
     expect(alerts.find((a) => a.key === "crash_rate:88.2.0")!.body).toContain("88.1.0");
+  });
+});
+
+describe("overview versions", () => {
+  it("counts a device that updated during the week once, at its newest version", async () => {
+    const at = Date.UTC(2033, 5, 10, 12, 0);
+    const ins = (aid: string, d: number, version: string) => DB.prepare(`INSERT OR IGNORE INTO device_days (aid, day, platform, country, version) VALUES (?1, ?2, 'android', 'RO', ?3)`)
+      .bind(aid, utcDay(at - d * 86_400_000), version).run();
+    await ins("upd1", 3, "91.1.0"); await ins("upd1", 1, "91.2.0");
+    await ins("upd2", 2, "91.1.0"); await ins("upd2", 0, "91.2.0");
+    await ins("stay", 1, "91.1.0");
+    const o = await overview(E, at);
+    const rows = o.versions.rows.filter((r) => r.platform === "android");
+    expect(rows).toEqual([{ platform: "android", version: "91.2.0", n: 2 }, { platform: "android", version: "91.1.0", n: 1 }]);
   });
 });
 

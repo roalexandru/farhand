@@ -1,5 +1,6 @@
 package ai.pmnotes.farhand.android.ui
 
+import ai.pmnotes.farhand.android.AppVersion
 import ai.pmnotes.farhand.android.BuildConfig
 import ai.pmnotes.farhand.android.farhand
 import ai.pmnotes.farhand.core.ClientPairing
@@ -99,7 +100,7 @@ fun PairScreen(initialLink: String?, onDone: () -> Unit) {
     fun start(invite: PairingInvite) {
         step = Step.Running(invite)
         val p = ClientPairing(invite, fh.identity, fh.trust, fh.api(invite.apiBase), fh.settings.effectiveDeviceName(),
-            if (BuildConfig.DEBUG) "dev" else BuildConfig.VERSION_NAME, onPhase = { phase = it },
+            AppVersion.reported, onPhase = { phase = it },
             allowDevServer = BuildConfig.DEBUG)
         pairing = p
         p.start()

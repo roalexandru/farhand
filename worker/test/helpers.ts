@@ -45,7 +45,7 @@ export async function sign(d: TestDevice, message: Uint8Array): Promise<Uint8Arr
   return new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, d.keys.privateKey, message));
 }
 
-export async function login(d: TestDevice): Promise<TestDevice> {
+export async function login(d: TestDevice, cf?: Record<string, unknown>): Promise<TestDevice> {
   const { challenge } = (await (await api("/auth/challenge", { method: "POST", body: "{}" })).json()) as { challenge: string };
   const signature = await sign(d, domainSeparated("farhand/v1/auth", utf8(challenge)));
   const res = await api("/auth/token", {
@@ -54,7 +54,8 @@ export async function login(d: TestDevice): Promise<TestDevice> {
       challenge, ed25519_public: b64url(d.pub), x25519_public: b64url(d.x), signature: b64url(signature),
       name: d.name, platform: d.platform, app_version: d.appVersion ?? "0.9.0",
     }),
-  });
+    ...(cf ? { cf } : {}),
+  } as RequestInit);
   if (res.status !== 200) throw new Error(`login failed ${res.status} ${await res.text()}`);
   const body = (await res.json()) as { token: string; device_id: string };
   if (body.device_id !== d.id) throw new Error("device id mismatch");

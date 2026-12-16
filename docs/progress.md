@@ -3,6 +3,14 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Telemetry: simulators, emulators, VMs and App Review no longer count as users (2026-12-16)
+
+- **Found on the dashboard:** "Android 0.1.20: 5 devices" were all the Android emulator (`sdk_gphone64_arm64`) running the published APK; two "iPhone 0.1.19" devices registered from AS714 (Apple: App Review); "6 active Macs" was 3 Macs counted under both 0.1.18 and 0.1.19 after updating; "29 new devices" counted Debug, Simulator and store-screenshot runs. Only the version was checked (`isUserBuild`), and a published build on a test device passes that.
+- **Worker:** `devices.test_device` (migration 0006, sticky): a test or Debug version, the new "sim"/"emu"/"vm" versions, a simulator or emulator name, or a first registration from Apple's networks. `productCtx` treats it like a test build (dev channel, no device_days, no counters); the hourly job deletes its existing activity rows (`purgeTestDeviceDays`). Version counts take each device once at its newest version; "new devices" counts users' devices only.
+- **Apps:** a Release build reports "sim" on the iOS Simulator and "vm" in a virtual Mac (`AppVersion.environment`), Android "emu" on the emulator (`ReportedVersion`). They take effect from the next release; the Worker already catches the old builds by name and network.
+- **Not fixable after the fact:** Analytics Engine points already written and anonymous daily counters (quality histograms, the 2 iPhone hangs) can't be attributed to a device; the emulators had no sessions, so session numbers weren't touched.
+- **Tests:** Worker 189 (new: each kind of test device stays out for good, an existing user on Apple's network stays in, the purge, the version double count), FarhandCore `AppVersionTests`, Android `ReportedVersionTest`; `scripts/test-all.sh` passed.
+
 ## Website: screenshots reshot, iPhone fixes (2026-12-14) ⏳ not deployed
 
 - **Reshot with plain Mac names:** the Your Macs window with screen previews, a Mac controlling another Mac (test VM against a headless demo host), the iPhone home, pairing and terminal, and the Android home, Mac settings and terminal.

@@ -14,7 +14,7 @@ import { appleNonce, fetchAppleJwks, verifyAppleIdentityToken } from "./apple";
 import { KickReason } from "./gen/farhand/v1/signaling_pb";
 import { Platform } from "./gen/farhand/v1/common_pb";
 import {
-  APP_VERSION_RE, aidFor, bumpCounters, counter, forgetDevice, geoOf, noteActive, platformName, productCtx, releasedVersion, requestMeta, serverEvent, type ReqMeta,
+  APP_VERSION_RE, aidFor, bumpCounters, purgeTestDeviceDays, counter, forgetDevice, geoOf, noteActive, platformName, productCtx, releasedVersion, requestMeta, serverEvent, type ReqMeta,
 } from "./analytics";
 import { autoBlock, findBlock, noteAuthOk, purgeTelemetry, securityLog } from "./security";
 import { handleBatch, handleDiagnostics, handlePreference } from "./telemetry";
@@ -67,6 +67,7 @@ export default {
     await purgeAbuseState(env.DB, now, now - MAX_WINDOW_MS, DAY_BUCKETS, now - DAY_WINDOW_MS);
     try { await purgeTelemetry(env.DB, now); } catch (e) { console.error("telemetry purge failed", e); }
     try { await purgeDevices(env, now); } catch (e) { console.error("device purge failed", e); }
+    try { await purgeTestDeviceDays(env, now); } catch (e) { console.error("test device purge failed", e); }
     let blocks: Array<{ ip: string; failures: number }> = [];
     try { blocks = await autoBlock(env, now); } catch (e) { console.error("auto-block failed", e); }
     try { await runAlerts(env, now, blocks); } catch (e) { console.error("alerts failed", e); }
@@ -373,7 +374,7 @@ async function tokenWithTelemetry(env: Env, req: Request, meta: ReqMeta, ip: str
   const info: TokenInfo = {};
   let out: Awaited<ReturnType<typeof issueToken>>;
   try {
-    out = await issueToken(env, await readJson<TokenRequest>(req), Date.now(), ip, info);
+    out = await issueToken(env, await readJson<TokenRequest>(req), Date.now(), ip, info, meta.asn);
   } catch (e) {
     // 429s are logged as rate_limited by the fetch wrapper.
     if (e instanceof HttpError && e.status !== 429) {

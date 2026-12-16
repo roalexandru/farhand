@@ -4,7 +4,7 @@
 // Product numbers exclude test runs and devices that opted out (see analytics.ts).
 import type { Env } from "./env";
 import { BUCKETS, histQuantile } from "./telemetry";
-import { utcDay } from "./analytics";
+import { isUserBuild, utcDay } from "./analytics";
 import { compareVersions, counters, dayOffset, splitHist, turnPace } from "./stats";
 
 const DAY_MS = 86_400_000;
@@ -231,7 +231,11 @@ export async function overview(env: Env, now = Date.now(), days = 7) {
 
   // ---- versions ----
   const vrows = (await db.prepare(
-    `SELECT platform, version, COUNT(DISTINCT aid) AS n FROM device_days WHERE day >= ?1 GROUP BY platform, version`,
+    // Each device once, at the version it ran last: a Mac that updated during the week
+    // isn't counted under both versions.
+    `SELECT platform, version, COUNT(*) AS n FROM
+       (SELECT aid, platform, version, MAX(day) FROM device_days WHERE day >= ?1 GROUP BY aid)
+     GROUP BY platform, version`,
   ).bind(from).all<{ platform: string; version: string; n: number }>()).results;
   const latestMac = await latestMacVersion(env);
   const macDevices = vrows.filter((r) => r.platform === "mac").reduce((s, r) => s + r.n, 0);
@@ -270,9 +274,7 @@ export async function overview(env: Env, now = Date.now(), days = 7) {
     auth_failed_24h: ev("auth_failed", "day"), pair_failed_24h: ev("pair_failed", "day"),
     rate_limited_24h: ev("rate_limited", "day"), blocked_24h: ev("blocked", "day"),
     auto_blocks_24h: ev("auto_block", "day"), revoked_retry_7d: ev("revoked_retry", "week"),
-    registrations_7d: (await db.prepare(
-      `SELECT COUNT(*) AS n FROM security_events WHERE ts > ?1 AND event = 'device_registered' AND detail != 'test' AND detail NOT GLOB '2[0-9].*'`,
-    ).bind(now - 7 * DAY_MS).first<{ n: number }>())?.n ?? 0, pairings_7d: ev("pair_completed", "week"),
+    registrations_7d: await userRegistrations(env, now - 7 * DAY_MS, now), pairings_7d: ev("pair_completed", "week"),
     active_blocks: activeBlocks?.n ?? 0, auto_blocks: activeBlocks?.auto ?? 0,
     top_ip_24h: top && top.n > 0 ? top : null,
   };
@@ -414,4 +416,14 @@ function headline(p: { people: Parts["people"] & { mac: number; ios: number }; s
   const watch = p.verdicts.filter((v) => v.status === "watch").map((v) => v.title.toLowerCase());
   const state = bad.length ? `Needs attention: ${bad.join(", ")}.` : watch.length ? `Keep an eye on ${watch.join(", ")}.` : "Everything measured is within target.";
   return `${who} ${what} ${state}`;
+}
+
+/** Devices first registered since `since` that are users' (not test devices, first version
+ * published: isUserBuild), the same rule every other product number follows. */
+async function userRegistrations(env: Env, since: number, now: number): Promise<number> {
+  const rows = (await env.DB.prepare(`SELECT first_version AS v FROM devices WHERE created_at > ?1 AND test_device = 0`)
+    .bind(since).all<{ v: string }>()).results;
+  let n = 0;
+  for (const r of rows) if (await isUserBuild(env, r.v, now)) n++;
+  return n;
 }

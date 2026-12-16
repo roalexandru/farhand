@@ -5,7 +5,7 @@ import { env } from "cloudflare:workers";
 import { create, toBinary } from "@bufbuild/protobuf";
 import worker from "../src/index";
 import type { Env } from "../src/env";
-import { BASE_BLOBS, aidFor, resetAnalyticsCaches, setEventTap, utcDay } from "../src/analytics";
+import { BASE_BLOBS, aidFor, purgeTestDeviceDays, resetAnalyticsCaches, setEventTap, utcDay } from "../src/analytics";
 import {
   BUCKETS, EVENTS, LIMITS, MAX_FUTURE_SKEW_MS, bucketOf, clientColumns, countersFor, histQuantile, stripUserPaths, validateApp, validateEvent,
 } from "../src/telemetry";
@@ -362,6 +362,51 @@ describe("device_days", () => {
     const rows = await DB.prepare(`SELECT day, platform, country, version FROM device_days WHERE aid = ?1`).bind(aid).all();
     expect(rows.results).toEqual([{ day: utcDay(now()), platform: "mac", country: "DE", version: "0.9.0" }]);
     expect((await DB.prepare(`SELECT country FROM devices WHERE id = ?1`).bind(d.id).first<{ country: string }>())?.country).toBe("DE");
+  });
+
+  // Published builds that aren't people: a simulator, an emulator, a virtual Mac, App Review.
+  it.each([
+    { what: "a simulator", name: "My iPhone", version: "sim" },
+    { what: "an Android emulator", name: "My phone", version: "emu" },
+    { what: "a virtual Mac", name: "My Mac", version: "vm" },
+    { what: "an emulator from an older app", name: "sdk_gphone64_arm64", version: "0.9.0" },
+    { what: "an iOS Simulator from an older app", name: "iPhone 18 Pro (emulator)", version: "0.9.0" },
+    { what: "App Review (Apple's network)", name: "iPhone", version: "0.9.0", asn: 714 },
+  ])("leaves $what out of every product number, for good", async ({ name, version, asn }) => {
+    const pts = tapPoints();
+    const d = Object.assign(await newDevice(name, "PLATFORM_IOS"), { appVersion: version });
+    await login(d, asn ? { asn, country: "US" } : undefined);
+    const call = () => worker.fetch(new Request("https://farhand.test/api/v1/hosts", {
+      headers: { Authorization: `Bearer ${d.token}`, "CF-Connecting-IP": randomIp() }, cf: { country: "DE", asn: 3320 },
+    } as RequestInit), E);
+    expect((await call()).status).toBe(200);
+    const aid = await aidFor(E, d.id);
+    expect(await DB.prepare(`SELECT 1 FROM device_days WHERE aid = ?1`).bind(aid).first()).toBeNull();
+    expect(pts.filter((p) => p.indexes?.[0] === aid)).toEqual([]);
+    // Later from an ordinary network, or a normal-looking version: still a test device.
+    d.appVersion = "0.9.0";
+    await login(d);
+    resetAnalyticsCaches();
+    expect((await call()).status).toBe(200);
+    expect(await DB.prepare(`SELECT 1 FROM device_days WHERE aid = ?1`).bind(aid).first()).toBeNull();
+  });
+
+  it("doesn't take an existing user on Apple's network for App Review", async () => {
+    const d = await loggedIn("iPhone", "PLATFORM_IOS");
+    await login(d, { asn: 714, country: "US" });
+    expect((await DB.prepare(`SELECT test_device FROM devices WHERE id = ?1`).bind(d.id).first<{ test_device: number }>())?.test_device).toBe(0);
+  });
+
+  it("removes the activity of devices marked as test devices later", async () => {
+    const d = await loggedIn("iPhone", "PLATFORM_IOS");
+    const aid = await aidFor(E, d.id);
+    await worker.fetch(new Request("https://farhand.test/api/v1/hosts", {
+      headers: { Authorization: `Bearer ${d.token}`, "CF-Connecting-IP": randomIp() }, cf: { country: "DE" },
+    } as RequestInit), E);
+    expect(await DB.prepare(`SELECT 1 FROM device_days WHERE aid = ?1`).bind(aid).first()).not.toBeNull();
+    await DB.prepare(`UPDATE devices SET test_device = 1 WHERE id = ?1`).bind(d.id).run();
+    expect(await purgeTestDeviceDays(E)).toBeGreaterThanOrEqual(1);
+    expect(await DB.prepare(`SELECT 1 FROM device_days WHERE aid = ?1`).bind(aid).first()).toBeNull();
   });
 
   it.each(["test", "dev"])("leaves %s devices (test runs, Debug builds) out of every product number", async (version) => {

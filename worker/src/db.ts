@@ -16,21 +16,24 @@ export interface DeviceRow {
   os: string;
   country: string;
   first_version: string;
+  /** Sticky: the device was ever seen as a test run, simulator, emulator, VM or App Review. */
+  test_device: number;
   first_session_at: number | null;
 }
 
 export async function upsertDevice(
   db: D1Database,
-  d: { id: string; ed25519: string; x25519: string; name: string; platform: string; appVersion: string; now: number },
+  d: { id: string; ed25519: string; x25519: string; name: string; platform: string; appVersion: string; now: number; testDevice?: boolean },
 ) {
   await db
     .prepare(
-      `INSERT INTO devices (id, ed25519_public, x25519_public, name, platform, app_version, first_version, created_at, last_seen_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7)
+      `INSERT INTO devices (id, ed25519_public, x25519_public, name, platform, app_version, first_version, created_at, last_seen_at, test_device)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7, ?8)
        ON CONFLICT(id) DO UPDATE SET x25519_public = ?3, name = ?4, platform = ?5, app_version = ?6, last_seen_at = ?7,
-         first_version = CASE WHEN first_version = '' THEN ?6 ELSE first_version END`,
+         first_version = CASE WHEN first_version = '' THEN ?6 ELSE first_version END,
+         test_device = MAX(test_device, ?8)`,
     )
-    .bind(d.id, d.ed25519, d.x25519, d.name, d.platform, d.appVersion, d.now)
+    .bind(d.id, d.ed25519, d.x25519, d.name, d.platform, d.appVersion, d.now, d.testDevice ? 1 : 0)
     .run();
 }
 

@@ -59,8 +59,8 @@ class FarhandApp : Application() {
         telemetry = TelemetryClient(
             plain,
             app = {
-                // The marketing version, as the Apple apps send it: a Debug build registered as "dev" at sign-in, which
-                // is what files its telemetry under the dev channel.
+                // The marketing version, as the Apple apps send it: a Debug build registered as "dev" at sign-in (an emulator
+                // as "emu", AppVersion.reported), which is what files its telemetry under the dev channel.
                 TelemetryApp(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
                     Build.VERSION.RELEASE ?: "", ((System.currentTimeMillis() - installedAt) / 86_400_000).toInt())
             },
@@ -75,7 +75,7 @@ class FarhandApp : Application() {
     fun api(apiBase: String = ""): ApiClient {
         val base = ApiBasePolicy.allowed(apiBase, debug = BuildConfig.DEBUG).ifEmpty { ApiBasePolicy.OFFICIAL }
         return apis.getOrPut(base) {
-            ApiClient(base, identity, { settings.effectiveDeviceName() }, if (BuildConfig.DEBUG) "dev" else BuildConfig.VERSION_NAME)
+            ApiClient(base, identity, { settings.effectiveDeviceName() }, AppVersion.reported)
         }
     }
 

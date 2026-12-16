@@ -6,6 +6,7 @@ import {
   DEVICE_ID_RE, b64url, deviceIdFor, domainSeparated, ed25519Verify, hmacSign, hmacVerify, randomBytes, unb64url, utf8,
 } from "./crypto";
 import { consumeChallenge, getDevice, upsertDevice } from "./db";
+import { isTestDevice } from "./analytics";
 import { RULES, rateLimit } from "./ratelimit";
 
 export const CHALLENGE_TTL_MS = 2 * 60 * 1000;
@@ -50,7 +51,8 @@ export interface TokenRequest {
 /** Filled by issueToken for telemetry: whether this was a first registration. */
 export interface TokenInfo { deviceId?: string; isNew?: boolean; platform?: string; appVersion?: string }
 
-export async function issueToken(env: Env, req: TokenRequest, now = Date.now(), ip = "unknown", info: TokenInfo = {}) {
+/** `asn` is the caller's network (request.cf.asn), for isTestDevice. */
+export async function issueToken(env: Env, req: TokenRequest, now = Date.now(), ip = "unknown", info: TokenInfo = {}, asn: number | null = null) {
   const challenge = str(req.challenge, "challenge", 200);
   const ch = await checkChallenge(env, challenge, now);
   let ed: Uint8Array, x: Uint8Array, sig: Uint8Array;
@@ -77,7 +79,8 @@ export async function issueToken(env: Env, req: TokenRequest, now = Date.now(), 
   info.appVersion = appVersion;
   info.isNew = !(await getDevice(env.DB, deviceId));
   if (info.isNew) await rateLimit(env, RULES.registerPerIp, ip, now);
-  await upsertDevice(env.DB, { id: deviceId, ed25519: b64url(ed), x25519: b64url(x), name, platform, appVersion, now });
+  const testDevice = isTestDevice({ name, appVersion, isNew: info.isNew, asn });
+  await upsertDevice(env.DB, { id: deviceId, ed25519: b64url(ed), x25519: b64url(x), name, platform, appVersion, now, testDevice });
   const exp = now + TOKEN_TTL_MS;
   const payload = b64url(utf8(JSON.stringify({ d: deviceId, e: exp })));
   const mac = await hmacSign(secret(env), `token|${payload}`);

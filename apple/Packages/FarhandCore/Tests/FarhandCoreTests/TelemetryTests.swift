@@ -538,7 +538,11 @@ final class AppVersionTests: XCTestCase {
         let info: [String: Any] = ["CFBundleIdentifier": "ai.pmnotes.farhand.ios", "CFBundleShortVersionString": "0.1.17", "CFBundlePackageType": "BNDL"]
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: dir.appendingPathComponent("Contents/Info.plist"))
         let bundle = try XCTUnwrap(Bundle(url: dir))
-        XCTAssertEqual(AppVersion.forBundle(bundle, debugBuild: false), "0.1.17")
-        XCTAssertEqual(AppVersion.forBundle(bundle, debugBuild: true), "dev")
+        XCTAssertEqual(AppVersion.forBundle(bundle, debugBuild: false, environment: .device), "0.1.17")
+        XCTAssertEqual(AppVersion.forBundle(bundle, debugBuild: true, environment: .device), "dev")
+        // A published build on the Simulator or in a virtual Mac (store shots, the test VM).
+        XCTAssertEqual(AppVersion.forBundle(bundle, debugBuild: false, environment: .simulator), "sim")
+        XCTAssertEqual(AppVersion.forBundle(bundle, debugBuild: false, environment: .virtualMachine), "vm")
+        XCTAssertEqual(AppVersion.forBundle(bundle, debugBuild: true, environment: .simulator), "dev")
     }
 }

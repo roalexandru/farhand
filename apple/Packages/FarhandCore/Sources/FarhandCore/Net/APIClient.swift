@@ -3,8 +3,8 @@ import Foundation
 
 /// The version a device reports to the Worker when it registers or pairs.
 public enum AppVersion {
-    /// The app's marketing version; "test" outside a Farhand app bundle (`swift test`, xctest)
-    /// and "dev" in a Debug build, so neither counts as a user: the Worker leaves both out
+    /// The app's marketing version; "test" outside a Farhand app bundle (`swift test`, xctest),
+    /// "dev" in a Debug build, "sim" in the Simulator and "vm" in a virtual Mac, so none counts as a user: the Worker leaves both out
     /// of product analytics, like any version that was never published, and files their
     /// telemetry under its dev channel.
     public static var current: String { forBundle(.main) }
@@ -19,10 +19,31 @@ public enum AppVersion {
         #endif
     }()
 
-    static func forBundle(_ bundle: Bundle, debugBuild: Bool = isDebugBuild) -> String {
+    /// Where a Release build runs when it isn't a person's device: the iOS Simulator ("sim")
+    /// or a virtual Mac ("vm", such as the test VM). Published builds run there for store
+    /// screenshots and end-to-end tests, and their version alone would count them as users.
+    public enum Environment: Sendable { case device, simulator, virtualMachine }
+
+    public static let environment: Environment = {
+        #if targetEnvironment(simulator)
+        return .simulator
+        #elseif os(macOS)
+        var present: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("kern.hv_vmm_present", &present, &size, nil, 0) == 0 && present == 1 ? .virtualMachine : .device
+        #else
+        return .device
+        #endif
+    }()
+
+    static func forBundle(_ bundle: Bundle, debugBuild: Bool = isDebugBuild, environment: Environment = environment) -> String {
         guard bundle.bundleIdentifier?.hasPrefix("ai.pmnotes.farhand.") == true else { return "test" }
         if debugBuild { return "dev" }
-        return bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        switch environment {
+        case .simulator: return "sim"
+        case .virtualMachine: return "vm"
+        case .device: return bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        }
     }
 }
 

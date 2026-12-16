@@ -133,7 +133,7 @@ export async function aidFor(env: Env, deviceId: string): Promise<string | null>
 const CTX_TTL_MS = 60_000;
 const ctxCache = new Map<string, { at: number; ctx: ProductCtx | null }>();
 
-interface CtxRow { platform: string; app_version: string; os: string; telemetry_opt_out: number }
+interface CtxRow { platform: string; app_version: string; os: string; telemetry_opt_out: number; test_device: number }
 
 /** The device's analytics context, or null if unknown device / no salt. Cached ~60 s per isolate. */
 export async function productCtx(env: Env, deviceId: string, now = Date.now()): Promise<ProductCtx | null> {
@@ -142,10 +142,10 @@ export async function productCtx(env: Env, deviceId: string, now = Date.now()): 
   const aid = await aidFor(env, deviceId);
   let ctx: ProductCtx | null = null;
   if (aid) {
-    const row = await env.DB.prepare(`SELECT platform, app_version, os, telemetry_opt_out FROM devices WHERE id = ?1`)
+    const row = await env.DB.prepare(`SELECT platform, app_version, os, telemetry_opt_out, test_device FROM devices WHERE id = ?1`)
       .bind(deviceId).first<CtxRow>();
     if (row) {
-      const test = !(await isUserBuild(env, row.app_version, now));
+      const test = !!row.test_device || !(await isUserBuild(env, row.app_version, now));
       ctx = { aid, optOut: !!row.telemetry_opt_out || test, test, platform: platformName(row.platform), version: row.app_version, os: row.os };
     }
   }
@@ -155,9 +155,50 @@ export async function productCtx(env: Env, deviceId: string, now = Date.now()): 
 }
 
 /** Test runs (`swift test`, xctest) register with app_version "test", Debug builds with
- * "dev" (AppVersion.swift). */
+ * "dev", and from 0.1.20 a release build on a simulator "sim", on an Android emulator "emu",
+ * in a virtual Mac "vm" (AppVersion.swift, Android AppVersion.kt). */
+export const TEST_VERSIONS: readonly string[] = ["test", "dev", "sim", "emu", "vm"];
 export function isTestVersion(v: string): boolean {
-  return v === "test" || v === "dev";
+  return TEST_VERSIONS.includes(v);
+}
+
+/** Device names that simulators and emulators report (older apps sent no "sim"/"emu"). */
+const EMULATOR_NAME_RE = /^(sdk_g?phone|Android SDK built for|generic_)|\(emulator\)|Simulator/i;
+/** Apple's own networks: a first registration from them is App Review, not a user. */
+export const APPLE_ASNS: ReadonlySet<number> = new Set([714, 6185]);
+
+/**
+ * A device whose telemetry never counts as a user's (devices.test_device, sticky once set):
+ * a test-run or Debug version, a simulator, emulator or VM, or a first registration from
+ * Apple's network (App Review installs the published build, so its version passes isUserBuild).
+ */
+export function isTestDevice(d: { name: string; appVersion: string; isNew?: boolean; asn?: number | null }): boolean {
+  if (isTestVersion(d.appVersion) || EMULATOR_NAME_RE.test(d.name)) return true;
+  return !!d.isNew && d.asn != null && APPLE_ASNS.has(d.asn);
+}
+
+/**
+ * Removes the activity rows (device_days) of devices marked as test devices, which keep their
+ * rows from before the mark (migration 0006, or a device later seen as one). device_days is
+ * keyed by the salted aid, so it's done here rather than in SQL. Hourly, from the cron.
+ */
+export async function purgeTestDeviceDays(env: Env, now = Date.now()): Promise<number> {
+  const since = now - 40 * 24 * 3600 * 1000;
+  const ids = (await env.DB.prepare(`SELECT id FROM devices WHERE test_device = 1 AND last_seen_at > ?1`)
+    .bind(since).all<{ id: string }>()).results;
+  const aids: string[] = [];
+  for (const { id } of ids) {
+    const aid = await aidFor(env, id);
+    if (aid) aids.push(aid);
+  }
+  let removed = 0;
+  for (let i = 0; i < aids.length; i += 50) {
+    const chunk = aids.slice(i, i + 50);
+    const r = await env.DB.prepare(`DELETE FROM device_days WHERE aid IN (${chunk.map((_, j) => `?${j + 1}`).join(",")})`)
+      .bind(...chunk).run();
+    removed += r.meta.changes ?? 0;
+  }
+  return removed;
 }
 
 /**
