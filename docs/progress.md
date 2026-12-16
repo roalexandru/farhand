@@ -3,6 +3,15 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Release 0.1.21: Mac, iPhone, Android (2026-12-16) ✅ published
+
+- **From c0bbab8**, build 128, the same version on every platform (Android was at 0.1.20, the Apple apps at 0.1.19).
+- **Mac:** `release-mac.sh` published ZIP, DMG, `releases.json` and the signed appcast; `/downloads/latest.dmg` redirects to `Farhand-0.1.21.dmg`, the appcast lists 0.1.21.
+- **iPhone:** `release-ios.sh` uploaded 0.1.21 (128) to TestFlight (Internal). Not submitted for review: the build already in App Review stays as it is. The usual WebRTC dSYM warning.
+- **Android:** `release-android.sh` published `Farhand-0.1.21-128.apk` and `android.json` (latest 0.1.21); installed copies update themselves.
+- **In it:** the apps report "sim", "emu" and "vm" on simulators, emulators and virtual Macs, so test runs stay out of the numbers. The Worker (deployed earlier today, 5cc451c9) needed no new deploy.
+- **Before it:** `scripts/test-all.sh` passed on c0bbab8. No VM suite or UX tour this time.
+
 ## Telemetry: simulators, emulators, VMs and App Review no longer count as users (2026-12-16)
 
 - **Found on the dashboard:** "Android 0.1.20: 5 devices" were all the Android emulator (`sdk_gphone64_arm64`) running the published APK; two "iPhone 0.1.19" devices registered from AS714 (Apple: App Review); "6 active Macs" was 3 Macs counted under both 0.1.18 and 0.1.19 after updating; "29 new devices" counted Debug, Simulator and store-screenshot runs. Only the version was checked (`isUserBuild`), and a published build on a test device passes that.
