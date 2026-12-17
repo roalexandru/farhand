@@ -2,6 +2,8 @@
 # Builds, checks and (with PUBLISH=1) publishes the Android app on farhand.pmnotes.ai (docs/android.md):
 #   VERSION=0.1.20 scripts/release-android.sh            # build + check only
 #   VERSION=0.1.20 PUBLISH=1 scripts/release-android.sh  # also upload to R2 (APK first, then android.json)
+# Every run also builds the Google Play bundle (build type `play`: no self-updater), Farhand-<version>-<build>-play.aab
+# in the same output folder, signed with the same key; it is uploaded to Play Console separately (docs/android.md).
 # Run from a clean, pushed main with the same VERSION as the Apple releases. The build number is the commit count.
 # 🔑 Needs the signing key (docs/setup.md, Android): /Volumes/BotDisk/Android/keys/release.properties (storeFile,
 #    keyAlias) and its password in the login keychain (service farhand-android-signing), and for PUBLISH=1 the
@@ -52,7 +54,7 @@ PY
 
 step "Build"
 [ -f "$ROOT/android/local.properties" ] || echo "sdk.dir=$ANDROID_HOME" > "$ROOT/android/local.properties"
-(cd "$ROOT/android" && ./gradlew --no-daemon -Pfarhand.versionName="$VERSION" -Pfarhand.versionCode="$BUILD" :core:test :app:assembleRelease)
+(cd "$ROOT/android" && ./gradlew --no-daemon -Pfarhand.versionName="$VERSION" -Pfarhand.versionCode="$BUILD" :core:test :app:assembleRelease :app:bundlePlay)
 SRC="$ROOT/android/app/build/outputs/apk/release/app-release.apk"
 [ -f "$SRC" ] || die "no APK at $SRC"
 APK="$OUT/Farhand-$VERSION-$BUILD.apk"
@@ -76,6 +78,19 @@ grep -q "package: name='ai.pmnotes.farhand.android' versionCode='$BUILD' version
   || die "APK has the wrong package, versionCode or versionName"
 grep -q "application-debuggable" <<<"$BADGING" && die "APK is debuggable"
 echo "signed by $CERT"
+
+step "Check the Play bundle"
+AAB_SRC="$ROOT/android/app/build/outputs/bundle/play/app-play.aab"
+[ -f "$AAB_SRC" ] || die "no Play bundle at $AAB_SRC"
+AAB="$OUT/Farhand-$VERSION-$BUILD-play.aab"
+cp "$AAB_SRC" "$AAB"
+jarsigner -verify "$AAB" >/dev/null || die "Play bundle signature does not verify"
+AAB_CERT=$(keytool -printcert -jarfile "$AAB" | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':' | tr 'A-F' 'a-f')
+[ "$AAB_CERT" = "$CERT" ] || die "Play bundle is signed by $AAB_CERT, not $CERT"
+MANIFEST=$(unzip -p "$AAB" base/manifest/AndroidManifest.xml | LC_ALL=C tr -c '[:print:]' '\n')
+grep -q "REQUEST_INSTALL_PACKAGES" <<<"$MANIFEST" && die "Play bundle still asks for REQUEST_INSTALL_PACKAGES"
+grep -q "InstallResultReceiver" <<<"$MANIFEST" && die "Play bundle still has the self-updater's receiver"
+echo "Play bundle: $AAB"
 
 step "Release list"
 BYTES=$(stat -f %z "$APK" 2>/dev/null || stat -c %s "$APK")
@@ -118,3 +133,4 @@ else
   echo "Publish with PUBLISH=1."
 fi
 echo "Release ready: $APK"
+echo "Play bundle:   $AAB (upload in Play Console, or with the Play Developer API)"
