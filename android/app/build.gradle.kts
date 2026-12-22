@@ -46,6 +46,14 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // Google Play: the release build without the website's self-updater (Play updates the app, and its policy
+        // doesn't allow REQUEST_INSTALL_PACKAGES for this). src/play/AndroidManifest.xml drops the permissions and
+        // the installer receiver. `./gradlew :app:bundlePlay` (scripts/release-android.sh PLAY=1).
+        create("play") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            buildConfigField("boolean", "SELF_UPDATE", "false")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
