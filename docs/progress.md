@@ -3,6 +3,16 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Android submitted to Google Play (2026-12-22) ⏳ in review
+
+- **Sent to Google for review:** app "Farhand: Remote for Mac" (`ai.pmnotes.farhand.android`), production track, 178 countries, **0.1.21 build 132**. Managed publishing is off, so it goes live when Google approves it.
+- **Bundle:** the `play` build type (no self-updater, no install permission; `scripts/release-android.sh` builds it), `Farhand-0.1.21-132-play.aab`, SHA-256 `6204753e6125d3c6019c7927126eb2d71e67c0bfd1c79be97417aa4fa8cd02d1`.
+- **Signing:** Play App Signing with the same key as the website APK, exported with Google's PEPK tool. Play shows the certificate `32:85:3F:…:3F:47`, which is `android/signing-cert.sha256`, so website and Play installs update each other.
+- **Launcher icon:** the real Farhand mark (the teal hand in a ring) as an adaptive icon with a monochrome layer, replacing the placeholder (`scripts/make-android-icons.swift`).
+- **Listing:** content rating Everyone / PEGI 3, target audience 18+, icon, feature graphic and phone, 7-inch and 10-inch tablet screenshots (made-up data).
+- **Evidence:** `scripts/test-all.sh` passed with zero warnings on bab46a4 (189 Worker tests, all Swift suites, both Apple apps, the Android build); the bundle's signature and certificate were checked and its manifest has neither `REQUEST_INSTALL_PACKAGES` nor the updater's receiver; the launcher icon was looked at on the emulator.
+- **Open:** Google's review result.
+
 ## Release 0.1.21: Mac, iPhone, Android (2026-12-16) ✅ published
 
 - **From c0bbab8**, build 128, the same version on every platform (Android was at 0.1.20, the Apple apps at 0.1.19).
