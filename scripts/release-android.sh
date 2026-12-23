@@ -34,6 +34,11 @@ if [ "${ALLOW_DIRTY:-}" != 1 ]; then
   [ "$(git -C "$ROOT" rev-parse HEAD)" = "$(git -C "$ROOT" rev-parse origin/main)" ] || die "HEAD is not origin/main"
 fi
 BUILD=$(git -C "$ROOT" rev-list --count HEAD)
+# Play never accepts a versionCode at or below one it has seen, and it can't be undone. android/play-version-code
+# records the highest code ever uploaded to Play; raise it by hand (and commit) after each Play upload.
+PLAY_HIGHEST=$(tr -d ' \n' <"$ROOT/android/play-version-code" 2>/dev/null || true)
+[[ "$PLAY_HIGHEST" =~ ^[0-9]+$ ]] || die "android/play-version-code is missing or not a number"
+[ "$BUILD" -gt "$PLAY_HIGHEST" ] || die "build $BUILD is not greater than the highest Play versionCode ($PLAY_HIGHEST, android/play-version-code): Play would refuse the bundle"
 OUT="$ROOT/android/build/release/$VERSION-$BUILD"
 mkdir -p "$OUT"
 LIVE="$OUT/android.live.json"

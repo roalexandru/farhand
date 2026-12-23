@@ -104,3 +104,8 @@ The app ships from the website, like the Mac DMG, not from Google Play (Play nee
 - Account (2026-12-17): the restored 2021 account needs identity, phone and trader
   status verification before it can create apps. Created before 2023-11-13, so the 12-tester closed test shouldn't apply.
 - Store listing and Data safety form: drafted from the iOS listing (`docs/app-store.md`).
+
+
+## Play versionCode guard
+
+`android/play-version-code` holds the highest versionCode ever uploaded to Google Play (132 at 0.1.21). `scripts/release-android.sh` refuses a build whose number (the commit count) is not greater. Raise it and commit after each Play upload.

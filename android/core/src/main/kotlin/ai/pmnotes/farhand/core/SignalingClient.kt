@@ -55,6 +55,9 @@ class SignalingClient(
     companion object {
         const val FLOOD_CLOSE_CODE = 4008
         const val MAX_BUFFERED = 64
+        const val PING_INTERVAL_MS = 20_000L
+        /** No frame and no "pong" for this long: the socket is dead without telling us (a NAT dropped it, Wi-Fi to mobile). */
+        const val PONG_DEADLINE_MS = 50_000L
         fun reconnectDelayMs(attempt: Int, minMs: Long = 0): Long = maxOf(minMs, min(15_000L, 500L shl min(attempt, 5)))
     }
 
@@ -65,6 +68,7 @@ class SignalingClient(
     private var generation = 0
     private var pingJob: Job? = null
     private val buffered = ArrayDeque<ByteArray>()
+    @Volatile private var lastReceivedAt = 0L
 
     @Volatile override var state: SignalingState = SignalingState.Idle
         private set
@@ -167,6 +171,7 @@ class SignalingClient(
             .newWebSocket(request, object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
                     if (isStale(gen)) return
+                    lastReceivedAt = System.nanoTime() / 1_000_000
                     val frame = try { Signaling.SignalingFrame.parseFrom(bytes.toByteArray()) } catch (_: Exception) { return }
                     when (frame.kindCase) {
                         Signaling.SignalingFrame.KindCase.WELCOME -> {
@@ -176,7 +181,7 @@ class SignalingClient(
                                 flush = buffered.toList().also { buffered.clear() }
                             }
                             set(SignalingState.Connected(frame.welcome.role))
-                            startPing(gen)
+                            startPing(gen, webSocket)
                             flush.forEach { webSocket.send(it.toByteString()) }
                         }
                         Signaling.SignalingFrame.KindCase.KICK -> {
@@ -192,7 +197,15 @@ class SignalingClient(
                     listener?.onFrame(frame)
                 }
 
-                override fun onMessage(webSocket: WebSocket, text: String) { /* "pong" */ }
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (!isStale(gen)) lastReceivedAt = System.nanoTime() / 1_000_000 // "pong"
+                }
+
+                /** The server started the close (a deploy, an idle room): finish it, or onClosed never comes and we sit dead. */
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(code.takeIf { it in 1000..4999 && it != 1005 && it != 1006 } ?: 1000, null)
+                    if (!isStale(gen) && state !is SignalingState.Rejected) retry(gen, attempt + 1, if (code == FLOOD_CLOSE_CODE) 5_000 else 0)
+                }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     if (!isStale(gen) && state !is SignalingState.Rejected) retry(gen, attempt + 1, if (code == FLOOD_CLOSE_CODE) 5_000 else 0)
@@ -220,11 +233,20 @@ class SignalingClient(
         connect(attempt, minMs)
     }
 
-    private fun startPing(gen: Int) {
+    private fun startPing(gen: Int, ws: WebSocket) {
         pingJob?.cancel()
+        lastReceivedAt = System.nanoTime() / 1_000_000
         pingJob = scope.launch {
             while (isActive && !isStale(gen)) {
-                delay(20_000)
+                delay(PING_INTERVAL_MS)
+                if (isStale(gen)) break
+                val silentFor = System.nanoTime() / 1_000_000 - lastReceivedAt
+                if (silentFor > PONG_DEADLINE_MS) {
+                    // Nothing came back to our pings: drop the socket and reconnect.
+                    retry(gen, 1, 0)
+                    ws.cancel()
+                    break
+                }
                 synchronized(lock) { socket }?.send("ping")
             }
         }

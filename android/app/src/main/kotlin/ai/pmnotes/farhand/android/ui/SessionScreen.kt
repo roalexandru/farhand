@@ -172,6 +172,13 @@ fun SessionScreen(hostId: String, onClose: () -> Unit) {
             ConnectGate.authenticate(activity, "Save the Mac's password") { ok -> if (ok) saved.save(hostId, pw) }
         }
     }
+    // A try that didn't unlock the Mac (typo) must not be kept, or the next real unlock would save it.
+    LaunchedEffect(pendingSave) {
+        if (pendingSave != null) {
+            kotlinx.coroutines.delay(6000)
+            if (model.hostStatus.screenLocked) pendingSave = null
+        }
+    }
     fun unlockTapped() {
         if (saved.has(hostId)) {
             ConnectGate.authenticate(activity, "Unlock ${displayName(fh, hostId)}") { ok ->

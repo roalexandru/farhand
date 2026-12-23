@@ -72,7 +72,12 @@ fun SettingsScreen(onBack: () -> Unit) {
                 s.useHevc, s::updateUseHevc)
 
             Section("Privacy")
-            Toggle("Require unlock to connect", "Ask for your fingerprint, face or screen lock before connecting.", s.requireBiometric, s::updateRequireBiometric)
+            val act = ctx as androidx.fragment.app.FragmentActivity
+            val canGate = ConnectGate.available(act)
+            ToggleRow("Require unlock to connect",
+                if (canGate || s.requireBiometric) "Ask for your fingerprint, face or screen lock before connecting."
+                else "Set a screen lock or fingerprint in Android Settings to use this.",
+                s.requireBiometric, canGate || s.requireBiometric, s::updateRequireBiometric)
             Toggle("Mac previews", "Show a blurred picture of each Mac's screen from your last session on its card.", s.showPreviews) { on ->
                 s.updateShowPreviews(on)
                 if (!on) fh.snapshots.removeAll()
@@ -130,11 +135,14 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun Toggle(title: String, detail: String, value: Boolean, set: (Boolean) -> Unit) {
+private fun Toggle(title: String, detail: String, value: Boolean, set: (Boolean) -> Unit) = ToggleRow(title, detail, value, true, set)
+
+@Composable
+private fun ToggleRow(title: String, detail: String, value: Boolean, enabled: Boolean, set: (Boolean) -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = { Text(detail) },
-        trailingContent = { Switch(checked = value, onCheckedChange = set) },
-        modifier = Modifier.clickable { set(!value) },
+        trailingContent = { Switch(checked = value, onCheckedChange = set, enabled = enabled) },
+        modifier = Modifier.clickable(enabled = enabled) { set(!value) },
     )
 }
