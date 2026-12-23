@@ -60,7 +60,7 @@ The Worker serves `farhand.pmnotes.ai/api/*`, `/pair*` (the QR landing page) and
 
    Without TURN, `/ice` returns STUN only. LAN and most NATs still connect, but nothing can relay.
 
-   TURN credentials go only to devices with at least one active pairing (as host or client); a freshly registered or fully revoked device gets STUN only. Credentials last 10 minutes by default. To change that, set `"TURN_TTL_SECONDS"` under `vars` in `wrangler.jsonc` (clamped to 60–3600). If long relayed sessions drop when the credential expires, raise it. Also set a billing alert on the Realtime product in the dashboard.
+   TURN credentials go only to devices with at least one active pairing (as host or client); a freshly registered or fully revoked device gets STUN only. Credentials last 6 hours by default (clients fetch them once per session and never refresh them, so a shorter life drops long relayed sessions). To change that, set `"TURN_TTL_SECONDS"` under `vars` in `wrangler.jsonc` (clamped to 60–86400). Also set a billing alert on the Realtime product in the dashboard.
 
    To check relay end to end against the deployed Worker:
 

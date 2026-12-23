@@ -101,6 +101,6 @@ The app ships from the website, like the Mac DMG, not from Google Play (Play nee
   `SELF_UPDATE=false`, and `src/play/AndroidManifest.xml` removes `REQUEST_INSTALL_PACKAGES`,
   `UPDATE_PACKAGES_WITHOUT_USER_ACTION` and the installer receiver, which Play's policy wouldn't accept), signed with the
   same key and checked for those. Upload it in Play Console.
-- Account (2026-12-17): the restored 2021 account (id 5231192567285867017, personal) needs identity, phone and trader
+- Account (2026-12-17): the restored 2021 account needs identity, phone and trader
   status verification before it can create apps. Created before 2023-11-13, so the 12-tester closed test shouldn't apply.
 - Store listing and Data safety form: drafted from the iOS listing (`docs/app-store.md`).

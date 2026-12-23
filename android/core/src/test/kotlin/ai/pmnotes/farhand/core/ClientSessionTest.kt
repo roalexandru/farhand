@@ -149,6 +149,23 @@ class TerminalBufferTest {
         assertEquals("é😀", t.screenText()[0])
         assertEquals("\u001B[1;3R", got)
     }
+
+    @Test fun leavingAltScreenAfterTheScreenGrewKeepsTheBufferDrawable() {
+        val t = ai.pmnotes.farhand.core.terminal.TerminalBuffer(10, 3)
+        feed(t, "a\r\nb\r\nc\u001B[3;3H\u001B[?1049h")
+        t.resize(20, 10)
+        feed(t, "\u001B[?1049l")
+        for (y in 0 until t.scrollbackSize() + 10) t.line(y)
+        feed(t, "\u001B[10;20Hz")
+        assertEquals("a", t.screenText()[0])
+    }
+
+    @Test fun invalidUtf8NeverThrows() {
+        val t = ai.pmnotes.farhand.core.terminal.TerminalBuffer(10, 3)
+        t.feed(byteArrayOf(0xF7.toByte(), 0xBF.toByte(), 0xBF.toByte(), 0xBF.toByte(), 0xED.toByte(), 0xA0.toByte(), 0x80.toByte(), 'x'.code.toByte()))
+        t.text()
+        assertTrue(t.screenText()[0].endsWith("x"))
+    }
 }
 
 class TouchAndIceTest {

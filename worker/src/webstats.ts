@@ -4,6 +4,7 @@
 // Anyone can send these requests, so every part of a counter key comes from a closed set.
 import { bumpCounters, counter, type ReqMeta } from "./analytics";
 import type { Env } from "./env";
+import { readBounded } from "./http";
 
 const PAGES = new Set(["/", "/mac/", "/ios/", "/android/", "/support/", "/privacy/", "/releases/"]);
 /** Buttons and links worth counting. */
@@ -45,8 +46,8 @@ export function deviceClass(ua: string): string {
 
 /** POST /api/v1/web/hit {p: "/path", r: "referrer URL", e?: "event"} → 204. */
 export async function handleWebHit(env: Env, req: Request, meta: ReqMeta): Promise<Response> {
-  const text = await req.text();
-  if (text.length > 1024) return new Response(null, { status: 204 });
+  let text: string;
+  try { text = new TextDecoder().decode(await readBounded(req, 1024)); } catch { return new Response(null, { status: 204 }); }
   let b: { p?: unknown; r?: unknown; e?: unknown } = {};
   try { b = JSON.parse(text) as typeof b; } catch { return new Response(null, { status: 204 }); }
   const device = deviceClass(req.headers.get("User-Agent") ?? "");

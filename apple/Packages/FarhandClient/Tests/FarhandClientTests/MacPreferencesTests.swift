@@ -21,11 +21,11 @@ final class MacPreferencesTests: XCTestCase {
     }
 
     func testRowsShowTheChosenNameAndKeepTheMacsOwn() {
-        let peer = TrustedPeer(deviceID: "abc", ed25519: Data(count: 32), x25519: Data(count: 32), name: "ALEXANDRU-ROMAN-CQL02F", platform: 1)
+        let peer = TrustedPeer(deviceID: "abc", ed25519: Data(count: 32), x25519: Data(count: 32), name: "OFFICE-MAC-01", platform: 1)
         MacPreferences.setName("Work MacBook", macName: peer.name, hostID: "abc", defaults: defaults)
         let rows = ClientDirectory.named([ClientDirectory.HostRow(peer: peer)], defaults: defaults)
         XCTAssertEqual(rows[0].peer.name, "Work MacBook")
-        XCTAssertEqual(rows[0].macName, "ALEXANDRU-ROMAN-CQL02F")
+        XCTAssertEqual(rows[0].macName, "OFFICE-MAC-01")
     }
 
     func testQualityAndForget() {

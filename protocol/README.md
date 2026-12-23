@@ -66,7 +66,7 @@ JSON over HTTPS. Errors are `{ "error": "<code>", "message": "..." }` with an HT
 
 `signature` in `/auth/token` is `Ed25519(device, "farhand/v1/auth" || 0x00 || utf8(challenge))` (vector: `auth.json`). Tokens last 1 hour. Re-authenticate when you get a 401. Browsers can't set headers on WebSockets, so for `/ws` they send the subprotocols `["farhand.v1", "bearer.<token>"]`.
 
-`GET /ice` returns `stun:stun.cloudflare.com:3478` plus, **only for a device that holds at least one active pairing** (as host or client), short-lived Cloudflare TURN credentials. An unpaired or fully revoked device gets STUN only. TURN credentials are also capped per client IP (60/hour); past the cap the answer is STUN only, not an error. `ttl_seconds` defaults to 600 (10 minutes). When `force_relay` is true, both peers must set `iceTransportPolicy = "relay"`.
+`GET /ice` returns `stun:stun.cloudflare.com:3478` plus, **only for a device that holds at least one active pairing** (as host or client), short-lived Cloudflare TURN credentials. An unpaired or fully revoked device gets STUN only. TURN credentials are also capped per client IP (60/hour); past the cap the answer is STUN only, not an error. `ttl_seconds` defaults to 21600 (6 hours); clients fetch it once per session and don't refresh it. When `force_relay` is true, both peers must set `iceTransportPolicy = "relay"`.
 
 **Challenges are single-use.** Each `challenge` can be redeemed once. A reuse returns 401 `challenge_used`: fetch a new challenge and sign that. A request rejected for another reason does not use up its challenge.
 
