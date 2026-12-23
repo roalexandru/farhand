@@ -51,8 +51,8 @@ final class PortMappingWireTests: XCTestCase {
     }
 
     func testSOAPValuesAndFaults() {
-        let ok = "<s:Envelope><s:Body><u:GetExternalIPAddressResponse><NewExternalIPAddress>82.76.116.165</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>"
-        XCTAssertEqual(UPnPIGD.value("NewExternalIPAddress", in: ok), "82.76.116.165")
+        let ok = "<s:Envelope><s:Body><u:GetExternalIPAddressResponse><NewExternalIPAddress>203.0.113.165</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>"
+        XCTAssertEqual(UPnPIGD.value("NewExternalIPAddress", in: ok), "203.0.113.165")
         let fault = "<s:Fault><detail><UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>718</errorCode></UPnPError></detail></s:Fault>"
         XCTAssertEqual(UPnPIGD.errorCode(in: fault), 718)
         let call = UPnPIGD.addPortMapping(service: "urn:schemas-upnp-org:service:WANIPConnection:1", externalPort: 50000, internalPort: 50000, client: "192.168.50.129", lease: 3600)

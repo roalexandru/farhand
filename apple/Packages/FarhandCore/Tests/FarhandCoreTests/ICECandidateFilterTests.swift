@@ -10,7 +10,7 @@ final class ICECandidateFilterTests: XCTestCase {
             "candidate:1467250027 1 udp 2122260223 192.168.50.129 52814 typ host generation 0 ufrag abcd network-id 1",
             "candidate:2 1 udp 2122262783 2a02:2f0b:430c::5 52815 typ host generation 0",
             "candidate:3 1 tcp 1518280447 192.168.50.129 9 typ host tcptype active generation 0",
-            "candidate:4 1 udp 1686052607 82.76.116.165 52814 typ srflx raddr 192.168.50.129 rport 52814 generation 0",
+            "candidate:4 1 udp 1686052607 203.0.113.165 52814 typ srflx raddr 192.168.50.129 rport 52814 generation 0",
             "candidate:5 1 udp 41885695 104.30.150.12 61234 typ relay raddr 0.0.0.0 rport 0 generation 0",
             "candidate:6 1 udp 2122194687 fe80::1c2a:3bff:fe4d:5e6f 50000 typ host generation 0",
             "candidate:7 1 udp 2122260223 10.0.0.7 50001 typ host",

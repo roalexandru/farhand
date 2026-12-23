@@ -82,6 +82,14 @@ class TerminalBuffer(cols: Int = 80, rows: Int = 24, private val maxScrollback: 
         cursorY = (cursorY - drop).coerceIn(0, r - 1); cursorX = cursorX.coerceIn(0, c - 1)
         top = 0; bottom = r - 1; wrapPending = false
         alt?.let { alt = blankScreen(c, r) }
+        // The main screen saved while a full-screen program runs must follow the new size too, or
+        // leaving that program would restore a screen of the old size (and crash on drawing).
+        savedMain?.let { old ->
+            val m = blankScreen(c, r)
+            for (y in 0 until minOf(r, old.size)) for (x in 0 until minOf(c, old[y].size)) m[y][x] = old[y][x]
+            savedMain = m
+        }
+        savedX = savedX.coerceIn(0, c - 1); savedY = savedY.coerceIn(0, r - 1)
         version++
     }
 
@@ -107,7 +115,7 @@ class TerminalBuffer(cols: Int = 80, rows: Int = 24, private val maxScrollback: 
 
     private fun ground(b: Int) {
         if (utfLeft > 0) {
-            if (b and 0xC0 == 0x80) { utf = (utf shl 6) or (b and 0x3F); if (--utfLeft == 0) put(utf) } else { utfLeft = 0; ground(b) }
+            if (b and 0xC0 == 0x80) { utf = (utf shl 6) or (b and 0x3F); if (--utfLeft == 0) put(validScalar(utf)) } else { utfLeft = 0; ground(b) }
             return
         }
         when {
@@ -124,6 +132,9 @@ class TerminalBuffer(cols: Int = 80, rows: Int = 24, private val maxScrollback: 
             b and 0xF8 == 0xF0 -> { utf = b and 0x07; utfLeft = 3 }
         }
     }
+
+    /** Output is untrusted: anything that isn't a Unicode scalar value (too big, or a surrogate) becomes U+FFFD. */
+    private fun validScalar(cp: Int) = if (cp > 0x10FFFF || cp in 0xD800..0xDFFF) 0xFFFD else cp
 
     private fun put(cp: Int) {
         if (wrapPending) { cursorX = 0; lineFeed(); wrapPending = false }
@@ -229,7 +240,7 @@ class TerminalBuffer(cols: Int = 80, rows: Int = 24, private val maxScrollback: 
             25 -> cursorVisible = on
             2004 -> bracketedPaste = on
             47, 1047, 1049 -> if (on && alt == null) { savedMain = screen; alt = blankScreen(cols, rows); screen = alt!!; savedX = cursorX; savedY = cursorY }
-                else if (!on && alt != null) { screen = savedMain ?: blankScreen(cols, rows); alt = null; savedMain = null; cursorX = savedX; cursorY = savedY; top = 0; bottom = rows - 1 }
+                else if (!on && alt != null) { screen = savedMain ?: blankScreen(cols, rows); alt = null; savedMain = null; cursorX = savedX.coerceIn(0, cols - 1); cursorY = savedY.coerceIn(0, rows - 1); top = 0; bottom = rows - 1 }
         }
     }
 

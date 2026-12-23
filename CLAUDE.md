@@ -101,7 +101,7 @@ docs/       plan.md (decisions), progress.md (log + MVP table), setup.md (deploy
 ## Commands
 
 ```bash
-scripts/test-all.sh            # everything: gitleaks secret scan, npm ci, protocol vectors (300), Worker typecheck + vitest, Swift packages,
+scripts/test-all.sh            # everything: gitleaks secret scan, npm ci, protocol vectors (318), Worker typecheck + vitest, Swift packages,
                                # Swift↔Worker end to end (wrangler dev), release self-test, both apps 0 warnings
 cd worker && npx vitest run    # Worker only
 swift test --package-path apple/Packages/FarhandCore   # likewise FarhandClient / FarhandHost

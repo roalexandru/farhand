@@ -49,7 +49,7 @@ describe("ICE servers", () => {
       const res = await getIce(d);
       expect(hasTurn(res)).toBe(true);
       expect(res.ttl_seconds).toBe(TURN_TTL_SECONDS);
-      expect(res.ttl_seconds).toBeLessThanOrEqual(600);
+      expect(res.ttl_seconds).toBeLessThanOrEqual(MAX_TURN_TTL_SECONDS);
     }
     expect((await api(`/pairings/${phone.id}`, { method: "DELETE" }, host.token)).status).toBe(200);
     expect(hasTurn(await getIce(phone))).toBe(false);

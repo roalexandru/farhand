@@ -1112,7 +1112,7 @@ public final class HostService: NSObject, @unchecked Sendable {
         pendingRemoteCandidates.removeAll()
         sessionOptions = offer.options
         sessionIsTerminalOnly = offer.options.terminalOnly
-        clientIsPhone = peer.platform == FHPlatform.ios.rawValue
+        clientIsPhone = peer.platform == FHPlatform.ios.rawValue || peer.platform == FHPlatform.android.rawValue
         sessionPhase = .connecting(peer: peer)
         quality = SessionQualityCollector(role: .host, peerPlatform: TelemetryPeerPlatform(fhPlatform: peer.platform),
                                           kind: offer.options.terminalOnly ? .terminal : .screen,

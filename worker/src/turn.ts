@@ -8,13 +8,16 @@ export interface IceServer {
 }
 
 /**
- * Default TURN credential lifetime (F-07): long enough to set up a session, short enough
- * that a leaked or scraped credential is worth little. `/ice` is fetched once per session.
+ * Default TURN credential lifetime. `/ice` is fetched once per session and the clients never
+ * refresh it, while a relayed session (or an ICE restart after a network change) keeps using the
+ * same credential. Cloudflare drops a relayed allocation whose credential has expired, so the
+ * lifetime must outlast a long session: 6 hours. Credentials are only minted for devices with an
+ * active pairing, and can't be used to reach anything but the relay.
  * Override with the TURN_TTL_SECONDS var, clamped to [MIN, MAX].
  */
-export const TURN_TTL_SECONDS = 10 * 60;
+export const TURN_TTL_SECONDS = 6 * 60 * 60;
 export const MIN_TURN_TTL_SECONDS = 60;
-export const MAX_TURN_TTL_SECONDS = 60 * 60;
+export const MAX_TURN_TTL_SECONDS = 24 * 60 * 60;
 export const CLOUDFLARE_STUN = "stun:stun.cloudflare.com:3478";
 
 export function turnTtl(env: Env): number {
