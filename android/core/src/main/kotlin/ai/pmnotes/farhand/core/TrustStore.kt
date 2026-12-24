@@ -32,6 +32,8 @@ class TrustStore(private val store: StringStore) {
     private val key = "trusted_hosts.v1"
     private val lock = Any()
     private var cache: List<TrustedHost>? = null
+    /** The stored list exists but couldn't be read: nothing is written over it, so it can still be recovered. */
+    private var unreadable = false
 
     fun all(): List<TrustedHost> = synchronized(lock) { load() }
 
@@ -51,7 +53,8 @@ class TrustStore(private val store: StringStore) {
 
     private fun load(): List<TrustedHost> {
         cache?.let { return it }
-        val raw = store.get(key) ?: return emptyList<TrustedHost>().also { cache = it }
+        val raw = try { store.get(key) } catch (_: Exception) { unreadable = true; return emptyList() }
+        if (raw == null) return emptyList<TrustedHost>().also { cache = it }
         val list = try {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull {
@@ -61,12 +64,14 @@ class TrustStore(private val store: StringStore) {
                 if (ed.size != 32 || x.size != 32 || DeviceId.from(ed) != o.getString("id")) return@mapNotNull null
                 TrustedHost(o.getString("id"), ed, x, o.optString("name", "Mac"), o.optString("api"), o.optLong("at"))
             }
-        } catch (_: Exception) { emptyList() }
+        } catch (_: Exception) { unreadable = true; return emptyList() }
         cache = list
+        unreadable = false
         return list
     }
 
     private fun save(list: List<TrustedHost>): Boolean {
+        if (unreadable) return false
         val arr = JSONArray()
         list.forEach {
             arr.put(JSONObject().put("id", it.deviceId).put("ed", it.ed25519.toBase64Url()).put("x", it.x25519.toBase64Url())

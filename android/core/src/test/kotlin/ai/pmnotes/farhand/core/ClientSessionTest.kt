@@ -27,7 +27,8 @@ private class FakeRoom(val host: DeviceIdentity, val clientId: String, val clien
         listener?.onFrame(Signaling.SignalingFrame.newBuilder().setWelcome(
             Signaling.Welcome.newBuilder().setRole(Signaling.Role.ROLE_CLIENT).setHostOnline(true)).build())
     }
-    override fun stop() {}
+    var stopped = false
+    override fun stop() { stopped = true }
     override fun reconnectNow() {}
     override fun sendPairing(toDeviceId: String, message: Pairing.PairingMessage) {}
 
@@ -88,6 +89,24 @@ class ClientSessionTest {
         link!!.events.onLinkState(LinkState.CONNECTED)
         waitFor("live") { s.phase == ClientPhase.Live }
         s.destroy()
+    }
+
+    @Test fun destroyRightAfterEndStillSendsTheEndAndClosesEverything() = runBlocking(Dispatchers.Default) {
+        val (me, mac) = ids()
+        val room = FakeRoom(mac, me.deviceId, me.ed25519Public)
+        var link: FakeLink? = null
+        val host = TrustedHost(mac.deviceId, mac.ed25519Public, mac.x25519Public, "Mac")
+        val s = ClientSession(host, me, room, { IceConfig(emptyList(), false) }, { _, ev -> FakeLink(ev).also { link = it } },
+            object : ClientSessionListener { override fun onPhase(phase: ClientPhase) {}; override fun onMessage(m: D.ChannelMessage) {} })
+        s.connect()
+        waitFor("answer") { link?.remoteSdp != null }
+        link!!.events.onLinkState(LinkState.CONNECTED)
+        waitFor("live") { s.phase == ClientPhase.Live }
+        // What the screen does: End, then the view model is cleared and destroys the session at once.
+        s.end(); s.destroy()
+        waitFor("signed end") { room.seen.any { it.kindCase == Peer.PeerMessageBody.KindCase.END } }
+        waitFor("link closed") { link!!.closed }
+        waitFor("signaling stopped") { room.stopped }
     }
 
     @Test fun messageForAnotherSessionIsIgnored() = runBlocking(Dispatchers.Default) {

@@ -7,6 +7,7 @@ import ai.pmnotes.farhand.android.ui.SessionScreen
 import ai.pmnotes.farhand.android.ui.SettingsScreen
 import ai.pmnotes.farhand.android.ui.TerminalScreen
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -30,6 +31,9 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         pendingInvite = inviteFrom(intent)
+        // The app switcher shows the last screen: a Mac's desktop or a terminal. Keep it blank.
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
+        else window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             FarhandTheme {
                 val dark = androidx.compose.foundation.isSystemInDarkTheme()

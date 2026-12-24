@@ -159,7 +159,18 @@ class ClientSession(
         if (link != null && answerReceived) iceRestart("path change")
     }
 
-    fun destroy() { scope.cancel() }
+    /**
+     * Ends the session if it is still up and only then cancels the scope. Cancelling at once dropped the queued
+     * teardown (the signed end and the socket close) when a screen closed right after End.
+     */
+    fun destroy() {
+        scope.launch {
+            if (started || link != null) teardown(sendEnd = true, ClientPhase.Ended(Peer.EndReason.END_REASON_USER))
+            delay(400) // the signed end leaves, then teardown's own delayed stop has run
+            signaling.stop()
+            scope.cancel()
+        }
+    }
 
     private fun teardown(sendEnd: Boolean, newPhase: ClientPhase) {
         answerTimer?.cancel(); restartTimer?.cancel(); statsJob?.cancel(); statsJob = null

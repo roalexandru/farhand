@@ -13,6 +13,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+class UnreadableStoreException(val storedKey: String, cause: Throwable) :
+    IllegalStateException("Stored value '$storedKey' exists but can't be opened", cause)
+
 /**
  * Strings sealed with an AES-GCM key that lives in the Android Keystore (hardware-backed where the device has it,
  * never exportable). The ciphertext sits in app-private preferences. Keys and pairings stay on this device:
@@ -36,14 +39,21 @@ class KeystoreStore(context: Context, name: String = "farhand_secure") : StringS
         return gen.generateKey()
     }
 
+    /**
+     * Null only when nothing is stored. A stored value that can't be opened (the Keystore key is gone or unusable,
+     * the data is damaged) throws [UnreadableStoreException]: returning null here made callers believe there was no
+     * identity or no pairings and write fresh ones over the old, which destroyed them for good.
+     */
     override fun get(key: String): String? {
         val raw = prefs.getString(key, null) ?: return null
-        return try {
+        try {
             val bytes = Base64.decode(raw, Base64.NO_WRAP)
             val c = Cipher.getInstance("AES/GCM/NoPadding")
             c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
-            String(c.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
-        } catch (_: Exception) { null }
+            return String(c.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
+        } catch (e: Exception) {
+            throw UnreadableStoreException(key, e)
+        }
     }
 
     override fun put(key: String, value: String) {
