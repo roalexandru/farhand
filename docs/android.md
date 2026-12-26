@@ -108,4 +108,4 @@ The app ships from the website, like the Mac DMG, not from Google Play (Play nee
 
 ## Play versionCode guard
 
-`android/play-version-code` holds the highest versionCode ever uploaded to Google Play (132 at 0.1.21). `scripts/release-android.sh` refuses a build whose number (the commit count) is not greater. Raise it and commit after each Play upload.
+`android/play-version-code` holds the highest versionCode ever uploaded to Google Play (133 at 0.1.22). `scripts/release-android.sh` refuses a build whose number (the commit count) is not greater. Raise it and commit after each Play upload.

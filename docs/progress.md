@@ -3,6 +3,14 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Android 0.1.22 sent to Google Play review (2026-12-26) ⏳ in review
+
+- **Sent to Google:** Farhand 0.1.22, build 133, production, full rollout. Release notes: "Fixes terminal crashes and tightens the security of Unlock on Android 9 and 10."
+- **Bundle:** `Farhand-0.1.22-133-play.aab`, SHA-256 `3db233d67458632e9db0975182524d11dfe5c8a6d43e56066a0da1cd27c37c73`, built from main `3b37be8` (includes PR 13 and PR 14). Signature, certificate (`android/signing-cert.sha256`) and manifest (no `REQUEST_INSTALL_PACKAGES`, no updater receiver) checked before upload.
+- **Play versionCode:** `android/play-version-code` is now 133, the highest uploaded, so the release script refuses any build at or below it.
+- **Mac:** not part of this release; it follows separately.
+- **Open:** Google's review result.
+
 ## Android 0.1.22 release planned (2026-12-26)
 
 - **In it:** the PR 13 and PR 14 fixes (unlock gate, keystore data loss, signaling close/pong, session teardown, recents screenshot, TURN credentials). Android only; the Mac release follows separately.
