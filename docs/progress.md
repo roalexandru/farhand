@@ -3,6 +3,11 @@
 Newest first. Each milestone ends with passing tests. The MVP goal table at the
 bottom tracks each acceptance check and the evidence for it.
 
+## Android 0.1.22 release planned (2026-12-26)
+
+- **In it:** the PR 13 and PR 14 fixes (unlock gate, keystore data loss, signaling close/pong, session teardown, recents screenshot, TURN credentials). Android only; the Mac release follows separately.
+- **Build number:** this note is the commit that takes `main` past versionCode 132 (0.1.21 on Play), so the `android/play-version-code` guard lets the build through.
+
 ## Android submitted to Google Play (2026-12-22) ⏳ in review
 
 - **Sent to Google for review:** app "Farhand: Remote for Mac" (`ai.pmnotes.farhand.android`), production track, 178 countries, **0.1.21 build 132**. Managed publishing is off, so it goes live when Google approves it.
